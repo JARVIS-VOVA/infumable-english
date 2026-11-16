@@ -5,7 +5,7 @@ class Api::V1::UsersController < ApplicationController
 
   def index
     users = User.all
-    render json: UserBlueprint.render_as_hash(users), status: :ok
+    render json: PublicUserBlueprint.render_as_hash(users), status: :ok
   end
 
   def create
@@ -19,12 +19,12 @@ class Api::V1::UsersController < ApplicationController
 
   def show
     user = User.find(params[:id])
-    render json: UserBlueprint.render_as_hash(user), status: :ok
+    render json: PublicUserBlueprint.render_as_hash(user), status: :ok
   end
 
   private
 
   def user_params
-    params.require(:user).permit(:email, :username, :password, :password_confirmation)
+    params.require(:user).permit(:email, :username, :password, :password_confirmation, :notification_time_zone)
   end
 end

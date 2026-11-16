@@ -1,105 +1,135 @@
 import React, { useState } from 'react'
-import { useTerms } from '../api/getTerms'
+import { useSearchParams, useNavigate } from 'react-router-dom'
+import { useTerm, useTerms } from '../api/getTerms'
 import { useDeleteTerm } from '../api/deleteTerm'
+import { useUpdateTerm } from '../api/updateTerm'
 import { TermForm } from './TermForm'
 import { Card, IconButton, Button } from 'src/features/shared/components/ui'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
 import toast from 'react-hot-toast'
+import { RequestState } from 'src/features/shared/components/RequestState'
 
 const PAGE_SIZE = 10
-type ErrorWithMessage = { message?: string }
 
 export const TermsList: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const navigate = useNavigate()
   const [page, setPage] = useState(1)
-  const { data: termsResponse, isLoading, error } = useTerms({ page, perPage: PAGE_SIZE })
+  const termId = Number(searchParams.get('term_id') || 0)
+  const markLearntTermId = Number(searchParams.get('mark_learnt_term_id') || 0)
+  const singleTermId = termId || markLearntTermId || null
+  const { data: termsResponse, isLoading: isTermsLoading, error: termsError, refetch: refetchTerms } = useTerms({ page, perPage: PAGE_SIZE }, { enabled: !singleTermId })
+  const { data: singleTerm, isLoading: isSingleTermLoading, error: singleTermError } = useTerm(singleTermId)
   const deleteMutation = useDeleteTerm()
+  const { mutateAsync: updateTerm } = useUpdateTerm()
+  const markLearntRequests = React.useRef(new Map<number, Promise<unknown>>())
+  const [failedMarkLearntTermId, setFailedMarkLearntTermId] = useState<number | null>(null)
+  const [markLearntAttempt, setMarkLearntAttempt] = useState(0)
   const [editingId, setEditingId] = useState<number | null>(null)
-  const terms = termsResponse?.data || []
+  const highlightedTermId = singleTermId || 0
+  const terms = singleTermId ? (singleTerm ? [singleTerm] : []) : (termsResponse?.data || [])
   const totalPages = termsResponse?.meta?.totalPages || 1
   const currentPage = termsResponse?.meta?.currentPage || page
-  const totalTermsCount = termsResponse?.meta?.totalCount || 0
+  const totalTermsCount = singleTermId ? terms.length : (termsResponse?.meta?.totalCount || 0)
+  const isLoading = singleTermId ? isSingleTermLoading : isTermsLoading
+  const error = singleTermId ? singleTermError : termsError
 
   const handleDelete = (id: number) => {
     if (window.confirm('Are you sure you want to delete this term?')) {
       deleteMutation.mutate(id, {
-        onSuccess: () => toast.success('Term successfully deleted'),
+        onSuccess: () => {
+          toast.success('Term deleted')
+          if (singleTermId === id) setSearchParams({}, { replace: true })
+        },
         onError: () => toast.error('System failure: could not delete term'),
       })
     }
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex flex-col items-center justify-center py-32 space-y-10">
-        <div className="relative">
-          <div className="w-24 h-24 rounded-[2rem] border-4 border-primary-500/20 border-t-primary-500 animate-spin"></div>
-          <div className="absolute inset-0 w-24 h-24 rounded-[2rem] border-4 border-accent-500/10 border-b-accent-500 animate-spin-reverse delay-150"></div>
-          <div className="absolute inset-0 flex items-center justify-center">
-            <div className="w-2 h-2 bg-primary-500 rounded-full animate-pulse"></div>
-          </div>
-        </div>
-        <p className="text-slate-500 dark:text-slate-400 font-black italic uppercase tracking-[0.2em] text-xs animate-pulse">Retrieving Lexical Data...</p>
-      </div>
+  React.useEffect(() => {
+    if (!markLearntTermId) {
+      return
+    }
+
+    let active = true
+    let request = markLearntRequests.current.get(markLearntTermId)
+    if (!request) {
+      request = updateTerm({ id: markLearntTermId, term: { learnt: true } })
+      markLearntRequests.current.set(markLearntTermId, request)
+    }
+
+    void request.then(
+      () => {
+        if (active) {
+          toast.success('Term marked as learnt')
+          setSearchParams({ term_id: String(markLearntTermId) }, { replace: true })
+        }
+      },
+      () => {
+        if (active) {
+          setFailedMarkLearntTermId(markLearntTermId)
+          toast.error('Could not mark term as learnt')
+        }
+      }
     )
-  }
+
+    return () => { active = false }
+  }, [markLearntTermId, setSearchParams, updateTerm, markLearntAttempt])
+
+  if (isLoading) return <RequestState title="Loading words…" />
 
   if (error) {
-    return (
-      <Card className="border-red-500/50 bg-red-500/5 max-w-lg mx-auto text-center" padding="lg">
-        <div className="w-20 h-20 bg-red-500/10 text-red-500 rounded-3xl flex items-center justify-center mx-auto mb-8 animate-pulse">
-          <svg xmlns="http://www.w3.org/2000/svg" className="h-10 w-10" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-          </svg>
-        </div>
-        <h3 className="text-3xl font-black italic uppercase tracking-tighter text-slate-900 dark:text-white mb-4">Connection Failed</h3>
-        <p className="text-slate-500 dark:text-slate-400 font-medium mb-10">{(error as ErrorWithMessage).message || 'The linguistic terminal is currently unresponsive.'}</p>
-        <Button
-          variant="danger"
-          onClick={() => window.location.reload()}
-          fullWidth
-        >
-          Re-initialize Session
-        </Button>
-      </Card>
-    )
+    const notFound = (error as { response?: { status?: number } }).response?.status === 404
+    return <RequestState isError title={notFound ? 'Word not found' : 'Could not load your words'} message={notFound ? 'It may have been deleted or belong to another account.' : 'Check your connection and try again.'} action={singleTermId ? 'Back to all words' : 'Try again'} onAction={() => {
+      if (singleTermId) setSearchParams({}, { replace: true })
+      else void refetchTerms()
+    }} />
   }
 
   return (
-    <div className="space-y-16 animate-in fade-in slide-in-from-bottom-12 duration-1000">
-      <section className="space-y-8 pb-20">
-        <div className="flex justify-between items-end border-b-2 border-primary-500/10 pb-8">
-          <h3 className="text-4xl md:text-5xl font-black italic uppercase tracking-tighter text-slate-900 dark:text-white leading-none">
-            Dictionary <span className="text-accent-500">Manifest</span>
-          </h3>
-          <div className="flex flex-col items-end">
-            <span className="text-[10px] font-black uppercase tracking-[0.3em] text-slate-400 dark:text-slate-500 mb-1">Total Records</span>
-            <span className="text-4xl font-black italic text-primary-500 leading-none">
+    <div className="space-y-8">
+      <section className="space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="space-y-4">
+            {failedMarkLearntTermId === markLearntTermId && failedMarkLearntTermId !== null && (
+              <Button variant="secondary" size="sm" onClick={() => {
+                markLearntRequests.current.delete(markLearntTermId)
+                setFailedMarkLearntTermId(null)
+                setMarkLearntAttempt((attempt) => attempt + 1)
+              }}>
+                Retry marking as learnt
+              </Button>
+            )}
+            <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+              {singleTermId ? 'Word details' : 'All words'}
+            </h3>
+            {singleTermId && (
+              <Button variant="secondary" size="sm" onClick={() => setSearchParams({}, { replace: true })}>
+                Back to all words
+              </Button>
+            )}
+          </div>
+          <div className="flex flex-col items-start sm:items-end shrink-0">
+            <span className="text-xs text-slate-600 dark:text-slate-400 mb-1">
+              {singleTermId ? 'Selected word' : 'Words in your dictionary'}
+            </span>
+            <span className="text-xl font-semibold tabular-nums text-slate-900 dark:text-white">
               {totalTermsCount}
             </span>
           </div>
         </div>
 
         {terms.length === 0 ? (
-          <Card padding="lg" className="text-center py-32 border-2 border-dashed border-primary-500/10">
-            <div className="max-w-xs mx-auto space-y-8">
-              <div className="bg-slate-100 dark:bg-white/5 w-24 h-24 rounded-[2.5rem] flex items-center justify-center mx-auto text-slate-300 dark:text-slate-600 rotate-12 group-hover:rotate-0 transition-transform duration-700">
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-12 w-12" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-                </svg>
-              </div>
-              <div className="space-y-3">
-                <h4 className="text-3xl font-black italic uppercase tracking-tight text-slate-900 dark:text-white">Absolute Void</h4>
-                <p className="text-slate-500 dark:text-slate-400 font-medium text-sm leading-relaxed">The lexicon is currently empty. Initialize your collection above.</p>
-              </div>
-            </div>
-          </Card>
+          <RequestState title="Your dictionary is ready for its first words" message="Create a source or open an existing one to add words and their definitions." action="Go to my sources" onAction={() => navigate('/sources/my')} />
         ) : (
           <div className="space-y-6">
-            <div className="grid gap-8 sm:grid-cols-1 lg:grid-cols-2">
+            <div className="grid gap-5 lg:grid-cols-2">
               {terms.map((term) => (
                 <Card
                   key={term.id}
-                  className="group hover:border-primary-500/30 hover:shadow-2xl hover:shadow-primary-500/10 hover:-translate-y-2 transition-all duration-500"
+                  className={`group transition-colors hover:border-primary-400 ${
+                    highlightedTermId === term.id ? 'ring-2 ring-primary-500 border-primary-500/40' : ''
+                  }`}
                   padding="none"
                 >
                   {editingId === term.id ? (
@@ -114,19 +144,19 @@ export const TermsList: React.FC = () => {
                       />
                     </div>
                   ) : (
-                    <div className="p-8 md:p-10 flex flex-col h-full">
-                      <div className="flex justify-between items-start mb-8">
-                        <div className="space-y-4">
-                          <h4 className="text-4xl font-black italic uppercase tracking-tighter text-slate-900 dark:text-white group-hover:text-primary-500 transition-colors duration-500 leading-none">
-                            {term.phrase}
+                    <div className="p-5 sm:p-6 flex flex-col h-full">
+                      <div className="flex flex-wrap justify-between items-start gap-4 mb-6">
+                        <div className="min-w-0 flex-1 basis-48 space-y-4">
+                          <h4 className="text-2xl sm:text-3xl font-black italic uppercase tracking-tight text-slate-900 dark:text-white group-hover:text-primary-500 transition-colors duration-500 leading-none [overflow-wrap:anywhere]">
+                            {term.phrase || 'Definition only'}
                           </h4>
                         </div>
-                        <div className="flex gap-2">
+                        <div className="ml-auto flex gap-2 shrink-0">
                           <IconButton
                             onClick={() => setEditingId(term.id)}
                             variant="glass"
                             color="primary"
-                            title="Recalibrate"
+                            title="Edit term"
                           >
                             <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                               <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
@@ -136,7 +166,7 @@ export const TermsList: React.FC = () => {
                             onClick={() => handleDelete(term.id)}
                             variant="glass"
                             color="danger"
-                            title="Purge"
+                            title="Delete term"
                           >
                             <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
                               <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
@@ -146,16 +176,15 @@ export const TermsList: React.FC = () => {
                       </div>
 
                       <div className="mt-auto space-y-6">
-                        <div className="bg-slate-50 dark:bg-black/40 p-6 md:p-8 rounded-[2rem] border border-primary-500/5 relative overflow-hidden group/meaning transition-all duration-500 hover:border-primary-500/20 shadow-inner">
-                          <div className="absolute top-0 left-0 w-1.5 h-full bg-primary-500 opacity-20 group-hover/meaning:opacity-100 transition-opacity"></div>
+                        <div className="bg-slate-50 dark:bg-black/20 p-4 sm:p-5 rounded-xl">
                           <span className="text-[10px] uppercase font-black tracking-[0.3em] text-slate-400 dark:text-slate-500 block mb-3 leading-none">Definition</span>
-                          <p className="text-slate-800 dark:text-slate-100 leading-relaxed font-bold italic text-xl md:text-2xl">{term.meaning}</p>
+                          <p className="text-slate-800 dark:text-slate-100 leading-relaxed font-medium text-lg sm:text-xl [overflow-wrap:anywhere]">{term.meaning}</p>
                         </div>
 
                         {term.example && (
                           <div className="px-2">
-                            <span className="text-[10px] uppercase font-black tracking-[0.3em] text-slate-400 dark:text-slate-500 block mb-3 leading-none">Execution</span>
-                            <p className="text-slate-500 dark:text-slate-400 italic font-medium text-base md:text-lg border-l-4 border-primary-500/10 pl-6 py-1 group-hover:border-primary-500/30 transition-all duration-500">
+                            <span className="text-[10px] uppercase font-black tracking-[0.3em] text-slate-400 dark:text-slate-500 block mb-3 leading-none">Example</span>
+                            <p className="text-slate-600 dark:text-slate-300 italic font-medium text-base md:text-lg leading-relaxed [overflow-wrap:anywhere]">
                               "{term.example}"
                             </p>
                           </div>
@@ -166,7 +195,7 @@ export const TermsList: React.FC = () => {
                 </Card>
               ))}
             </div>
-            <PaginationControls currentPage={currentPage} totalPages={totalPages} onPageChange={setPage} />
+            {!singleTermId && <PaginationControls currentPage={currentPage} totalPages={totalPages} onPageChange={setPage} />}
           </div>
         )}
       </section>

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import api from 'src/lib/axios'
+import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
 
 export const deleteSource = (id: number): Promise<void> => {
   return api.delete(`/api/v1/sources/${id}`).then(() => undefined)
@@ -10,10 +11,9 @@ export const useDeleteSource = () => {
 
   return useMutation({
     mutationFn: deleteSource,
-    onSuccess: (_, deletedId) => {
-      queryClient.invalidateQueries({ queryKey: ['sources', 'mine'] })
-      queryClient.invalidateQueries({ queryKey: ['sources', 'public'] })
-      queryClient.invalidateQueries({ queryKey: ['source', deletedId] })
+    onSuccess: async (_, deletedId) => {
+      queryClient.removeQueries({ queryKey: ['source', deletedId], exact: true })
+      await invalidateVocabulary(queryClient)
     },
   })
 }

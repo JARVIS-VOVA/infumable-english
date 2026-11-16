@@ -153,6 +153,15 @@ RSpec.describe 'api/v1/terms', type: :request do
 
         run_test!
       end
+
+      response 404, 'term belongs to another user' do
+        let(:other_user) { create(:user) }
+        let(:other_source) { Source.create!(user: other_user, title: 'Other source') }
+        let(:existing_term) { Term.create!(user: other_user, source: other_source, phrase: 'ciao') }
+        let(:id) { existing_term.id }
+
+        run_test!
+      end
     end
 
     patch '#update' do

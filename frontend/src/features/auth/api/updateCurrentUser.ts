@@ -4,7 +4,11 @@ import type { AuthUser } from '../types'
 
 type UpdateCurrentUserDTO = {
   user: {
-    username: string;
+    username?: string;
+    notificationsEnabled?: boolean;
+    notificationAllowedStartHour?: number;
+    notificationAllowedEndHour?: number;
+    notificationTimeZone?: string;
   };
 }
 
@@ -17,7 +21,8 @@ export const useUpdateCurrentUser = () => {
 
   return useMutation({
     mutationFn: updateCurrentUser,
-    onSuccess: () => {
+    onSuccess: (user) => {
+      queryClient.setQueryData(['user'], user)
       queryClient.invalidateQueries({ queryKey: ['user'] })
     },
   })

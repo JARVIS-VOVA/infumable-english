@@ -16,6 +16,12 @@ class Api::V1::CurrentUsersController < ApplicationController
   private
 
   def current_user_params
-    params.require(:user).permit(:username)
+    params.require(:user).permit(
+      :username,
+      :notifications_enabled,
+      :notification_allowed_start_hour,
+      :notification_allowed_end_hour,
+      :notification_time_zone
+    )
   end
 end

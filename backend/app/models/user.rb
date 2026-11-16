@@ -6,10 +6,38 @@ class User < ApplicationRecord
 
   has_many :terms, dependent: :destroy
   has_many :sources, dependent: :destroy
+  has_many :push_subscriptions, dependent: :destroy
+  has_many :push_notification_deliveries, dependent: :destroy
 
   normalizes :username, with: ->(username) { username&.strip }
 
   validates :username, presence: true,
                        allow_blank: false,
                        uniqueness: { case_sensitive: false }
+  validates :notification_allowed_start_hour, :notification_allowed_end_hour,
+            numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 23 }
+  validates :notification_time_zone, presence: true
+  validates :notifications_enabled, inclusion: { in: [true, false] }
+  validate :notification_time_zone_exists
+
+  def notifications_allowed_now?(time = Time.current)
+    return false unless notifications_enabled?
+
+    local_hour = time.in_time_zone(notification_time_zone).hour
+
+    if notification_allowed_start_hour < notification_allowed_end_hour
+      local_hour >= notification_allowed_start_hour && local_hour < notification_allowed_end_hour
+    else
+      local_hour >= notification_allowed_start_hour || local_hour < notification_allowed_end_hour
+    end
+  end
+
+  private
+
+  def notification_time_zone_exists
+    return if notification_time_zone.blank?
+    return if ActiveSupport::TimeZone[notification_time_zone]
+
+    errors.add(:notification_time_zone, 'is invalid')
+  end
 end

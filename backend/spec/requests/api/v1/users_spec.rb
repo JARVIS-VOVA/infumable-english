@@ -57,7 +57,7 @@ RSpec.describe 'api/v1/users', type: :request do
       parameter name: :id, in: :path, type: :string
 
       response '200', 'user found' do
-        schema '$ref' => '#/components/schemas/user'
+        schema type: :object, required: %w[id username], properties: { id: { type: :integer }, username: { type: :string } }
 
         let(:user) { create(:user) }
         let(:id) { user.id }

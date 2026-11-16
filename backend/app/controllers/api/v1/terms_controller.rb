@@ -27,8 +27,8 @@ class Api::V1::TermsController < ApplicationController
 
         @terms << current_user.terms.create!(
           source: sources_by_id.fetch(term_data[:source_id].to_i),
-          phrase: normalized_text(term_data[:phrase]),
-          meaning: normalized_text(term_data[:meaning])
+          phrase: term_data[:phrase],
+          meaning: term_data[:meaning]
         )
       end
     end
@@ -43,7 +43,7 @@ class Api::V1::TermsController < ApplicationController
   end
 
   def show
-    term = Term.find(params[:id])
+    term = current_user.terms.find(params[:id])
     render json: TermBlueprint.render_as_hash(term), status: :ok
   end
 
@@ -75,11 +75,6 @@ class Api::V1::TermsController < ApplicationController
     [params.require(:term).permit(:phrase, :meaning, :source_id)]
   end
 
-  def normalized_text(value)
-    text = value.to_s.strip
-    text.presence
-  end
-
   def update_params
     params.require(:term).permit(:phrase, :meaning, :source_id, :learnt)
   end
@@ -87,12 +82,6 @@ class Api::V1::TermsController < ApplicationController
   def query_options
     options = params.permit(:user_id, :source_id)
     options[:learnt] = params[:learnt] if params.key?(:learnt)
-    options[:limit] = per_page_param if options[:source_id].present?
     options
-  end
-
-  def per_page_param
-    per_page = params[:per_page].presence || 20
-    per_page.to_i
   end
 end

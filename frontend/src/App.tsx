@@ -1,8 +1,10 @@
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import React, { Suspense } from 'react'
 import { useUser } from 'src/features/auth/api/getUser'
 import { Loader } from 'src/features/shared/components/Loader'
 import { ScrollToTop } from 'src/features/shared/components/ScrollToTop'
+import { RequestState } from 'src/features/shared/components/RequestState'
+import { getReturnPath } from 'src/lib/returnPath'
 
 // Lazy load pages
 import { ErrorBoundary } from 'react-error-boundary'
@@ -27,24 +29,29 @@ const ErrorFallback = () => (
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
         </svg>
       </div>
-      <h2 className="text-3xl font-black italic uppercase tracking-tighter text-slate-900 dark:text-white">System Breach</h2>
-      <p className="text-slate-500 dark:text-slate-400">An unexpected disruption has occurred in the linguistic matrix.</p>
+      <h2 className="text-3xl font-bold text-slate-900 dark:text-white">Something went wrong</h2>
+      <p className="text-slate-600 dark:text-slate-300">Reload the page to try again.</p>
       <button
         onClick={() => window.location.reload()}
         className="w-full py-4 bg-primary-500 hover:bg-primary-600 text-white font-black italic uppercase tracking-widest rounded-2xl transition-all shadow-xl shadow-primary-500/20 active:scale-95"
       >
-        Re-initialize Session
+        Reload page
       </button>
     </div>
   </div>
 )
 
 const App: React.FC = () => {
-  const { data: user, isLoading } = useUser()
+  const { data: user, isLoading, error, refetch, isFetching } = useUser()
+  const location = useLocation()
   const isAuthenticated = !!user
 
   if (isLoading) {
-    return <Loader isLoading={true} />
+    return <div className="min-h-screen grid place-items-center p-6"><RequestState title="Loading your account…" /></div>
+  }
+
+  if (error && !user) {
+    return <div className="min-h-screen grid place-items-center p-6"><RequestState isError title="Could not connect" message="Your session could not be checked. Check your connection and try again." action="Try again" onAction={() => { void refetch() }} isLoading={isFetching} /></div>
   }
 
   return (
@@ -59,7 +66,7 @@ const App: React.FC = () => {
               <Route path="/signup" element={<SignUpPage />} />
               <Route path="/policy" element={<PolicyPage />} />
               <Route path="/" element={<WelcomePage />} />
-              <Route path="*" element={<Navigate to="/login" replace />} />
+              <Route path="*" element={<Navigate to="/login" state={{ from: location.pathname + location.search }} replace />} />
             </>
           )}
 
@@ -75,8 +82,8 @@ const App: React.FC = () => {
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/policy" element={<PolicyPage />} />
               <Route path="/" element={<WelcomePage />} />
-              <Route path="/login" element={<Navigate to="/terms" replace />} />
-              <Route path="/signup" element={<Navigate to="/terms" replace />} />
+              <Route path="/login" element={<Navigate to={getReturnPath(location.state)} replace />} />
+              <Route path="/signup" element={<Navigate to={getReturnPath(location.state)} replace />} />
               <Route path="*" element={<Navigate to="/terms" replace />} />
             </>
           )}

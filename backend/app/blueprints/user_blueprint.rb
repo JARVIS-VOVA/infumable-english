@@ -3,5 +3,6 @@
 class UserBlueprint < Blueprinter::Base
   identifier :id
 
-  fields :email, :username
+  fields :email, :username, :notifications_enabled, :notification_allowed_start_hour,
+         :notification_allowed_end_hour, :notification_time_zone
 end

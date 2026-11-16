@@ -21,7 +21,7 @@ RSpec.describe TermsQuery, type: :model do
       expect(result.pluck(:id)).to eq([top.id, newest.id, oldest.id])
     end
 
-    it 'filters by source and uses default source limit of 20 when limit is absent' do
+    it 'filters by source without truncating the scope before pagination' do
       22.times do |n|
         Term.create!(user: current_user, source: current_user_source, phrase: "source-term-#{n}", priority: 1)
       end
@@ -29,21 +29,16 @@ RSpec.describe TermsQuery, type: :model do
 
       result = described_class.new(current_user: current_user, options: { source_id: current_user_source.id }).call
 
-      expect(result.count).to eq(20)
+      expect(result.count).to eq(22)
       expect(result.pluck(:source_id).uniq).to eq([current_user_source.id])
     end
 
-    it 'applies explicit limit when provided' do
-      5.times do |n|
-        Term.create!(user: current_user, source: current_user_source, phrase: "term-#{n}", priority: 1)
-      end
+    it 'does not expose another users terms through an explicit user filter' do
+      Term.create!(user: other_user, source: other_user_source, phrase: 'private')
 
-      result = described_class.new(
-        current_user: current_user,
-        options: { source_id: current_user_source.id, limit: '2' }
-      ).call
+      result = described_class.new(current_user: current_user, options: { user_id: other_user.id }).call
 
-      expect(result.count).to eq(2)
+      expect(result).to be_empty
     end
 
     it 'filters by learnt when key exists in options' do

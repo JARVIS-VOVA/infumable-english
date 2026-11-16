@@ -48,17 +48,17 @@ Figma https://www.figma.com/file/WoyEEo8LBPl67Wf5YL7NzT/Infumable-English
   Rails.application.credentials.dig(:db, :username)
 
   # Run Queue
-  bundle exec rails solid_queue:start 
+  bundle exec rails solid_queue:start
   # or PGGSSENCMODE=disable bin/jobs start
 
   # Run rails server
   rails s
 ```
- 
+
 # Frontend
 ```
   # Frontend was created with command
-  bun create vite infumable-english --template react-ts 
+  bun create vite infumable-english --template react-ts
 
   # Create frontend/.env
   cp frontend/.env.example frontend/.env

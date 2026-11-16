@@ -1,10 +1,11 @@
 type ValidatorValue = unknown
 type Validator = (value: ValidatorValue, allValues: object) => string | undefined
 
-export const required: Validator = (value) => (value ? undefined : 'Required')
+export const required: Validator = (value) =>
+  (typeof value === 'string' ? value.trim().length > 0 : !!value) ? undefined : 'Required'
 
 export const email: Validator = (value) =>
-  typeof value === 'string' && value && !/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,4}$/i.test(value)
+  typeof value === 'string' && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
     ? 'Invalid email address'
     : undefined
 

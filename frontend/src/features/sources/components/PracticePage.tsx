@@ -1,217 +1,143 @@
 import React from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { Link, useParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { useParams } from 'react-router-dom'
-import api from 'src/lib/axios'
+import { ArrowLeft, ArrowRight, Check, RotateCcw } from 'lucide-react'
 import { BaseLayout } from 'src/features/shared/components/BaseLayout'
+import { RequestState } from 'src/features/shared/components/RequestState'
 import { Button, Card } from 'src/features/shared/components/ui'
 import { useTerms } from 'src/features/terms/api/getTerms'
+import { useUpdateTerm } from 'src/features/terms/api/updateTerm'
 import type { Term } from 'src/features/terms/types'
 
 const PRACTICE_SIZE = 20
+const EMPTY_WORDS: Term[] = []
 
-const PracticePage: React.FC = () => {
-  const { id } = useParams()
-  const sourceId = Number(id)
-  const [words, setWords] = React.useState<Term[]>([])
-  const [currentIndex, setCurrentIndex] = React.useState(0)
+const PracticeSession = ({ sourceId }: { sourceId: number }) => {
+  const { data: response, isLoading, error, refetch, isFetching } = useTerms({ sourceId, learnt: false, perPage: PRACTICE_SIZE, page: 1 })
+  // Freeze this set once practice begins; background cache refreshes must not
+  // remove learnt cards or reset the user's position in the active session.
+  const [sessionWords, setSessionWords] = React.useState<Term[] | null>(null)
+  const words = sessionWords ?? response?.data ?? EMPTY_WORDS
+  const [index, setIndex] = React.useState(0)
   const [isFlipped, setIsFlipped] = React.useState(false)
+  const [isRestarting, setIsRestarting] = React.useState(false)
+  const { mutateAsync: saveTerm, isPending: isSaving } = useUpdateTerm()
+  const word = words[index]
+  const isComplete = words.length > 0 && index >= words.length
+  const isBusy = isSaving || isRestarting
 
-  const {
-    data: termsResponse,
-    isLoading,
-    error,
-    refetch,
-  } = useTerms({
-    sourceId,
-    learnt: false,
-    perPage: PRACTICE_SIZE,
-    page: 1,
-  })
+  const flip = React.useCallback(() => {
+    setSessionWords(words)
+    setIsFlipped((flipped) => !flipped)
+  }, [words])
+
+  const move = React.useCallback((direction: number) => {
+    setSessionWords(words)
+    setIndex((current) => Math.min(words.length, Math.max(0, current + direction)))
+    setIsFlipped(false)
+  }, [words])
+
+  const toggleLearnt = React.useCallback(async () => {
+    if (!word || isBusy) return
+    setSessionWords(words)
+    try {
+      await saveTerm({ id: word.id, term: { learnt: !word.learnt } })
+      setSessionWords((current) => (current ?? words).map((item) => item.id === word.id ? { ...item, learnt: !word.learnt } : item))
+    } catch {
+      toast.error('Could not save your progress. Please try again.')
+    }
+  }, [word, words, isBusy, saveTerm])
+
+  const restart = async () => {
+    setIsRestarting(true)
+    try {
+      const result = await refetch({ throwOnError: true })
+      setSessionWords(result.data?.data ?? [])
+      setIndex(0)
+      setIsFlipped(false)
+    } catch {
+      toast.error('Could not load the next set. Please try again.')
+    } finally {
+      setIsRestarting(false)
+    }
+  }
 
   React.useEffect(() => {
-    if (!termsResponse?.data) return
-
-    setWords(termsResponse.data)
-    setCurrentIndex(0)
-    setIsFlipped(false)
-  }, [termsResponse])
-
-  const nextWord = React.useCallback(() => {
-    setCurrentIndex((index) => {
-      if (index >= words.length - 1) return words.length
-      return index + 1
-    })
-    setIsFlipped(false)
-  }, [words.length])
-
-  const previousWord = React.useCallback(() => {
-    setCurrentIndex((index) => {
-      if (index <= 0) return 0
-      return index - 1
-    })
-    setIsFlipped(false)
-  }, [])
-
-  const activeWord = words[currentIndex]
-  const isComplete = words.length === 0 || currentIndex >= words.length
-
-  const updateCurrentWordLearnt = React.useCallback((learnt: boolean) => {
-    setWords((currentWords) =>
-      currentWords.map((word, index) => {
-        if (index !== currentIndex) return word
-
-        return {
-          ...word,
-          learnt,
-        }
-      })
-    )
-  }, [currentIndex])
-
-  const setLearntMutation = useMutation({
-    mutationFn: ({ id, learnt }: { id: number; learnt: boolean }) =>
-      api.patch(`/api/v1/terms/${id}`, { term: { learnt } }),
-    onError: () => {
-      toast.error('Could not update learnt status')
-    },
-  })
-
-  const setActiveWordLearnt = React.useCallback(async (learnt: boolean) => {
-    if (!activeWord) return
-    await setLearntMutation.mutateAsync({ id: activeWord.id, learnt })
-    updateCurrentWordLearnt(learnt)
-  }, [activeWord, setLearntMutation, updateCurrentWordLearnt])
-
-  const handleToggleLearnt = React.useCallback(async () => {
-    if (!activeWord) return
-    await setActiveWordLearnt(!activeWord.learnt)
-  }, [activeWord, setActiveWordLearnt])
-
-  const handleMarkLearnt = React.useCallback(async () => {
-    if (!activeWord?.learnt) await setActiveWordLearnt(true)
-  }, [activeWord, setActiveWordLearnt])
-
-  const handleMarkUnlearned = React.useCallback(async () => {
-    if (activeWord?.learnt) await setActiveWordLearnt(false)
-  }, [activeWord, setActiveWordLearnt])
-
-  const handlePracticeAgain = React.useCallback(async () => {
-    await refetch()
-    setCurrentIndex(0)
-    setIsFlipped(false)
-  }, [refetch])
-
-  React.useEffect(() => {
-    const handleKeydown = (event: KeyboardEvent) => {
-      if (isLoading || isComplete || setLearntMutation.isPending) return
-
-      if (event.code === 'Space') {
-        event.preventDefault()
-        setIsFlipped((current) => !current)
-      }
-
-      if (event.code === 'Enter') {
-        event.preventDefault()
-        handleToggleLearnt()
-      }
-
-      if (event.code === 'ArrowRight') {
-        event.preventDefault()
-        nextWord()
-      }
-
-      if (event.code === 'ArrowLeft') {
-        event.preventDefault()
-        previousWord()
-      }
+    const handleKey = (event: KeyboardEvent) => {
+      if (!word || isLoading || isBusy || event.repeat || event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return
+      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, button, a, [contenteditable]')) return
+      const action = { Space: flip, Enter: () => { void toggleLearnt() }, ArrowLeft: () => move(-1), ArrowRight: () => move(1) }[event.code]
+      if (action) { event.preventDefault(); action() }
     }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [word, isLoading, isBusy, flip, move, toggleLearnt])
 
-    window.addEventListener('keydown', handleKeydown)
-
-    return () => {
-      window.removeEventListener('keydown', handleKeydown)
-    }
-  }, [isLoading, isComplete, setLearntMutation.isPending, handleToggleLearnt, nextWord, previousWord])
-
-  const learntCount = words.filter((word) => !!word.learnt).length
-  const progressLabel = isComplete ? 'Session Complete' : `${currentIndex + 1} / ${words.length}`
-  const isActiveWordLearnt = !!activeWord?.learnt
+  const learntCount = words.filter((item) => item.learnt).length
 
   return (
-    <BaseLayout title="Practice Mode" isLoading={isLoading}>
-      {error && (
-        <Card className="border-red-500/40 bg-red-500/5">
-          <p className="text-red-500">Could not load terms for practice.</p>
-        </Card>
-      )}
-
-      {!error && (
-        <div className="max-w-4xl mx-auto space-y-6">
-          <div className="flex items-center justify-between text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-            <span>Source: {sourceId}</span>
-            <span>{progressLabel}</span>
-          </div>
-
-          {!isComplete && (
-            <div className="flex items-center justify-end">
-              <span className="text-[11px] font-black uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">
-                Learned this session: {learntCount}/{words.length}
-              </span>
-            </div>
-          )}
-
-          <Card padding="lg" className="min-h-[420px] flex flex-col justify-center items-center text-center">
-            {isComplete ? (
-              <div className="space-y-6">
-                <h2 className="text-4xl font-black italic uppercase tracking-tighter">Session Complete</h2>
-                <p className="text-slate-500 dark:text-slate-400">Practice finished for this set of words.</p>
-                <Button onClick={handlePracticeAgain} variant="primary">Practice Again</Button>
-              </div>
-            ) : (
-              <div className="space-y-8 w-full max-w-2xl">
-                <div className="flex items-center justify-center">
-                  <span
-                    className={`rounded-full border px-3 py-1 text-[10px] font-black uppercase tracking-widest ${isActiveWordLearnt
-                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/40'
-                      : 'bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-400/30'}`}
-                  >
-                    {isActiveWordLearnt ? 'Learned' : 'Unlearned'}
-                  </span>
+    <BaseLayout title="Practice" isLoading={isLoading}>
+      <div className="max-w-3xl mx-auto space-y-6">
+        <Link to={`/sources/${sourceId}`} className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary-700 dark:text-primary-300 hover:underline"><ArrowLeft aria-hidden="true" className="h-4 w-4" />Back to source</Link>
+        {isLoading && <RequestState title="Loading your practice set…" />}
+        {error && sessionWords === null && <RequestState isError title="Could not load practice" message="Check your connection and try again." action="Try again" onAction={() => { void refetch() }} isLoading={isFetching} />}
+        {!isLoading && !(error && sessionWords === null) && (
+          <>
+            {words.length > 0 && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap justify-between gap-2 text-sm text-slate-600 dark:text-slate-400">
+                  <span aria-live="polite">{isComplete ? 'Session complete' : `Card ${index + 1} of ${words.length}`}</span>
+                  <span>{learntCount} learnt this session</span>
                 </div>
-
-                <p className="text-5xl md:text-6xl font-black italic uppercase tracking-tight break-words">{activeWord?.phrase}</p>
-
-                {isFlipped ? (
-                  <div className="space-y-4 rounded-3xl border border-slate-200 dark:border-white/10 bg-white/30 dark:bg-black/20 p-6">
-                    <div>
-                      <p className="text-[10px] uppercase font-black tracking-widest text-slate-500 dark:text-slate-400">Meaning</p>
-                      <p className="text-2xl font-bold">{activeWord?.meaning || 'No meaning available'}</p>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-sm text-slate-500 dark:text-slate-400">Press Space to reveal meaning.</p>
-                )}
+                <progress aria-label="Practice progress" value={Math.min(index, words.length)} max={words.length} className="h-1.5 w-full overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-slate-200 [&::-webkit-progress-value]:bg-primary-600 [&::-moz-progress-bar]:bg-primary-600 dark:[&::-webkit-progress-bar]:bg-slate-800" />
               </div>
             )}
-          </Card>
-
-          {!isComplete && (
-            <div className="flex flex-wrap gap-3 justify-center">
-              <Button variant="outline" onClick={() => setIsFlipped((current) => !current)}>Flip (Space)</Button>
-              <Button variant="glass" onClick={previousWord}>Previous (←)</Button>
-              <Button variant="glass" onClick={nextWord}>Next (→)</Button>
-              {isActiveWordLearnt ? (
-                <Button variant="outline" isLoading={setLearntMutation.isPending} onClick={handleMarkUnlearned}>Mark Unlearned (Enter)</Button>
+            <Card padding="lg" className="min-h-80 sm:min-h-96 flex flex-col items-center justify-center text-center">
+              {words.length === 0 || isComplete ? (
+                <div className="space-y-4 max-w-md">
+                  <Check aria-hidden="true" className="mx-auto h-9 w-9 text-primary-600 dark:text-primary-400" />
+                  <h2 className="text-3xl font-black italic uppercase tracking-tight">{isComplete ? 'Session complete' : 'All caught up'}</h2>
+                  <p className="text-slate-600 dark:text-slate-300">{isComplete ? `You reviewed ${words.length} cards and marked ${learntCount} as learnt.` : 'There are no unlearned words in this source. Add more words or return to the source to review learnt ones.'}</p>
+                  {isComplete && <Button onClick={() => { void restart() }} isLoading={isRestarting}><RotateCcw aria-hidden="true" className="h-4 w-4" />Practise remaining words</Button>}
+                </div>
               ) : (
-                <Button variant="primary" isLoading={setLearntMutation.isPending} onClick={handleMarkLearnt}>I Learned (Enter)</Button>
+                <div className="w-full space-y-6 sm:space-y-8 py-3">
+                  <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${word?.learnt ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-white/5 dark:text-slate-300'}`}>
+                    {word?.learnt && <Check aria-hidden="true" className="h-3.5 w-3.5" />}{word?.learnt ? 'Learnt' : 'Still learning'}
+                  </span>
+                  <h2 className="text-3xl sm:text-5xl font-black italic uppercase tracking-tight leading-tight [overflow-wrap:anywhere]">{word?.phrase || word?.meaning}</h2>
+                  <div className="min-h-20 flex items-center justify-center" aria-live="polite">
+                    {isFlipped ? <p className="text-xl sm:text-2xl font-medium leading-relaxed text-slate-700 dark:text-slate-200 [overflow-wrap:anywhere]">{word?.meaning || 'No definition yet. You can add one in the source.'}</p> : <p className="text-sm text-slate-600 dark:text-slate-400">Reveal the definition when you are ready.</p>}
+                  </div>
+                </div>
               )}
-            </div>
-          )}
-        </div>
-      )}
+            </Card>
+            {word && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <Button variant="outline" onClick={flip} disabled={isBusy}>{isFlipped ? 'Hide definition' : 'Reveal definition'}</Button>
+                  <Button variant={word.learnt ? 'outline' : 'primary'} onClick={() => { void toggleLearnt() }} isLoading={isSaving}>{word.learnt ? 'Learn again' : 'Mark learnt'}</Button>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <Button variant="ghost" onClick={() => move(-1)} disabled={index === 0 || isBusy}><ArrowLeft aria-hidden="true" className="h-4 w-4" />Previous</Button>
+                  <Button variant="ghost" onClick={() => move(1)} disabled={isBusy}>{index === words.length - 1 ? 'Finish session' : 'Next'}<ArrowRight aria-hidden="true" className="h-4 w-4" /></Button>
+                </div>
+                <p className="hidden sm:block text-center text-xs text-slate-600 dark:text-slate-400">Space to reveal · Enter to mark learnt · Arrow keys to move</p>
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </BaseLayout>
   )
+}
+
+const PracticePage = () => {
+  const sourceId = Number(useParams().id)
+  if (!Number.isSafeInteger(sourceId) || sourceId <= 0) {
+    return <BaseLayout title="Practice"><RequestState isError title="Source not found" message="Choose a source from your list to start practising." /></BaseLayout>
+  }
+  return <PracticeSession key={sourceId} sourceId={sourceId} />
 }
 
 export default PracticePage

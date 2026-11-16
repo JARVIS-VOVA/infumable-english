@@ -7,14 +7,14 @@ import { Button, Card } from 'src/features/shared/components/ui'
 const WelcomePage: React.FC = () => {
   return (
     <BaseLayout title="Journey Begins">
-      <div className="max-w-6xl mx-auto flex flex-col md:flex-row items-center gap-16 py-12 animate-in fade-in slide-in-from-bottom-12 duration-1000">
+      <div className="max-w-6xl mx-auto flex flex-col xl:flex-row items-center gap-10 sm:gap-16 py-8">
         <div className="flex-1 space-y-12 text-center md:text-left">
           <div className="space-y-6">
-            <h2 className="text-6xl md:text-8xl font-black text-slate-900 dark:text-white leading-[0.85] tracking-tighter uppercase italic">
+            <h2 className="text-5xl sm:text-6xl xl:text-7xl font-black text-slate-900 dark:text-white leading-tight tracking-tight uppercase italic [overflow-wrap:anywhere]">
               Master <span className="text-primary-500">English</span><br />
               Every <span className="text-accent-500">Single</span> Day
             </h2>
-            <p className="text-xl md:text-2xl text-slate-500 dark:text-slate-400 font-medium leading-relaxed max-w-xl italic border-l-4 border-primary-500/20 pl-6 py-2">
+            <p className="text-lg sm:text-xl text-slate-600 dark:text-slate-300 font-medium leading-relaxed max-w-xl italic">
               Unlock your potential with structured vocabulary building.
               Organize and memorize new terms with surgical precision.
             </p>

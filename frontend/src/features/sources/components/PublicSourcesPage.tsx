@@ -7,13 +7,14 @@ import { PaginationControls } from 'src/features/shared/components/PaginationCon
 import ROUTES from 'src/constants/routes'
 import { useCloneSource } from '../api/cloneSource'
 import { usePublicSources } from '../api/getPublicSources'
+import { RequestState } from 'src/features/shared/components/RequestState'
 
 const PAGE_SIZE = 8
 
 const PublicSourcesPage: React.FC = () => {
   const navigate = useNavigate()
   const [page, setPage] = React.useState(1)
-  const { data: publicSourcesResponse, isLoading: isPublicLoading } = usePublicSources({ page, perPage: PAGE_SIZE })
+  const { data: publicSourcesResponse, isLoading: isPublicLoading, error, refetch, isFetching } = usePublicSources({ page, perPage: PAGE_SIZE })
   const cloneMutation = useCloneSource()
 
   const handleClone = async (sourceId: number) => {
@@ -35,15 +36,16 @@ const PublicSourcesPage: React.FC = () => {
     <BaseLayout title="Public Sources">
       <Card padding="lg">
         <h3 className="text-2xl font-black italic uppercase tracking-tighter mb-4">Public Sources</h3>
-        {isPublicLoading && <p className="text-slate-500">Loading...</p>}
-        {!isPublicLoading && publicSources.length === 0 && (
+        {isPublicLoading && <p role="status" className="text-slate-600 dark:text-slate-400">Loading sources…</p>}
+        {error && <RequestState isError title="Could not load public sources" message="Check your connection and try again." action="Try again" onAction={() => { void refetch() }} isLoading={isFetching} />}
+        {!isPublicLoading && !error && publicSources.length === 0 && (
           <p className="text-slate-500">No public sources yet.</p>
         )}
         <div className="space-y-3">
           {publicSources.map((source) => (
-            <div key={source.id} className="flex items-center justify-between rounded-2xl border border-slate-200 dark:border-white/10 px-4 py-3">
-              <div>
-                <p className="font-bold text-slate-900 dark:text-white">{source.title}</p>
+            <div key={source.id} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 dark:border-white/10 px-4 py-4">
+              <div className="min-w-0 flex-1 basis-44">
+                <p className="font-bold text-slate-900 dark:text-white [overflow-wrap:anywhere]">{source.title}</p>
                 <p className="text-sm text-slate-500 dark:text-slate-400">
                   {source.authorUsername}
                 </p>

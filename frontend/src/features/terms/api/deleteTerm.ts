@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import api from 'src/lib/axios'
+import { invalidateVocabulary } from './invalidateVocabulary'
 
 export const deleteTerm = (id: number) => {
   return api.delete(`/api/v1/terms/${id}`)
@@ -10,8 +11,6 @@ export const useDeleteTerm = () => {
 
   return useMutation({
     mutationFn: deleteTerm,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['terms'] })
-    },
+    onSuccess: () => invalidateVocabulary(queryClient),
   })
 }

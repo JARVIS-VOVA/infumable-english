@@ -10,7 +10,7 @@ class SourceProcessor
     source = Source.find(@source_id)
     frequencies = normalized_words.tally
 
-    Source.transaction do
+    source.with_lock do
       frequencies.each do |word, priority|
         term = source.terms.find_or_initialize_by(phrase: word)
         term.user ||= source.user

@@ -10,7 +10,7 @@ class SourceBlueprint < Blueprinter::Base
   end
 
   field :terms_count do |source, _options|
-    source.terms.size
+    source.has_attribute?(:terms_count) ? source[:terms_count].to_i : source.terms.size
   end
 
   view :with_terms do

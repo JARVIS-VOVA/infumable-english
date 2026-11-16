@@ -9,13 +9,14 @@ import { useSources } from '../api/getSources'
 import { useCreateSource } from '../api/createSource'
 import { useUpdateSource } from '../api/updateSource'
 import type { Source } from '../types'
+import { RequestState } from 'src/features/shared/components/RequestState'
 
 const PAGE_SIZE = 8
 
 const MySourcesPage: React.FC = () => {
   const navigate = useNavigate()
   const [page, setPage] = React.useState(1)
-  const { data: mySourcesResponse, isLoading: isMyLoading } = useSources({ page, perPage: PAGE_SIZE })
+  const { data: mySourcesResponse, isLoading: isMyLoading, error, refetch, isFetching } = useSources({ page, perPage: PAGE_SIZE })
   const createSourceMutation = useCreateSource()
   const updateSourceMutation = useUpdateSource()
   const [title, setTitle] = React.useState('')
@@ -99,8 +100,9 @@ const MySourcesPage: React.FC = () => {
 
         <Card padding="lg">
           <h3 className="text-2xl font-black italic uppercase tracking-tighter mb-4">My Sources</h3>
-          {isMyLoading && <p className="text-slate-500">Loading...</p>}
-          {!isMyLoading && mySources.length === 0 && (
+          {isMyLoading && <p role="status" className="text-slate-600 dark:text-slate-400">Loading sources…</p>}
+          {error && <RequestState isError title="Could not load your sources" message="Check your connection and try again." action="Try again" onAction={() => { void refetch() }} isLoading={isFetching} />}
+          {!isMyLoading && !error && mySources.length === 0 && (
             <p className="text-slate-500">No sources yet. Create one above.</p>
           )}
 
@@ -134,9 +136,9 @@ const MySourcesPage: React.FC = () => {
                   </div>
                 ) : (
                   <>
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <p className="font-bold text-slate-900 dark:text-white">{source.title}</p>
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="min-w-0 flex-1 basis-44">
+                        <p className="font-bold text-slate-900 dark:text-white [overflow-wrap:anywhere]">{source.title}</p>
                       </div>
                       <div className="flex gap-2">
                         <Button size="sm" variant="outline" onClick={() => startEditing(source)}>

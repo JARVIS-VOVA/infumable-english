@@ -4,7 +4,9 @@ class Term < ApplicationRecord
   belongs_to :user
   belongs_to :source
 
-  validates :priority, numericality: { greater_than: 0 }
+  normalizes :phrase, :meaning, with: ->(value) { value&.strip.presence }
+
+  validates :priority, numericality: { only_integer: true, greater_than: 0 }
   validate :phrase_or_meaning_present
   validate :source_belongs_to_user
 

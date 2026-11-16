@@ -1,0 +1,129 @@
+import React from 'react'
+import toast from 'react-hot-toast'
+import { getApiErrorMessage } from 'src/lib/apiError'
+import type { AuthUser } from 'src/features/auth/types'
+import { useUpdateCurrentUser } from 'src/features/auth/api/updateCurrentUser'
+
+type ScheduleDraft = {
+  notificationsEnabled: boolean
+  allowedStartHour: number
+  allowedEndHour: number
+  notificationTimeZone: string
+}
+
+export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
+  const updateCurrentUserMutation = useUpdateCurrentUser()
+  const [draft, setDraft] = React.useState<Partial<ScheduleDraft>>({})
+  const notificationsEnabled = draft.notificationsEnabled ?? user.notificationsEnabled
+  const allowedStartHour = draft.allowedStartHour ?? user.notificationAllowedStartHour
+  const allowedEndHour = draft.allowedEndHour ?? user.notificationAllowedEndHour
+  const notificationTimeZone = draft.notificationTimeZone ?? user.notificationTimeZone
+
+  const handleNotificationSettingsSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+
+    updateCurrentUserMutation.mutate(
+      {
+        user: {
+          notificationsEnabled,
+          notificationAllowedStartHour: allowedStartHour,
+          notificationAllowedEndHour: allowedEndHour,
+          notificationTimeZone,
+        },
+      },
+      {
+        onSuccess: () => {
+          setDraft({})
+          toast.success('Notification settings updated')
+        },
+        onError: (error: unknown) => {
+          toast.error(getApiErrorMessage(error, 'Failed to update notification settings'))
+        },
+      }
+    )
+  }
+
+  return (
+    <section className="glass-card p-6 sm:p-8 rounded-3xl space-y-5">
+      <h3 className="text-2xl font-black italic uppercase tracking-tighter text-slate-900 dark:text-white">
+        Notification Schedule
+      </h3>
+
+      <form onSubmit={handleNotificationSettingsSubmit} className="space-y-5">
+        <label className="flex items-center gap-3 text-sm font-bold text-slate-700 dark:text-slate-200">
+          <input
+            type="checkbox"
+            checked={notificationsEnabled}
+            onChange={(event) => setDraft((draft) => ({ ...draft, notificationsEnabled: event.target.checked }))}
+            className="h-4 w-4 rounded border-slate-300 text-primary-500 focus:ring-primary-500"
+          />
+          Notifications enabled
+        </label>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="space-y-2">
+            <label htmlFor="allowed-start-hour" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
+              From
+            </label>
+            <select
+              id="allowed-start-hour"
+              value={allowedStartHour}
+              onChange={(event) => setDraft((draft) => ({ ...draft, allowedStartHour: Number(event.target.value) }))}
+              className="w-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all text-slate-900 dark:text-white"
+            >
+              {Array.from({ length: 24 }, (_, hour) => (
+                <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="allowed-end-hour" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
+              To
+            </label>
+            <select
+              id="allowed-end-hour"
+              value={allowedEndHour}
+              onChange={(event) => setDraft((draft) => ({ ...draft, allowedEndHour: Number(event.target.value) }))}
+              className="w-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all text-slate-900 dark:text-white"
+            >
+              {Array.from({ length: 24 }, (_, hour) => (
+                <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="notification-time-zone" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
+              Timezone
+            </label>
+            <input
+              id="notification-time-zone"
+              type="text"
+              value={notificationTimeZone}
+              onChange={(event) => setDraft((draft) => ({ ...draft, notificationTimeZone: event.target.value }))}
+              className="w-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all text-slate-900 dark:text-white"
+            />
+            <button
+              type="button"
+              onClick={() => setDraft((draft) => ({
+                ...draft, notificationTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+              }))}
+              className="text-xs font-bold text-primary-500 hover:underline"
+            >
+              Use browser timezone
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={updateCurrentUserMutation.isPending}
+          className="h-11 px-6 rounded-2xl text-[10px] font-black uppercase tracking-[0.15em] bg-primary-500 text-white enabled:hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+        >
+          {updateCurrentUserMutation.isPending ? 'Saving...' : 'Save Notifications'}
+        </button>
+      </form>
+    </section>
+  )
+}

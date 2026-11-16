@@ -41,5 +41,20 @@ RSpec.describe Term, type: :model do
       expect(term).not_to be_valid
       expect(term.errors[:priority]).to include('must be greater than 0')
     end
+
+    it 'normalizes text consistently for creation and editing' do
+      term = described_class.create!(user: user, source: source, phrase: '  hello  ', meaning: '  привіт  ')
+
+      expect(term).to have_attributes(phrase: 'hello', meaning: 'привіт')
+      term.update!(phrase: '   ', meaning: ' definition only ')
+      expect(term.reload).to have_attributes(phrase: nil, meaning: 'definition only')
+    end
+
+    it 'rejects fractional priorities' do
+      term = described_class.new(user: user, source: source, phrase: 'hello', priority: 0.5)
+
+      expect(term).not_to be_valid
+      expect(term.errors[:priority]).to include('must be an integer')
+    end
   end
 end

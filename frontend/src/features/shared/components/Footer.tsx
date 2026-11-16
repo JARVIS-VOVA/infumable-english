@@ -7,20 +7,20 @@ export const Footer: React.FC = () => {
   const currentYear = new Date().getFullYear()
 
   return (
-    <footer className="w-full bg-slate-50 dark:bg-[#0a0a0c] border-t border-primary-500/10 py-12 mt-auto">
+    <footer className="w-full bg-slate-50 dark:bg-[#0a0a0c] border-t border-primary-500/10 py-6 mt-auto">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-8">
+        <div className="flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex-1 flex justify-center md:justify-start">
             <Link
               to={ROUTES.policy}
-              className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 hover:text-primary-500 transition-colors italic"
+              className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-primary-600 transition-colors italic"
             >
               Policy
             </Link>
           </div>
 
           <div className="flex-1 flex justify-center">
-            <p className="text-[10px] font-black text-slate-400 dark:text-slate-500 tracking-[0.2em] uppercase">
+            <p className="text-xs text-center text-slate-600 dark:text-slate-400">
               COPYRIGHT © 2019 - {currentYear} <span className="text-primary-500/20 mx-2 hidden sm:inline">|</span> INFUMABLE ENGLISH
             </p>
           </div>

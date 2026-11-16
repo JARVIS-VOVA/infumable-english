@@ -123,7 +123,6 @@ paths:
                       type: string
                     is_public:
                       type: boolean
-                      nullable: true
                     text:
                       type: string
                       nullable: true
@@ -163,6 +162,8 @@ paths:
       responses:
         '202':
           description: source updated
+        '422':
+          description: source update invalid payload
       requestBody:
         content:
           application/json:
@@ -176,7 +177,6 @@ paths:
                       type: string
                     is_public:
                       type: boolean
-                      nullable: true
               required:
               - source
     delete:
@@ -184,7 +184,7 @@ paths:
       tags:
       - Sources
       responses:
-        '200':
+        '204':
           description: source destroyed
   "/api/v1/sources/{id}/clone":
     parameters:
@@ -235,9 +235,36 @@ paths:
       summary: "#index"
       tags:
       - Terms
+      parameters:
+      - name: user_id
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: source_id
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: learnt
+        in: query
+        schema:
+          type: boolean
+        required: false
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: per_page
+        in: query
+        required: false
+        schema:
+          type: integer
       responses:
         '200':
-          description: terms list returned
+          description: terms list returns last page when requested page is out of
+            range
     post:
       summary: "#create"
       tags:
@@ -245,7 +272,9 @@ paths:
       parameters: []
       responses:
         '201':
-          description: term created
+          description: terms created from batch payload with blank row skipped
+        '422':
+          description: all rows are empty in batch payload
         '403':
           description: source does not belong to current user
       requestBody:
@@ -267,8 +296,26 @@ paths:
                       type: integer
                   required:
                   - source_id
-              required:
-              - term
+                terms:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      phrase:
+                        type: string
+                        nullable: true
+                      meaning:
+                        type: string
+                        nullable: true
+                      source_id:
+                        type: integer
+                    required:
+                    - source_id
+              oneOf:
+              - required:
+                - term
+              - required:
+                - terms
   "/api/v1/terms/{id}":
     parameters:
     - name: id
@@ -283,6 +330,8 @@ paths:
       responses:
         '200':
           description: term found
+        '404':
+          description: term belongs to another user
     patch:
       summary: "#update"
       tags:
@@ -291,6 +340,8 @@ paths:
       responses:
         '202':
           description: term updated
+        '422':
+          description: term update invalid
       requestBody:
         content:
           application/json:
@@ -358,7 +409,15 @@ paths:
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/user"
+                type: object
+                required:
+                - id
+                - username
+                properties:
+                  id:
+                    type: integer
+                  username:
+                    type: string
         '404':
           description: user not found
 servers:

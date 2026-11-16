@@ -32,7 +32,7 @@ RSpec.describe 'api/v1/sources', type: :request do
             type: :object,
             properties: {
               title: { type: :string },
-              is_public: { type: :boolean, nullable: true },
+              is_public: { type: :boolean },
               text: { type: :string, nullable: true }
             },
             required: ['title']
@@ -108,7 +108,7 @@ RSpec.describe 'api/v1/sources', type: :request do
             type: :object,
             properties: {
               title: { type: :string },
-              is_public: { type: :boolean, nullable: true }
+              is_public: { type: :boolean }
             }
           }
         },

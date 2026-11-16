@@ -2,7 +2,7 @@
 
 class Api::V1::SourcesController < ApplicationController
   def index
-    sources_scope = current_user.sources.includes(:terms, :user).order(created_at: :desc)
+    sources_scope = current_user.sources.with_terms_count.includes(:user).order(created_at: :desc, id: :desc)
     sources, pagination_meta = paginate(sources_scope)
 
     render json: {
@@ -15,13 +15,13 @@ class Api::V1::SourcesController < ApplicationController
     @source = current_user.sources.new(source_params)
     text = source_text_param
 
-    if @source.save
+    Source.transaction do
+      @source.save!
       SourceProcessor.new(text: text, source_id: @source.id).call if text.present?
-      @source.reload
-      return render json: SourceBlueprint.render_as_hash(@source, view: :with_terms), status: :created
     end
-
-    render json: { errors: @source.errors.full_messages }, status: :unprocessable_content
+    render json: SourceBlueprint.render_as_hash(@source.reload, view: :with_terms), status: :created
+  rescue ActiveRecord::RecordInvalid => e
+    render json: { errors: e.record.errors.full_messages }, status: :unprocessable_content
   end
 
   def show
@@ -52,7 +52,7 @@ class Api::V1::SourcesController < ApplicationController
   end
 
   def public_index
-    sources_scope = Source.publicly_available.includes(:terms, :user).order(created_at: :desc)
+    sources_scope = Source.publicly_available.with_terms_count.includes(:user).order(created_at: :desc, id: :desc)
     sources, pagination_meta = paginate(sources_scope)
 
     render json: {
@@ -77,6 +77,8 @@ class Api::V1::SourcesController < ApplicationController
     source.reload
 
     render json: SourceBlueprint.render_as_hash(source, view: :with_terms), status: :ok
+  rescue ActiveRecord::RecordInvalid => e
+    render json: { errors: e.record.errors.full_messages }, status: :unprocessable_content
   end
 
   private

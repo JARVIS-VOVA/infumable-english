@@ -2,6 +2,10 @@ export type AuthUser = {
   id: number;
   email: string;
   username: string;
+  notificationsEnabled: boolean;
+  notificationAllowedStartHour: number;
+  notificationAllowedEndHour: number;
+  notificationTimeZone: string;
 };
 
 export type Session = {

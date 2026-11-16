@@ -10,15 +10,28 @@ type GetTermsParams = {
   learnt?: boolean
 }
 
-export const getTerms = ({ page, perPage, sourceId, learnt }: GetTermsParams): Promise<PaginatedResponse<Term>> => {
+export const getTerms = ({ page, perPage, sourceId, learnt }: GetTermsParams, signal?: AbortSignal): Promise<PaginatedResponse<Term>> => {
   return api
-    .get('/api/v1/terms', { params: { page, perPage, sourceId, learnt } })
+    .get('/api/v1/terms', { params: { page, perPage, sourceId, learnt }, signal })
     .then((res) => res.data)
 }
 
-export const useTerms = ({ page, perPage, sourceId, learnt }: GetTermsParams) => {
+export const getTerm = (id: number, signal?: AbortSignal): Promise<Term> => {
+  return api.get<Term>(`/api/v1/terms/${id}`, { signal }).then((res) => res.data)
+}
+
+export const useTerms = ({ page, perPage, sourceId, learnt }: GetTermsParams, options: { enabled?: boolean } = {}) => {
   return useQuery({
     queryKey: ['terms', page, perPage, sourceId, learnt],
-    queryFn: () => getTerms({ page, perPage, sourceId, learnt }),
+    queryFn: ({ signal }) => getTerms({ page, perPage, sourceId, learnt }, signal),
+    enabled: options.enabled,
+  })
+}
+
+export const useTerm = (id: number | null) => {
+  return useQuery({
+    queryKey: ['term', id],
+    queryFn: ({ signal }) => getTerm(id as number, signal),
+    enabled: Boolean(id),
   })
 }

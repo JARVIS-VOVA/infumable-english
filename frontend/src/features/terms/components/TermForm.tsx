@@ -1,10 +1,12 @@
 import React from 'react'
 import { Form, Field } from 'react-final-form'
+import { FORM_ERROR } from 'final-form'
 import { useCreateTerm } from '../api/createTerms'
 import { useUpdateTerm } from '../api/updateTerm'
 import { Input, Button } from 'src/features/shared/components/ui'
 import type { Term } from '../types/index'
 import { useSources } from 'src/features/sources/api/getSources'
+import { getApiErrorMessage } from 'src/lib/apiError'
 
 type TermFormValues = {
   phrase?: string;
@@ -20,6 +22,7 @@ type TermFormProps = {
 };
 
 export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, onCancel, sourceId }) => {
+  const sourceSelectId = React.useId()
   const createMutation = useCreateTerm()
   const updateMutation = useUpdateTerm()
   const { data: sourcesResponse } = useSources({ page: 1, perPage: 100 })
@@ -34,7 +37,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
       const parsedSourceId = Number(values.sourceId)
       const payload = {
         phrase: values.phrase?.trim() ?? '',
-        meaning: values.meaning ?? null,
+        meaning: values.meaning?.trim() || null,
         sourceId: parsedSourceId,
       }
 
@@ -45,14 +48,14 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
       }
       onSuccess?.()
     } catch (error) {
-      console.error('Failed to save term', error)
+      return { [FORM_ERROR]: getApiErrorMessage(error, 'Could not save the term. Please try again.') }
     }
   }
 
   const validate = (values: TermFormValues) => {
     const errors: Record<string, string> = {}
-    if (!values.phrase?.trim()) errors.phrase = 'Phrase is required'
-    if (!values.sourceId) errors.sourceId = 'Source is required'
+    if (!values.phrase?.trim() && !values.meaning?.trim()) errors.phrase = 'Enter a phrase or a definition'
+    if (!Number.isSafeInteger(Number(values.sourceId)) || Number(values.sourceId) <= 0) errors.sourceId = 'Choose a source'
     return errors
   }
 
@@ -61,7 +64,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
       onSubmit={onSubmit}
       validate={validate}
       initialValues={{ ...initialValues, sourceId: defaultSourceId }}
-      render={({ handleSubmit, submitting, invalid }) => (
+      render={({ handleSubmit, submitting, invalid, submitError, dirtySinceLastSubmit }) => (
         <form onSubmit={handleSubmit} className="w-full space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <Field name="phrase">
@@ -92,13 +95,16 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
             <Field name="sourceId">
               {({ input, meta }) => (
                 <div className="flex flex-col gap-2">
-                  <label className="text-xs font-black uppercase italic tracking-widest text-slate-500 dark:text-slate-400 ml-1">
+                  <label htmlFor={sourceSelectId} className="text-xs font-black uppercase italic tracking-widest text-slate-500 dark:text-slate-400 ml-1">
                     Source
                   </label>
                   <select
                     {...input}
+                    id={sourceSelectId}
+                    aria-invalid={!!(meta.touched && meta.error)}
+                    aria-describedby={meta.touched && meta.error ? `${sourceSelectId}-error` : undefined}
                     className={`
-                      h-12 w-full rounded-2xl border-2 bg-white/50 dark:bg-[#0a0a0c]/50 px-4 py-2 text-sm backdrop-blur-sm
+                      h-12 w-full rounded-xl border bg-white dark:bg-slate-950 px-4 py-2 text-base
                       dark:text-slate-100 focus:outline-none transition-all duration-300
                       ${meta.touched && meta.error
                         ? 'border-red-500 focus:ring-4 focus:ring-red-500/10'
@@ -113,14 +119,16 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
                     ))}
                   </select>
                   {meta.touched && meta.error && (
-                    <p className="text-[10px] font-bold uppercase tracking-tight ml-1 text-red-500">{meta.error}</p>
+                    <p id={`${sourceSelectId}-error`} role="alert" className="text-sm text-red-600 dark:text-red-400">{meta.error}</p>
                   )}
                 </div>
               )}
             </Field>
           )}
 
-          <div className="flex items-center justify-end gap-3 pt-2">
+          {submitError && !dirtySinceLastSubmit && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{submitError}</p>}
+
+          <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
             {onCancel && (
               <Button
                 type="button"
@@ -129,7 +137,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
                 onClick={onCancel}
                 disabled={submitting}
               >
-                Discard
+                Cancel
               </Button>
             )}
             <Button
@@ -140,7 +148,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
               disabled={invalid || submitting}
               className="min-w-[140px]"
             >
-              {isEditMode ? 'Authorize Sync' : 'Secure Entry'}
+              {isEditMode ? 'Save changes' : 'Add term'}
             </Button>
           </div>
 

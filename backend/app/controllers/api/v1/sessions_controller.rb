@@ -6,6 +6,7 @@ class Api::V1::SessionsController < ApplicationController
   def create
     @user = User.find_by(email: user_params[:email])
     if @user&.valid_password?(user_params[:password])
+      disable_browser_push_subscription if current_user && current_user.id != @user.id
       sign_in(:user, @user)
       return head :ok
     end
@@ -18,11 +19,21 @@ class Api::V1::SessionsController < ApplicationController
   end
 
   def destroy
+    disable_browser_push_subscription
     reset_session
     head :ok
   end
 
   private
+
+  def disable_browser_push_subscription
+    return unless current_user
+
+    scope = current_user.push_subscriptions
+    subscriptions = scope.where(id: session.delete(:push_subscription_id))
+    subscriptions = subscriptions.or(scope.where(endpoint: params[:push_endpoint])) if params[:push_endpoint].present?
+    subscriptions.update_all(enabled: false)
+  end
 
   def user_params
     params.require(:session).permit(:email, :password)

@@ -3,7 +3,6 @@ import { useNavigate, useParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useDropzone } from 'react-dropzone'
-import * as XLSX from 'xlsx'
 import { BaseLayout } from 'src/features/shared/components/BaseLayout'
 import { Button, Card, Input } from 'src/features/shared/components/ui'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
@@ -17,6 +16,9 @@ import { useUpdateSource } from '../api/updateSource'
 import { useDeleteSource } from '../api/deleteSource'
 import { createTermsBulk, type BulkCreateTermInput } from 'src/features/terms/api/createTermsBulk'
 import type { Source, SourceTerm } from '../types'
+import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
+import { getApiErrorMessage } from 'src/lib/apiError'
+import { RequestState } from 'src/features/shared/components/RequestState'
 
 const TERMS_PAGE_SIZE = 10
 
@@ -25,7 +27,7 @@ const SourceView: React.FC = () => {
   const { id } = useParams()
   const sourceId = Number(id)
   const queryClient = useQueryClient()
-  const { data: source, isLoading, error } = useSource(sourceId)
+  const { data: source, isLoading, error, refetch, isFetching } = useSource(sourceId)
   const { data: currentUser } = useUser()
   const updateSourceMutation = useUpdateSource()
   const deleteSourceMutation = useDeleteSource()
@@ -52,6 +54,7 @@ const SourceView: React.FC = () => {
     async (file: File) => {
       setIsParsingImportFile(true)
       try {
+        const XLSX = await import('xlsx')
         const buffer = await file.arrayBuffer()
         const workbook = XLSX.read(buffer, { type: 'array' })
         const firstSheetName = workbook.SheetNames[0]
@@ -93,8 +96,7 @@ const SourceView: React.FC = () => {
         toast.success(`${parsedTerms.length} rows ready for import.`)
       } catch (err) {
         clearImportState()
-        toast.error('Could not parse the Excel file.')
-        console.error(err)
+        toast.error(getApiErrorMessage(err, 'Could not parse the Excel file.'))
       } finally {
         setIsParsingImportFile(false)
       }
@@ -102,16 +104,10 @@ const SourceView: React.FC = () => {
     [clearImportState, sourceId]
   )
 
-  React.useEffect(() => {
-    if (!source) return
-    setEditTitle(source.title)
-    setEditIsPublic(!!source.isPublic)
-  }, [source])
-
   const markKnownMutation = useMutation({
     mutationFn: (termId: number) => api.patch(`/api/v1/terms/${termId}`, { term: { learnt: true } }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['source', sourceId] })
+      await invalidateVocabulary(queryClient)
       toast.success('Marked as learnt')
     },
     onError: () => {
@@ -122,7 +118,7 @@ const SourceView: React.FC = () => {
   const markUnlearnedMutation = useMutation({
     mutationFn: (termId: number) => api.patch(`/api/v1/terms/${termId}`, { term: { learnt: false } }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['source', sourceId] })
+      await invalidateVocabulary(queryClient)
       toast.success('Moved to unlearned')
     },
     onError: () => {
@@ -133,8 +129,7 @@ const SourceView: React.FC = () => {
   const deleteTermMutation = useMutation({
     mutationFn: (termId: number) => api.delete(`/api/v1/terms/${termId}`),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['source', sourceId] })
-      await queryClient.invalidateQueries({ queryKey: ['terms'] })
+      await invalidateVocabulary(queryClient)
       toast.success('Term deleted')
     },
     onError: () => {
@@ -155,13 +150,12 @@ const SourceView: React.FC = () => {
           termsCount: (oldSource.termsCount ?? existingTerms.length) + createdTerms.length,
         }
       })
-      await queryClient.invalidateQueries({ queryKey: ['terms'] })
+      await invalidateVocabulary(queryClient)
       toast.success(`${createdTerms.length} terms imported`)
       clearImportState()
     },
     onError: (err) => {
-      toast.error('Could not import terms from Excel')
-      console.error(err)
+      toast.error(getApiErrorMessage(err, 'Could not import terms from Excel'))
     },
   })
 
@@ -203,8 +197,7 @@ const SourceView: React.FC = () => {
       toast.success('Source updated')
       setIsEditSourceOpen(false)
     } catch (err) {
-      toast.error('Could not update source')
-      console.error(err)
+      toast.error(getApiErrorMessage(err, 'Could not update source'))
     }
   }
 
@@ -219,8 +212,7 @@ const SourceView: React.FC = () => {
       toast.success('Source deleted')
       navigate(ROUTES.mySources)
     } catch (err) {
-      toast.error('Could not delete source')
-      console.error(err)
+      toast.error(getApiErrorMessage(err, 'Could not delete source'))
     }
   }
 
@@ -236,17 +228,18 @@ const SourceView: React.FC = () => {
       setAnalyzeText('')
       toast.success('Terms added from text')
     } catch (err) {
-      toast.error('Could not analyze text')
-      console.error(err)
+      toast.error(getApiErrorMessage(err, 'Could not analyze text'))
     }
   }
 
   const handleImportTerms = async () => {
     if (importTerms.length === 0 || importTermsMutation.isPending) return
-    await importTermsMutation.mutateAsync(importTerms)
+    try {
+      await importTermsMutation.mutateAsync(importTerms)
+    } catch {
+      // The mutation reports the error and keeps the parsed file ready to retry.
+    }
   }
-
-  console.log('importTerms', importTerms)
 
 
   const allTerms = source?.terms || []
@@ -272,11 +265,10 @@ const SourceView: React.FC = () => {
   }
 
   return (
-    <BaseLayout title="Source View" isLoading={isLoading}>
+    <BaseLayout title="Source" isLoading={isLoading}>
+      {isLoading && <RequestState title="Loading source…" />}
       {error && (
-        <Card className="border-red-500/40 bg-red-500/5">
-          <p className="text-red-500">Could not load source.</p>
-        </Card>
+        <RequestState isError title="Could not load source" message="It may be unavailable, or your connection may be interrupted." action="Try again" onAction={() => { void refetch() }} isLoading={isFetching} />
       )}
 
       {source && (
@@ -300,7 +292,7 @@ const SourceView: React.FC = () => {
                 </label>
               </div>
             ) : (
-              <h3 className="text-3xl font-black italic uppercase tracking-tighter">{source.title}</h3>
+              <h2 className="text-2xl sm:text-3xl font-black italic uppercase tracking-tight [overflow-wrap:anywhere]">{source.title}</h2>
             )}
             <div className="flex flex-wrap gap-2 mt-4">
               <span className="text-[10px] uppercase font-black tracking-widest px-2 py-1 rounded-full border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300">
@@ -346,7 +338,7 @@ const SourceView: React.FC = () => {
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => setIsEditSourceOpen(true)}
+                    onClick={() => { setEditTitle(source.title); setEditIsPublic(!!source.isPublic); setIsEditSourceOpen(true) }}
                   >
                     Edit source
                   </Button>
@@ -408,7 +400,8 @@ const SourceView: React.FC = () => {
                     Add more terms from any text: film subtitles, book paragraphs, articles, or transcripts.
                   </p>
                   <textarea
-                    className="w-full min-h-52 rounded-2xl border-2 border-slate-200 dark:border-white/10 bg-white/50 dark:bg-[#0a0a0c]/50 px-4 py-3 text-sm focus:outline-none focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 transition-all"
+                    aria-label="Text to analyse"
+                    className="w-full min-h-52 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 px-4 py-3 text-base focus:outline-none focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 transition-colors"
                     placeholder="Paste subtitles, book text, or article text to extract terms..."
                     value={analyzeText}
                     onChange={(event) => setAnalyzeText(event.target.value)}
@@ -521,15 +514,14 @@ const SourceView: React.FC = () => {
                       onCancel={() => setEditingTermId(null)}
                     />
                   ) : (
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-4">
-                        <span className="font-bold text-lg text-slate-900 dark:text-white">{term.phrase}</span>
-                        <span className="text-xs font-black uppercase tracking-widest text-primary-500">
-                          x{term.priority}
-                        </span>
+                    <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-base text-slate-900 dark:text-white [overflow-wrap:anywhere]">{term.phrase || term.meaning}</p>
+                        {term.phrase && term.meaning && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 [overflow-wrap:anywhere]">{term.meaning}</p>}
+                        <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Priority {term.priority ?? 1}</p>
                       </div>
                       {isOwner && (
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2 shrink-0">
                           <Button size="sm" variant="outline" onClick={() => setEditingTermId(term.id)}>
                             Edit
                           </Button>
@@ -537,7 +529,7 @@ const SourceView: React.FC = () => {
                             size="sm"
                             variant="danger"
                             isLoading={deleteTermMutation.isPending}
-                            onClick={() => deleteTermMutation.mutate(term.id)}
+                            onClick={() => { if (window.confirm('Delete this term?')) deleteTermMutation.mutate(term.id) }}
                           >
                             Delete
                           </Button>

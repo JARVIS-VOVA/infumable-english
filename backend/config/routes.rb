@@ -13,6 +13,14 @@ Rails.application.routes.draw do
       resources :users, only: %w[index create show]
       resource :current_user, only: %w[show update]
       resource :sessions, only: %w[create show destroy]
+      resources :push_subscriptions, only: %w[index create update destroy] do
+        collection do
+          get :vapid_public_key
+          post :test
+        end
+      end
+      resources :push_notification_deliveries, only: %w[index]
+      delete :push_subscriptions, to: 'push_subscriptions#destroy'
       resources :terms, only: %w[index create show update destroy]
       resources :sources, only: %w[index create show update destroy] do
         collection do
