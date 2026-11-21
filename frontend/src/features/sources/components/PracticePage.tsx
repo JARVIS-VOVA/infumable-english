@@ -211,6 +211,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
       setUnconfirmedAnswer({ snapshot, inFlight: true })
       try {
         const result = await saveRecallAnswer(sourceId, { termId: card.id, snapshot, answer: choice })
+        void invalidateVocabulary(client)
         if (!mounted.current) return
 
         setUnconfirmedAnswer(undefined)
@@ -221,7 +222,6 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
           confirmedAnswer: { snapshot, learnt: Boolean(result.newlyLearnt) },
         })
         saveSession(snapshotKey, null)
-        void invalidateVocabulary(client)
         await loadCard()
       } catch (requestError) {
         if (!mounted.current) return
@@ -253,8 +253,9 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
       setError('')
       try {
         await updateTerm({ id: card.id, term: { meaning }, expectedContentVersion: card.contentVersion })
-        if (!mounted.current) return
         void invalidateVocabulary(client)
+        if (!mounted.current) return
+
         await loadCard(presentation?.snapshot ?? undefined)
       } catch (requestError) {
         if (!mounted.current) return

@@ -8,13 +8,14 @@ type GetPublicSourcesParams = {
   perPage: number
 }
 
-export const getPublicSources = ({ page, perPage }: GetPublicSourcesParams): Promise<PaginatedResponse<Source>> => {
-  return api.get('/api/v1/sources/public', { params: { page, perPage } }).then((res) => res.data)
+export const getPublicSources = ({ page, perPage }: GetPublicSourcesParams, signal?: AbortSignal): Promise<PaginatedResponse<Source>> => {
+  return api.get('/api/v1/sources/public', { params: { page, perPage }, signal }).then((res) => res.data)
 }
 
 export const usePublicSources = ({ page, perPage }: GetPublicSourcesParams) => {
   return useQuery({
     queryKey: ['sources', 'public', page, perPage],
-    queryFn: () => getPublicSources({ page, perPage }),
+    queryFn: ({ signal }) => getPublicSources({ page, perPage }, signal),
+    refetchOnMount: (query) => query.state.isInvalidated,
   })
 }

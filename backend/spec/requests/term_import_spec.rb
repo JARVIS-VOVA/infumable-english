@@ -149,6 +149,9 @@ RSpec.describe 'Excel term import', type: :request do
       {}
     ]
 
+    get "/api/v1/sources/#{source.id}"
+    expect(json_response).to include(terms_count: 2, learnt_count: 1, unlearnt_count: 1, learning_count: 1, new_count: 0)
+
     import(rows)
 
     expect(response).to have_http_status(:created)
@@ -159,6 +162,9 @@ RSpec.describe 'Excel term import', type: :request do
     ])
     variant_id, blank_id, other_id = json_response.pluck(:id)
     expect(existing_cards.map { |card| card.reload.attributes }).to eq(original_attributes)
+
+    get "/api/v1/sources/#{source.id}"
+    expect(json_response).to include(terms_count: 4, learnt_count: 1, unlearnt_count: 3, learning_count: 1, new_count: 2)
 
     import(rows)
 

@@ -83,7 +83,8 @@ RSpec.describe 'Source terms pagination', type: :request do
 
     get source_path
 
-    expect(json_response).to include(terms_count: 11, learnt_count: 1, unlearnt_count: 10, untranslated_count: 11)
+    expect(json_response).to include(terms_count: 11, learnt_count: 1, unlearnt_count: 10, learning_count: 0,
+                                     new_count: 10, untranslated_count: 11)
 
     get "#{source_path}/terms", params: { page: 2, learnt: false }
 

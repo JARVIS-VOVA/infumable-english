@@ -63,6 +63,9 @@ RSpec.describe 'Text import confirmation', type: :request do
     translated = source.terms.create!(phrase: 'WORK', meaning: 'employment', learnt_at: 1.day.ago)
     keys = %w[work works worked]
 
+    get "/api/v1/sources/#{source.id}"
+    expect(json_response).to include(terms_count: 1, learnt_count: 1, unlearnt_count: 0, new_count: 0)
+
     first_preview = preview({ work: 3, works: 1, worked: 1 }, source_id: source.id)
     expect(first_preview.fetch(:words).pluck(:key, :existing, :total_occurrences)).to contain_exactly(
       ['work', true, 3], ['works', false, 1], ['worked', false, 1]
@@ -76,6 +79,9 @@ RSpec.describe 'Text import confirmation', type: :request do
     )
     confirm(second_preview.fetch(:id), keys)
     expect(response).to have_http_status(:ok)
+
+    get "/api/v1/sources/#{source.id}"
+    expect(json_response).to include(terms_count: 3, learnt_count: 1, unlearnt_count: 2, new_count: 2)
 
     get "/api/v1/sources/#{source.id}/terms"
     expect(json_response.fetch(:data).pluck(:phrase, :observed_frequency)).to contain_exactly(

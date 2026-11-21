@@ -14,6 +14,7 @@ import { prepareTextImport } from '../textImport'
 import type { TextImportWorkerRequest, TextImportWorkerResponse } from '../textImport.worker'
 import PublicSourcesPage from './PublicSourcesPage'
 import MySourcesPage from './MySourcesPage'
+import PracticePage from './PracticePage'
 import SourceView from './SourceView'
 
 vi.mock('src/lib/axios', () => ({ default: { get: vi.fn(), patch: vi.fn(), delete: vi.fn(), post: vi.fn() } }))
@@ -94,9 +95,12 @@ const xlsxFile = (worksheet: ReturnType<typeof utils.aoa_to_sheet>) => {
 const sourceRoutes = (path: string) => (
   <MemoryRouter initialEntries={[path]}>
     <Link to={otherSourcePath}>Open another source</Link>
+    <Link to="/sources/my">Open My Sources</Link>
+    <Link to="/sources/public">Open Public Sources</Link>
     <Routes>
       <Route path="/sources/my" element={<MySourcesPage />} />
       <Route path="/sources/public" element={<PublicSourcesPage />} />
+      <Route path="/sources/:id/practice" element={<PracticePage />} />
       <Route path="/sources/:id" element={<SourceView />} />
     </Routes>
   </MemoryRouter>
@@ -153,10 +157,10 @@ const ProductionQueryCleanup = ({ onClient }: { onClient?: (client: QueryClient)
   return null
 }
 
-const renderProductionSource = (onClient?: (client: QueryClient) => void) => render(
+const renderProductionSource = (onClient?: (client: QueryClient) => void, path = sourcePath) => render(
   <AppProviders>
     <ProductionQueryCleanup onClient={onClient} />
-    {sourceRoutes(sourcePath)}
+    {sourceRoutes(path)}
   </AppProviders>,
 )
 
@@ -181,8 +185,8 @@ beforeEach(() => {
     const isOwner = currentUser.id === source.userId
     switch (url) {
       case '/api/v1/current_user': return { data: currentUser }
-      case '/api/v1/sources': return { data: { data: [source] } }
-      case '/api/v1/sources/public': return { data: { data: [source] } }
+      case '/api/v1/sources':
+      case '/api/v1/sources/public': return { data: { data: [{ ...source, termsCount: terms.length }] } }
       case `/api/v1${sourcePath}`: {
         if (!isOwner) return { data: { ...source, termsCount: terms.length } }
 
@@ -423,6 +427,46 @@ describe('published dictionary', () => {
     expect(screen.getByText('10 terms')).toBeTruthy()
     expect(api.delete).toHaveBeenCalledWith('/api/v1/terms/11')
     confirm.mockRestore()
+  })
+
+  it('refreshes both affected sources when a practice answer is confirmed after navigation', async () => {
+    currentUser = author
+    const card = { ...numberedTerms(1)[0], learningScore: 2, learningThreshold: 3 }
+    terms = [card]
+    const saved = deferredRead()
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    vi.mocked(api.get).mockImplementation((url, config) => {
+      if (url === `/api/v1${otherSourcePath}` && terms[0].learnt) {
+        return Promise.resolve({ data: { ...otherSource, termsCount: 1, learntCount: 1, unlearntCount: 0 } })
+      }
+      return respond(url, config)
+    })
+    vi.mocked(api.post).mockImplementation(async (url) => {
+      if (url === `/api/v1${sourcePath}/practice`) {
+        return { data: { card, snapshot: 'practice-snapshot', learningEpoch: 0, progress: { unlearntCount: 1 } } }
+      }
+      if (url === recallPath(card.id)) {
+        await saved.promise
+        terms = [{ ...card, learningScore: 3, learnt: true }]
+        return { data: { card: terms[0], newlyLearnt: true } }
+      }
+      throw new Error(`Unexpected request to ${url}`)
+    })
+    const client = renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Practice' }))
+    await actions.click(await screen.findByRole('button', { name: 'Remember' }))
+    expect(api.post).toHaveBeenLastCalledWith(recallPath(card.id), { answer: 'remember', snapshot: 'practice-snapshot' })
+    await actions.click(screen.getByRole('link', { name: 'Open another source' }))
+    expect(await screen.findByRole('heading', { name: otherSource.title })).toBeTruthy()
+    expect(await screen.findByText('0 / 1 learnt')).toBeTruthy()
+
+    await act(async () => { saved.release() })
+    expect(await screen.findByText('1 / 1 learnt')).toBeTruthy()
+    expect(screen.getByText('0 remaining')).toBeTruthy()
+    expect(screen.getByText('100%')).toBeTruthy()
+    expect(client.getQueryState(['source', source.id, author.id])?.isInvalidated).toBe(true)
   })
 
   it('reloads after a stale learning action without repeating it automatically', async () => {
@@ -914,9 +958,10 @@ describe('published dictionary', () => {
 
   it('refreshes counts and pages after creating a card and analyzing text', async () => {
     currentUser = author
-    terms = numberedTerms(10)
-    const manual = { id: 11, phrase: 'manual card', meaning: null, sourceId: source.id }
-    const analyzed = { id: 12, phrase: 'Analyzed', meaning: null, sourceId: source.id }
+    terms = numberedTerms(11)
+    terms[0] = { ...terms[0], learnt: true, learningScore: 3, learningThreshold: 3 }
+    const manual = { id: 12, phrase: 'manual card', meaning: null, sourceId: source.id }
+    const analyzed = { id: 13, phrase: 'Analyzed', meaning: null, sourceId: source.id }
     const respond = vi.mocked(api.get).getMockImplementation()!
     let pendingPageSignal: { aborted: boolean } | undefined
     vi.mocked(api.get).mockImplementation((url, config) => {
@@ -961,13 +1006,22 @@ describe('published dictionary', () => {
       sourceId: source.id, frequencies: [{ key: 'analyzed', occurrences: 1 }],
     })
     expect(screen.getByRole('button', { name: 'Unlearned (11)' })).toBeTruthy()
+    expect(screen.getByText('1 / 12 learnt')).toBeTruthy()
+    expect(screen.getByText('8%')).toBeTruthy()
     await actions.click(screen.getByRole('button', { name: 'Save import' }))
     await screen.findByRole('button', { name: 'Unlearned (12)' })
 
     await screen.findByText(manual.phrase)
     expect(screen.getByText(analyzed.phrase)).toBeTruthy()
-    expect(screen.getByText('12 terms')).toBeTruthy()
+    expect(screen.getByText('13 terms')).toBeTruthy()
+    expect(screen.getByText('1 / 13 learnt')).toBeTruthy()
+    expect(screen.getByText('12 not started')).toBeTruthy()
+    expect(screen.getByText('12 remaining')).toBeTruthy()
+    expect(screen.getByText('7%')).toBeTruthy()
     expect(pendingPageSignal?.aborted).toBe(true)
+    await actions.click(screen.getByRole('button', { name: 'Learnt (1)' }))
+    expect(await screen.findByText('word 1')).toBeTruthy()
+    expect(screen.getByText('Score 3 / 3')).toBeTruthy()
   })
 
   it('shows the damaged file and retries confirmation of the four valid files without a new preview', async () => {
@@ -1492,8 +1546,9 @@ describe('published dictionary', () => {
   it('refreshes the server page after importing an Excel file', async () => {
     currentUser = author
     const success = vi.spyOn(toast, 'success')
-    terms = numberedTerms(10)
-    const imported = { id: 11, phrase: 'imported card', meaning: null, sourceId: source.id }
+    terms = numberedTerms(11)
+    terms[0] = { ...terms[0], learnt: true, learningScore: 3, learningThreshold: 3 }
+    const imported = { id: 12, phrase: 'imported card', meaning: null, sourceId: source.id }
     const sheet = utils.aoa_to_sheet([])
     utils.sheet_add_aoa(sheet, [['   ', '  ']], { origin: 'A3' })
     utils.sheet_add_aoa(sheet, [[imported.phrase]], { origin: 'A7' })
@@ -1501,22 +1556,39 @@ describe('published dictionary', () => {
       terms.push(imported)
       return { data: [imported] }
     })
-    renderSources()
+    renderProductionSource(undefined, '/sources/my')
     const actions = userEvent.setup()
 
-    await actions.click(await screen.findByRole('button', { name: 'Import from Excel' }))
+    expect(await screen.findByText('11 terms')).toBeTruthy()
+    await actions.click(screen.getByRole('link', { name: 'Open Public Sources' }))
+    expect(await screen.findByText('11 terms')).toBeTruthy()
+    await actions.click(screen.getByRole('link', { name: source.title }))
+    expect(await screen.findByText('1 / 11 learnt')).toBeTruthy()
+    expect(screen.getByText('9%')).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Import from Excel' }))
     await actions.upload(document.querySelector<HTMLInputElement>('input[type=file]')!, xlsxFile(sheet))
     await screen.findByText('1 row ready to upload')
     await actions.click(screen.getByRole('button', { name: 'Upload terms' }))
     await screen.findByRole('button', { name: 'Unlearned (11)' })
-    expect(screen.getByText('11 terms')).toBeTruthy()
+    expect(screen.getByText('12 terms')).toBeTruthy()
+    expect(screen.getByText('1 / 12 learnt')).toBeTruthy()
+    expect(screen.getByText('11 not started')).toBeTruthy()
+    expect(screen.getByText('11 remaining')).toBeTruthy()
+    expect(screen.getByText('8%')).toBeTruthy()
 
     await actions.click(screen.getByRole('button', { name: 'Next' }))
     expect(await screen.findByText(imported.phrase)).toBeTruthy()
     expect(api.post).toHaveBeenCalledWith('/api/v1/terms', {
       terms: [{ phrase: imported.phrase, meaning: null, sourceId: source.id, rowNumber: 7 }],
     })
+    await actions.click(screen.getByRole('button', { name: 'Learnt (1)' }))
+    expect(await screen.findByText('word 1')).toBeTruthy()
+    expect(screen.getByText('Score 3 / 3')).toBeTruthy()
     expect(success).toHaveBeenCalledWith('1 card added or updated from Excel.')
+    await actions.click(screen.getByRole('link', { name: 'Open My Sources' }))
+    expect(await screen.findByText('12 terms')).toBeTruthy()
+    await actions.click(screen.getByRole('link', { name: 'Open Public Sources' }))
+    expect(await screen.findByText('12 terms')).toBeTruthy()
     success.mockRestore()
   })
 
