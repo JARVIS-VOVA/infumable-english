@@ -3,7 +3,7 @@
 RSpec.describe PushNotificationSender do
   let(:subscription) { create(:push_subscription, last_seen_at: 2.days.ago) }
   let(:source) { Source.create!(user: subscription.user, title: 'Words') }
-  let(:term) { Term.create!(user: subscription.user, source: source, phrase: 'hello', meaning: 'привіт') }
+  let(:term) { source.terms.create!(phrase: 'hello', meaning: 'привіт') }
   let(:payload) { TermNotificationPayload.for(term) }
   let(:sender) { described_class.new(subscription) }
 
@@ -12,9 +12,9 @@ RSpec.describe PushNotificationSender do
     allow(WebPush).to receive(:payload_send)
   end
 
-  it 'records successful delivery without pretending the browser has been seen' do
+  it 'records successful delivery without pretending the browser has been seen', :aggregate_failures do
     last_seen_at = subscription.last_seen_at
-    sender.call(**payload)
+    expect(sender.call(**payload)).to be(true)
 
     expect(subscription.reload).to have_attributes(last_delivery_status: 'sent', failure_count: 0,
                                                    last_seen_at: last_seen_at)
@@ -22,14 +22,28 @@ RSpec.describe PushNotificationSender do
     expect(WebPush).to have_received(:payload_send).with(hash_including(open_timeout: 5, read_timeout: 10, ttl: 3600))
   end
 
-  it 'sends actions and the term link in the encrypted payload' do
-    sender.call(**payload)
+  it 'sends review actions and a public locator in an actionable notification', :aggregate_failures do
+    snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'push')
+    sender.call(**TermNotificationPayload.for(term, snapshot: snapshot, subscription: subscription))
 
     expect(WebPush).to have_received(:payload_send) do |**args|
       message = JSON.parse(args[:message])
-      expect(message).to include('term_id' => term.id, 'url' => "/terms?term_id=#{term.id}")
-      expect(message['actions'].pluck('action')).to eq(%w[open-term mark-learnt])
+      presentation_id = RecallSnapshot.read(snapshot).presentation_id
+      expect(message).to include('term_id' => term.id, 'url' => "/terms?term_id=#{term.id}&push_review=#{presentation_id}")
+      expect(message['actions'].pluck('action')).to eq(%w[remember forgot])
+      expect(args[:message]).not_to include(snapshot, subscription.auth, subscription.endpoint)
     end
+  end
+
+  it 'sends and records a nonempty prompt for a legacy card with only a definition', :aggregate_failures do
+    term.update!(phrase: nil)
+    snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'push')
+
+    expect(sender.call(**TermNotificationPayload.for(term, snapshot: snapshot, subscription: subscription))).to be(true)
+    expect(WebPush).to have_received(:payload_send) do |**args|
+      expect(JSON.parse(args[:message])).to include('body' => term.meaning)
+    end
+    expect(subscription.push_notification_deliveries.last).to have_attributes(status: 'sent', body: term.meaning)
   end
 
   [Net::ReadTimeout, Net::OpenTimeout, SocketError, OpenSSL::SSL::SSLError, Errno::ECONNRESET].each do |error_class|

@@ -21,5 +21,29 @@ RSpec.describe TermNotificationPayload do
     payload = described_class.for(Term.new(id: 7, phrase: 'hello', meaning: 'привіт'))
 
     expect(payload).to include(body: 'hello - привіт', url: '/terms?term_id=7')
+    expect(payload).not_to have_key(:actions)
+  end
+
+  it 'sends only the word for one shared push review, even before translation' do
+    subscription = create(:push_subscription)
+    second_device = create(:push_subscription, user: subscription.user)
+    source = subscription.user.sources.create!(title: 'Words')
+    term = source.terms.create!(phrase: 'hello')
+    snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'push')
+
+    first = described_class.for(term, snapshot: snapshot, subscription: subscription)
+    second = described_class.for(term, snapshot: snapshot, subscription: second_device)
+
+    expect(first).to include(body: 'hello', actions: [{ action: 'remember', title: 'Remember' },
+                                                     { action: 'forgot', title: 'Forgot' }])
+    expect(first).to eq(second)
+    expect(described_class.for(term, snapshot: snapshot, subscription: create(:push_subscription))).not_to have_key(:actions)
+  end
+
+  it 'includes the existing translation in read-only feedback' do
+    term = Term.new(id: 7, phrase: 'hello', meaning: 'привіт')
+
+    expect(described_class.feedback(term)).to include(body: 'hello - привіт', url: '/terms?term_id=7', tag: 'feedback-7')
+    expect(described_class.feedback(term)).not_to have_key(:actions)
   end
 end

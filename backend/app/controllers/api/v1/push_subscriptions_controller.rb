@@ -28,7 +28,12 @@ class Api::V1::PushSubscriptionsController < ApplicationController
   def update
     subscription = current_user.push_subscriptions.find(params[:id])
 
-    if subscription.update(update_params)
+    updated = subscription.with_lock do
+      raise ActiveRecord::RecordNotFound unless subscription.user_id == current_user.id
+
+      subscription.update(update_params)
+    end
+    if updated
       return render json: subscription_payload(subscription), status: :ok
     end
 

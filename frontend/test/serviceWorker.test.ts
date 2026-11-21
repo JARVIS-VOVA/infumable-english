@@ -1,0 +1,121 @@
+import { readFileSync } from 'node:fs'
+import { URL as NodeURL } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import { describe, expect, it, vi } from 'vitest'
+
+const script = readFileSync(new NodeURL('../public/sw.js', import.meta.url), 'utf8')
+const origin = 'https://words.example'
+const apiBase = 'https://api.example/'
+const presentation = 'b3d292cd-79fe-422f-9300-46bc5131ec4d'
+const reviewPath = `/terms?term_id=7&push_review=${presentation}`
+const proof = { endpoint: 'https://push.example/device', keys: { p256dh: 'public-key', auth: 'secret' } }
+
+type ClickEvent = {
+  action: string
+  notification: { data: object; close: () => void }
+  waitUntil: (request: Promise<unknown>) => void
+}
+
+function loadWorker(configured = true) {
+  let onClick: (event: ClickEvent) => void
+  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ card: { id: 7 } }) })
+  const openWindow = vi.fn()
+  const matchAll = vi.fn().mockResolvedValue([])
+  const close = vi.fn()
+  const getSubscription = vi.fn().mockResolvedValue({ toJSON: () => proof })
+  const showNotification = vi.fn()
+  const href = configured ? `${origin}/sw.js?api_base=${encodeURIComponent(apiBase)}` : `${origin}/sw.js`
+
+  runInNewContext(script, {
+    self: {
+      location: { origin, href },
+      addEventListener: (type: string, callback: (event: ClickEvent) => void) => {
+        if (type === 'notificationclick') onClick = callback
+      },
+      clients: { openWindow, matchAll },
+      registration: { pushManager: { getSubscription }, showNotification },
+    },
+    fetch, URL: NodeURL, AbortController, setTimeout, clearTimeout,
+  })
+
+  function click(action: string, data: object) {
+    let completion: Promise<unknown>
+    onClick({ action, notification: { data, close }, waitUntil: (request) => { completion = request } })
+    return completion!
+  }
+
+  return { click, fetch, close, getSubscription, openWindow, matchAll, showNotification }
+}
+
+describe('notification clicks', () => {
+  it.each(['', 'mark-learnt'])('opens an existing card on old notification action "%s"', async (action) => {
+    const worker = loadWorker()
+
+    await worker.click(action, { url: '/terms?term_id=7', termId: 7 })
+
+    expect(worker.close).toHaveBeenCalledOnce()
+    expect(worker.openWindow).toHaveBeenCalledWith(`${origin}/terms?term_id=7`)
+    expect(worker.fetch).not.toHaveBeenCalled()
+  })
+
+  it('opens the new review without submitting when native buttons are unavailable', async () => {
+    const worker = loadWorker()
+    const focus = vi.fn()
+    worker.matchAll.mockResolvedValue([{ url: origin + reviewPath, focus }])
+
+    await worker.click('', { url: reviewPath })
+
+    expect(focus).toHaveBeenCalledOnce()
+    expect(worker.fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(['remember', 'forgot'])('posts only an explicit "%s" action from the current device', async (answer) => {
+    const worker = loadWorker()
+
+    await worker.click(answer, { url: reviewPath })
+
+    const [[url, options]] = worker.fetch.mock.calls
+    expect(url.href).toBe(`${apiBase}api/v1/push_reviews/${presentation}/answer`)
+    expect(options).toMatchObject({ method: 'POST', credentials: 'include', redirect: 'error' })
+    expect(JSON.parse(options.body)).toEqual({ term_id: '7', answer, subscription: proof })
+    expect(worker.openWindow).not.toHaveBeenCalled()
+  })
+
+  it.each(['config', 'session', 'network', 'subscription', 'response'])('opens an unconfirmed review when %s is unavailable', async (failure) => {
+    const worker = loadWorker(failure !== 'config')
+    if (failure === 'session') worker.fetch.mockResolvedValue({ ok: false, status: 401 })
+    if (failure === 'network') worker.fetch.mockRejectedValue(new TypeError('network unavailable'))
+    if (failure === 'subscription') worker.getSubscription.mockResolvedValue(null)
+    if (failure === 'response') worker.fetch.mockResolvedValue({ ok: true, json: async () => ({ status: 'ok' }) })
+
+    await worker.click('forgot', { url: reviewPath })
+
+    expect(worker.openWindow).toHaveBeenCalledWith(`${origin}${reviewPath}&push_answer=unconfirmed`)
+    expect(worker.fetch).toHaveBeenCalledTimes(failure === 'config' || failure === 'subscription' ? 0 : 1)
+  })
+
+  it('discards cross-origin targets before opening a window or posting an answer', async () => {
+    const worker = loadWorker()
+
+    await worker.click('forgot', { url: `https://other.example${reviewPath}` })
+
+    expect(worker.openWindow).toHaveBeenCalledWith(`${origin}/terms`)
+    expect(worker.fetch).not.toHaveBeenCalled()
+  })
+
+  it('offers a read-only link when a slow failure prevents opening a window', async () => {
+    const worker = loadWorker()
+    worker.fetch.mockRejectedValue(new TypeError('network unavailable'))
+    worker.openWindow.mockRejectedValueOnce(new Error('activation has elapsed'))
+
+    await worker.click('forgot', { url: reviewPath })
+
+    const fallback = `${origin}${reviewPath}&push_answer=unconfirmed`
+    expect(worker.showNotification).toHaveBeenCalledWith('Review answer unconfirmed', expect.objectContaining({
+      data: { url: fallback },
+    }))
+    await worker.click('', { url: fallback })
+    expect(worker.openWindow).toHaveBeenCalledWith(fallback)
+    expect(worker.fetch).toHaveBeenCalledOnce()
+  })
+})

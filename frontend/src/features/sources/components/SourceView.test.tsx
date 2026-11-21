@@ -1,0 +1,1972 @@
+import { lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { onlineManager, QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { BrowserRouter, Link, MemoryRouter, Route, Routes } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { utils, write } from 'xlsx'
+import api from 'src/lib/axios'
+import { AppProviders } from 'src/providers/AppProviders'
+import type { Source, SourceTerm } from '../types'
+import { sourceDuplicatesKey, type SourceDuplicateGroup } from '../api/sourceDuplicates'
+import { prepareTextImport } from '../textImport'
+import type { TextImportWorkerRequest, TextImportWorkerResponse } from '../textImport.worker'
+import PublicSourcesPage from './PublicSourcesPage'
+import MySourcesPage from './MySourcesPage'
+import SourceView from './SourceView'
+
+vi.mock('src/lib/axios', () => ({ default: { get: vi.fn(), patch: vi.fn(), delete: vi.fn(), post: vi.fn() } }))
+vi.mock('src/features/shared/components/BaseLayout', () => ({ BaseLayout: ({ children }: { children: ReactNode }) => <main>{children}</main> }))
+
+const author = { id: 1, username: 'author' }
+const reader = { id: 2, username: 'reader' }
+const sourcePath = '/sources/10'
+const sourceTermsPath = `/api/v1${sourcePath}/terms`
+const recallPath = (termId: number) => `${sourceTermsPath}/${termId}/recall`
+const duplicatesPath = `/api/v1${sourcePath}/duplicates`
+const textImportsPath = '/api/v1/text_imports'
+const otherSourcePath = '/sources/20'
+const otherSource: Source = { id: 20, title: 'Another source', isPublic: false, userId: author.id }
+let source: Source
+let terms: SourceTerm[]
+let duplicateGroups: SourceDuplicateGroup[]
+let currentUser: typeof reader
+let importWorkers: TestTextImportWorker[]
+
+class TestTextImportWorker {
+  url: URL
+  options: WorkerOptions
+  onmessage?: (event: MessageEvent<TextImportWorkerResponse>) => void
+  terminate = vi.fn()
+
+  constructor(url: URL, options: WorkerOptions) {
+    this.url = url
+    this.options = options
+    importWorkers.push(this)
+  }
+
+  postMessage = vi.fn(async ({ text, files }: TextImportWorkerRequest) => {
+    const report = (data: TextImportWorkerResponse) => this.onmessage?.(new MessageEvent('message', { data }))
+    const { frequencies } = await prepareTextImport(text, files, (result) => report({ type: 'input', result }))
+    report({ type: 'complete', frequencies })
+  })
+}
+
+const numberedTerms = (count: number) => Array.from({ length: count }, (_, index) => ({
+  id: index + 1,
+  phrase: `word ${index + 1}`,
+  meaning: `definition ${index + 1}`,
+  priority: 6,
+  sourceId: source.id,
+  learnt: false,
+  contentVersion: index + 1,
+}))
+
+const deferredRead = () => {
+  let release!: () => void
+  const promise = new Promise<void>((resolve) => { release = resolve })
+  return { promise, release }
+}
+
+const failedConfirmation = (rollback: boolean) => rollback
+  ? { response: { status: 422, data: { errors: ['Could not confirm the import. Try saving again.'] } } }
+  : new Error('Connection lost before receiving confirmation')
+
+const duplicateGroup = (phrase: string, id: number): SourceDuplicateGroup => ({
+  phrase,
+  phraseKey: phrase.toLowerCase(),
+  observedFrequency: 7,
+  terms: [
+    { id, phrase, meaning: 'first translation', learnt: true, contentVersion: 2 },
+    { id: id + 1, phrase: phrase.toUpperCase(), meaning: 'second translation', learnt: false, contentVersion: 4 },
+  ],
+})
+
+const xlsxFile = (worksheet: ReturnType<typeof utils.aoa_to_sheet>) => {
+  const workbook = utils.book_new()
+  utils.book_append_sheet(workbook, worksheet)
+  const file = new File([], 'cards.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => write(workbook, { bookType: 'xlsx', type: 'array' }) })
+  return file
+}
+
+const sourceRoutes = (path: string) => (
+  <MemoryRouter initialEntries={[path]}>
+    <Link to={otherSourcePath}>Open another source</Link>
+    <Routes>
+      <Route path="/sources/my" element={<MySourcesPage />} />
+      <Route path="/sources/public" element={<PublicSourcesPage />} />
+      <Route path="/sources/:id" element={<SourceView />} />
+    </Routes>
+  </MemoryRouter>
+)
+
+const renderSources = (path = sourcePath) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={client}>{sourceRoutes(path)}</QueryClientProvider>)
+  return client
+}
+
+const renderSourcesWithPendingSettings = (initialUrl = '/sources/my', settingsUrl = '/settings') => {
+  const chunk = deferredRead()
+  const loadSettings = vi.fn(async () => {
+    await chunk.promise
+    return { default: () => <h1>Settings</h1> }
+  })
+  const Settings = lazy(loadSettings)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const previousUrl = window.location.href
+  const previousEntry: unknown = window.history.state
+  window.history.replaceState(null, '', initialUrl)
+  const view = render(
+    <QueryClientProvider client={client}>
+      <BrowserRouter>
+        <Link to={settingsUrl}>Open Settings</Link>
+        <Suspense fallback={<p>Loading page…</p>}>
+          <Routes>
+            <Route path="/sources/my" element={<MySourcesPage />} />
+            <Route path="/sources/:id" element={<SourceView />} />
+            <Route path="/settings" element={<Settings />} />
+          </Routes>
+        </Suspense>
+      </BrowserRouter>
+    </QueryClientProvider>,
+  )
+
+  return {
+    loadSettings,
+    releaseSettings: chunk.release,
+    cleanup: () => {
+      view.unmount()
+      window.history.replaceState(previousEntry, '', previousUrl)
+    },
+  }
+}
+
+const ProductionQueryCleanup = ({ onClient }: { onClient?: (client: QueryClient) => void }) => {
+  const client = useQueryClient()
+  useEffect(() => {
+    onClient?.(client)
+    return () => client.clear()
+  }, [client, onClient])
+  return null
+}
+
+const renderProductionSource = (onClient?: (client: QueryClient) => void) => render(
+  <AppProviders>
+    <ProductionQueryCleanup onClient={onClient} />
+    {sourceRoutes(sourcePath)}
+  </AppProviders>,
+)
+
+beforeEach(() => {
+  currentUser = reader
+  source = {
+    id: 10,
+    title: 'Published dictionary',
+    isPublic: true,
+    userId: author.id,
+    authorUsername: author.username,
+  }
+  terms = []
+  duplicateGroups = []
+  importWorkers = []
+  vi.resetAllMocks()
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  vi.stubGlobal('Worker', TestTextImportWorker)
+  toast.remove()
+  window.sessionStorage.clear()
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    const isOwner = currentUser.id === source.userId
+    switch (url) {
+      case '/api/v1/current_user': return { data: currentUser }
+      case '/api/v1/sources': return { data: { data: [source] } }
+      case '/api/v1/sources/public': return { data: { data: [source] } }
+      case `/api/v1${sourcePath}`: {
+        const learntCount = terms.filter((term) => term.learnt).length
+        const progressCounts = isOwner ? { learntCount, unlearntCount: terms.length - learntCount, resetProgressSnapshot: 'reset-snapshot' } : {}
+        return { data: { ...source, termsCount: terms.length, ...progressCounts } }
+      }
+      case sourceTermsPath: {
+        const { page, learnt } = config?.params ?? {}
+        const filtered = isOwner ? terms.filter((term) => !!term.learnt === learnt) : terms
+        const totalPages = Math.max(1, Math.ceil(filtered.length / 10))
+        const currentPage = Math.min(page, totalPages)
+        return {
+          data: {
+            data: filtered.slice((currentPage - 1) * 10, currentPage * 10).map((term) => isOwner
+              ? { ...term, learningSnapshot: `snapshot-${term.id}-${term.contentVersion}` }
+              : term),
+            meta: { currentPage, totalPages, totalCount: filtered.length, perPage: 10 },
+          },
+        }
+      }
+      case duplicatesPath: {
+        if (!isOwner) throw new Error('Unexpected duplicates request from a reader')
+        const totalPages = Math.max(1, Math.ceil(duplicateGroups.length / 10))
+        const currentPage = Math.min(Number(config?.params?.page), totalPages)
+        return { data: {
+          data: duplicateGroups.slice((currentPage - 1) * 10, currentPage * 10),
+          meta: { currentPage, totalPages, totalCount: duplicateGroups.length, perPage: 10 },
+        } }
+      }
+      case `/api/v1${otherSourcePath}`: return { data: { ...otherSource, termsCount: 1, learntCount: 0, unlearntCount: 1 } }
+      case `/api/v1${otherSourcePath}/terms`: return {
+        data: { data: [{ id: 999, phrase: 'another card', sourceId: otherSource.id }], meta: { currentPage: 1, totalPages: 1 } },
+      }
+      default: {
+        const term = terms.find((item) => url === `/api/v1/terms/${item.id}`)
+        if (isOwner && term) return { data: term }
+        throw new Error(`Unexpected request to ${url}`)
+      }
+    }
+  })
+})
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('published dictionary', () => {
+  it('opens from Public Sources and lets a reader see all cards without learning controls', async () => {
+    terms = numberedTerms(11)
+    terms[0].observedFrequency = 6
+    renderSources('/sources/public')
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('link', { name: source.title }))
+
+    await screen.findByText('word 1')
+    expect(screen.getByText('definition 1')).toBeTruthy()
+    expect(screen.getByText('Observed occurrences: 6')).toBeTruthy()
+    expect(screen.getAllByText('Frequency unknown')).toHaveLength(9)
+    expect(screen.getByText('11 terms')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /learnt|learn again|edit|delete|practice/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /add term|analyze|import/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Duplicates' })).toBeNull()
+
+    await actions.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByText('word 11')).toBeTruthy()
+    expect(api.get).toHaveBeenLastCalledWith(sourceTermsPath, expect.objectContaining({ params: { page: 2 } }))
+    expect(screen.queryByRole('button', { name: /learnt/i })).toBeNull()
+  })
+
+  it('gives a reader a neutral empty state', async () => {
+    renderSources()
+
+    expect(await screen.findByText('This source has no terms.')).toBeTruthy()
+    expect(screen.queryByText(/learnt|unlearned/i)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
+  })
+
+  it.each([403, 503])('hides the reader’s cached cards when the source refresh fails with %s', async (status) => {
+    terms = [{ id: 1, phrase: 'first card', meaning: null, sourceId: source.id }]
+    const client = renderSources()
+    await screen.findByText('first card')
+
+    vi.mocked(api.get).mockRejectedValueOnce({ response: { status } })
+    await act(() => client.invalidateQueries({ queryKey: ['source', source.id] }))
+
+    await screen.findByRole('heading', { name: 'Could not load source' })
+    expect(screen.queryByText('first card')).toBeNull()
+  })
+
+  it('keeps the learning tabs for the owner and hides progress and edit state from a reader', async () => {
+    currentUser = author
+    terms = [
+      { id: 1, phrase: 'first card', meaning: 'first definition', sourceId: source.id, learnt: true, contentVersion: 0 },
+      { id: 2, phrase: 'second card', meaning: null, sourceId: source.id, learnt: false, contentVersion: 0 },
+    ]
+    const client = renderSources()
+    const actions = userEvent.setup()
+
+    await screen.findByRole('button', { name: 'Unlearned (1)' })
+    expect(await screen.findByText('second card')).toBeTruthy()
+    expect(screen.queryByText('first card')).toBeNull()
+    await actions.click(screen.getByRole('button', { name: 'Learnt (1)' }))
+    expect(await screen.findByText('first card')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Learn again' })).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText('Phrase')).toBeTruthy()
+
+    currentUser = reader
+    act(() => { client.setQueryData(['user'], reader) })
+
+    await screen.findByText('second card')
+    expect(screen.getByText('first card')).toBeTruthy()
+    expect(screen.queryByLabelText('Phrase')).toBeNull()
+    expect(screen.queryByRole('button', { name: /learnt|learn again/i })).toBeNull()
+    expect(api.get).toHaveBeenLastCalledWith(sourceTermsPath, expect.objectContaining({ params: { page: 1 } }))
+  })
+
+  it('keeps an untranslated card available for three separate Already know actions', async () => {
+    currentUser = author
+    terms = [{ ...numberedTerms(1)[0], meaning: null, learningScore: 0, learningThreshold: 3 }]
+    vi.mocked(api.post).mockImplementation(async () => {
+      const term = terms[0]
+      const learningScore = (term.learningScore ?? 0) + 1
+      terms = [{ ...term, learningScore, learnt: learningScore === 3 }]
+      return { data: { card: terms[0] } }
+    })
+    renderSources()
+    const actions = userEvent.setup()
+    const alreadyKnow = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Already know' })
+
+    for (const score of [0, 1, 2]) {
+      await screen.findByText(`Score ${score} / 3`)
+      expect(screen.getByRole('button', { name: 'Learnt (0)' })).toBeTruthy()
+      await waitFor(() => expect(alreadyKnow().disabled).toBe(false))
+      await actions.click(alreadyKnow())
+    }
+
+    await screen.findByText('No unlearned terms.')
+    expect(screen.queryByRole('button', { name: 'Already know' })).toBeNull()
+    await actions.click(await screen.findByRole('button', { name: 'Learnt (1)' }))
+    expect(await screen.findByText('Score 3 / 3')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Learn again' })).toBeTruthy()
+
+    const requests = vi.mocked(api.post).mock.calls
+    expect(requests).toHaveLength(3)
+    const actionIds = requests.map(([path, data]) => {
+      expect(path).toBe(recallPath(1))
+      expect(data).toEqual({ answer: 'remember', snapshot: 'snapshot-1-1', actionId: expect.any(String) })
+      return (data as { actionId: string }).actionId
+    })
+    expect(new Set(actionIds).size).toBe(3)
+  })
+
+  it('refreshes both counts and returns to a valid page after moving or deleting its last card', async () => {
+    currentUser = author
+    terms = numberedTerms(11)
+    vi.mocked(api.post).mockImplementation(async (_, data) => {
+      const term = terms.at(-1)!
+      term.learnt = (data as { answer: string }).answer === 'remember'
+      return { data: { card: term } }
+    })
+    vi.mocked(api.delete).mockImplementation(async () => {
+      terms.pop()
+      return { data: null }
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Next' }))
+    await screen.findByText('word 11')
+    await actions.click(screen.getByRole('button', { name: 'Already know' }))
+    await screen.findByText('word 1')
+    expect(api.post).toHaveBeenLastCalledWith(recallPath(11), { answer: 'remember', snapshot: 'snapshot-11-11', actionId: expect.any(String) })
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Unlearned (10)' })).toBeTruthy()
+
+    await actions.click(screen.getByRole('button', { name: 'Learnt (1)' }))
+    await screen.findByText('word 11')
+    await actions.click(screen.getByRole('button', { name: 'Learn again' }))
+    await screen.findByText('No learnt terms yet.')
+    expect(api.post).toHaveBeenLastCalledWith(recallPath(11), { answer: 'learn_again', snapshot: 'snapshot-11-11', actionId: expect.any(String) })
+
+    await actions.click(screen.getByRole('button', { name: 'Unlearned (11)' }))
+    await screen.findByText('word 1')
+    await actions.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('word 11')
+    await actions.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByText('word 1')
+    expect(screen.getByText('10 terms')).toBeTruthy()
+    expect(api.delete).toHaveBeenCalledWith('/api/v1/terms/11')
+    confirm.mockRestore()
+  })
+
+  it('reloads after a stale learning action without repeating it automatically', async () => {
+    currentUser = author
+    terms = numberedTerms(1)
+    renderSources()
+    const actions = userEvent.setup()
+    await screen.findByText('word 1')
+    terms = [{ ...terms[0], meaning: 'new definition', contentVersion: 3 }]
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 409 } })
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { card: terms[0] } })
+    const reads = vi.mocked(api.get).mock.calls.length
+
+    await actions.click(screen.getByRole('button', { name: 'Already know' }))
+    await screen.findByText('Learning progress changed')
+    expect(screen.getByText('definition 1')).toBeTruthy()
+    expect(api.get).toHaveBeenCalledTimes(reads)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Already know' }).disabled).toBe(true)
+    expect(api.post).toHaveBeenLastCalledWith(recallPath(1), { answer: 'remember', snapshot: 'snapshot-1-1', actionId: expect.any(String) })
+
+    await actions.click(screen.getByRole('button', { name: 'Reload terms' }))
+    await screen.findByText('new definition')
+    expect(api.post).toHaveBeenCalledTimes(1)
+    await actions.click(screen.getByRole('button', { name: 'Already know' }))
+    expect(api.post).toHaveBeenLastCalledWith(recallPath(1), { answer: 'remember', snapshot: 'snapshot-1-3', actionId: expect.any(String) })
+  })
+
+  it.each([401, 403, 404].flatMap((status) => [
+    { status, action: 'Already know', learnt: false, answer: 'remember' },
+    { status, action: 'Learn again', learnt: true, answer: 'learn_again' },
+  ]))('keeps the visible card and counts after $action returns $status', async ({ status, action, learnt, answer }) => {
+    currentUser = author
+    terms = numberedTerms(3).map((term) => ({ ...term, learnt: term.id === 1 ? learnt : !learnt }))
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status } })
+    renderSources()
+    const actions = userEvent.setup()
+    if (learnt) await actions.click(await screen.findByRole('button', { name: 'Learnt (1)' }))
+
+    const update = await screen.findByRole<HTMLButtonElement>('button', { name: action })
+    const reads = vi.mocked(api.get).mock.calls.length
+    await actions.click(update)
+
+    expect(await screen.findByText('Learning progress changed')).toBeTruthy()
+    expect(screen.getByText('word 1')).toBeTruthy()
+    expect(screen.getByText('definition 1')).toBeTruthy()
+    expect(screen.getByRole('button', { name: `Learnt (${learnt ? 1 : 2})` })).toBeTruthy()
+    expect(update.disabled).toBe(true)
+    expect(api.post).toHaveBeenCalledWith(recallPath(1), { answer, snapshot: 'snapshot-1-1', actionId: expect.any(String) })
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.get).toHaveBeenCalledTimes(reads)
+  })
+
+  it('keeps the card visible and retries the same action after a lost response', async () => {
+    currentUser = author
+    terms = numberedTerms(1)
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 503 } })
+    vi.mocked(api.post).mockResolvedValue({ data: { card: { ...terms[0], learningScore: 1, learningThreshold: 3 } } })
+    renderSources()
+    const actions = userEvent.setup()
+
+    const alreadyKnow = await screen.findByRole<HTMLButtonElement>('button', { name: 'Already know' })
+    await actions.click(alreadyKnow)
+    const retry = await screen.findByRole('button', { name: 'Retry update' })
+    expect(alreadyKnow.disabled).toBe(true)
+    expect(screen.getByText('definition 1')).toBeTruthy()
+    await actions.click(retry)
+    await waitFor(() => expect(alreadyKnow.disabled).toBe(false))
+    expect(vi.mocked(api.post).mock.calls[1]).toEqual(vi.mocked(api.post).mock.calls[0])
+
+    await actions.click(alreadyKnow)
+    expect(vi.mocked(api.post).mock.calls[2][1]).not.toEqual(vi.mocked(api.post).mock.calls[0][1])
+  })
+
+  it('refreshes the current dictionary after receiving a historical receipt', async () => {
+    currentUser = author
+    terms = [{ ...numberedTerms(1)[0], learningScore: 2, learningThreshold: 3 }]
+    vi.mocked(api.post).mockRejectedValueOnce(new Error('The response was lost'))
+    const feedback = vi.spyOn(toast, 'success')
+    renderSources()
+    const actions = userEvent.setup()
+    await actions.click(await screen.findByRole('button', { name: 'Already know' }))
+    const retry = await screen.findByRole('button', { name: 'Retry update' })
+
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { card: { ...terms[0], learnt: true, learningScore: 3 } } })
+    terms = [{ ...terms[0], learningScore: 0 }]
+    await actions.click(retry)
+
+    expect(await screen.findByText('Score 0 / 3')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Unlearned (1)' })).toBeTruthy()
+    expect(feedback).toHaveBeenCalledWith('Progress update confirmed')
+    expect(feedback).not.toHaveBeenCalledWith('Marked as learnt')
+    feedback.mockRestore()
+  })
+
+  it('requires fresh source details and the active page after reconnecting, even when the active tab changes', async () => {
+    currentUser = author
+    terms = numberedTerms(2)
+    terms[0] = { ...terms[0], learnt: true, learningScore: 3, learningThreshold: 3 }
+    const actions = userEvent.setup()
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    const late = deferredRead()
+    const details = deferredRead()
+    const learnt = deferredRead()
+    const unlearned = deferredRead()
+    const refreshed = { details: false, learnt: false, unlearned: false }
+    let phase = 'initial'
+    let staleSignal: { aborted: boolean } | undefined
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (phase === 'stale' && url === sourceTermsPath && config?.params?.learnt === true) {
+        staleSignal = config.signal
+        const stale = await respond(url, config)
+        await late.promise
+        return stale
+      }
+      if (phase === 'refresh') {
+        if (url === `/api/v1${sourcePath}`) {
+          refreshed.details = true
+          await details.promise
+        } else if (url === sourceTermsPath && config?.params?.learnt === true) {
+          refreshed.learnt = true
+          await learnt.promise
+        } else if (url === sourceTermsPath && config?.params?.learnt === false) {
+          refreshed.unlearned = true
+          await unlearned.promise
+        }
+      }
+      return respond(url, config)
+    })
+    let client!: QueryClient
+    renderProductionSource((currentClient) => { client = currentClient })
+    const reset = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Reset progress' })
+    const learnAgain = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Learn again' })
+
+    try {
+      await screen.findByRole('button', { name: 'Already know' })
+      await actions.click(screen.getByRole('button', { name: 'Learnt (1)' }))
+      await screen.findByRole('button', { name: 'Learn again' })
+      await waitFor(() => expect(learnAgain().disabled).toBe(false))
+
+      phase = 'stale'
+      let preDisconnectRead!: Promise<void>
+      act(() => {
+        preDisconnectRead = client.refetchQueries({ queryKey: ['source', 10, author.id, 'terms', 1, true], exact: true })
+      })
+      await waitFor(() => expect(staleSignal).toBeDefined())
+      act(() => onlineManager.setOnline(false))
+      expect(staleSignal?.aborted).toBe(true)
+      expect(learnAgain().disabled).toBe(true)
+      expect(reset().disabled).toBe(true)
+
+      terms[0] = { ...terms[0], learnt: false, learningScore: 2 }
+      phase = 'refresh'
+      act(() => onlineManager.setOnline(true))
+      await waitFor(() => expect(refreshed).toMatchObject({ details: true, learnt: true }))
+      await act(async () => {
+        late.release()
+        await preDisconnectRead
+      })
+      expect(learnAgain().disabled).toBe(true)
+      expect(reset().disabled).toBe(true)
+      expect(screen.getByText('Refreshing learning progress…')).toBeTruthy()
+      await actions.click(learnAgain())
+      expect(api.post).not.toHaveBeenCalled()
+
+      await act(async () => { learnt.release() })
+      await screen.findByText('No learnt terms yet.')
+      await actions.click(screen.getByRole('button', { name: 'Unlearned (1)' }))
+      await waitFor(() => expect(refreshed.unlearned).toBe(true))
+      await act(async () => { details.release() })
+      await screen.findByRole('button', { name: 'Unlearned (2)' })
+      expect(reset().disabled).toBe(true)
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Already know' }).disabled).toBe(true)
+
+      await act(async () => { unlearned.release() })
+      await screen.findByText('Score 2 / 3')
+      await waitFor(() => expect(reset().disabled).toBe(false))
+      expect(screen.getAllByRole<HTMLButtonElement>('button', { name: 'Already know' }).every((button) => !button.disabled)).toBe(true)
+      expect(screen.queryByRole('button', { name: 'Learn again' })).toBeNull()
+      expect(api.post).not.toHaveBeenCalled()
+    } finally {
+      act(() => onlineManager.setOnline(true))
+    }
+  })
+
+  it.each([
+    { resource: 'source', endpoint: `/api/v1${sourcePath}` },
+    { resource: 'terms', endpoint: sourceTermsPath },
+  ])('keeps a draft and an explicit pending retry when the fresh $resource read fails', async ({ resource, endpoint }) => {
+    currentUser = author
+    terms = numberedTerms(1)
+    const actions = userEvent.setup()
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let failRefresh = false
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === endpoint && failRefresh) {
+        failRefresh = false
+        throw { response: { status: 503 } }
+      }
+      return respond(url, config)
+    })
+    vi.mocked(api.post).mockRejectedValueOnce(new Error('The response was lost'))
+    renderProductionSource()
+
+    try {
+      const answer = await screen.findByRole<HTMLButtonElement>('button', { name: 'Already know' })
+      await actions.click(screen.getByRole('button', { name: 'Add Term Manually' }))
+      const draft = screen.getByLabelText<HTMLInputElement>('Phrase')
+      await actions.type(draft, 'Unsaved term')
+      await actions.click(answer)
+      await screen.findByRole('button', { name: 'Retry update' })
+
+      act(() => onlineManager.setOnline(false))
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry update' }).disabled).toBe(true)
+      failRefresh = true
+      act(() => onlineManager.setOnline(true))
+      await screen.findByRole('heading', { name: `Could not load ${resource}` })
+      expect(screen.getByLabelText('Phrase')).toBe(draft)
+      expect(draft.value).toBe('Unsaved term')
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Reset progress' }).disabled).toBe(true)
+      expect(api.post).toHaveBeenCalledTimes(1)
+
+      await actions.click(screen.getByRole('button', { name: 'Try again' }))
+      await screen.findByRole('button', { name: 'Already know' })
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Already know' }).disabled).toBe(true)
+      expect(screen.getByLabelText('Phrase')).toBe(draft)
+      expect(api.post).toHaveBeenCalledTimes(1)
+
+      vi.mocked(api.post).mockResolvedValueOnce({ data: { card: terms[0] } })
+      await actions.click(screen.getByRole('button', { name: 'Retry update' }))
+      await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Already know' }).disabled).toBe(false))
+      expect(vi.mocked(api.post).mock.calls[1]).toEqual(vi.mocked(api.post).mock.calls[0])
+      expect(draft.value).toBe('Unsaved term')
+    } finally {
+      act(() => onlineManager.setOnline(true))
+    }
+  })
+
+  it('names the source in the reset confirmation and sends only the confirmed reset', async () => {
+    currentUser = author
+    terms = numberedTerms(1)
+    vi.mocked(api.post).mockResolvedValue({ data: { learningEpoch: 1 } })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    renderSources()
+    const actions = userEvent.setup()
+    const reset = await screen.findByRole('button', { name: 'Reset progress' })
+    await actions.click(reset)
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(source.title))
+    expect(api.post).not.toHaveBeenCalled()
+    await actions.click(reset)
+    expect(api.post).toHaveBeenCalledWith('/api/v1/sources/10/reset_progress', { snapshot: 'reset-snapshot', actionId: expect.any(String) })
+    confirm.mockRestore()
+  })
+
+  it('keeps an editor draft when another session changes the card and it leaves its tab', async () => {
+    currentUser = author
+    terms = [{ ...numberedTerms(1)[0], learnt: true }]
+    const client = renderSources()
+    const actions = userEvent.setup()
+    await actions.click(await screen.findByRole('button', { name: 'Learnt (1)' }))
+    await actions.click(await screen.findByRole('button', { name: 'Edit' }))
+    const definition = screen.getByLabelText<HTMLInputElement>('Definition')
+    await actions.clear(definition)
+    await actions.type(definition, 'my draft')
+
+    terms = [{ ...terms[0], meaning: 'new definition', learnt: false, contentVersion: 2 }]
+    await act(() => client.invalidateQueries({ queryKey: ['source', source.id] }))
+    vi.mocked(api.patch).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+    await actions.click(screen.getByRole('button', { name: 'Save changes' }))
+    const reload = await screen.findByRole('button', { name: 'Reload card' })
+    expect(definition.value).toBe('my draft')
+    expect(api.patch).toHaveBeenLastCalledWith('/api/v1/terms/1', {
+      term: { phrase: 'word 1', meaning: 'my draft' }, expectedContentVersion: 1,
+    })
+
+    await actions.click(reload)
+    expect(await screen.findByDisplayValue('new definition')).toBeTruthy()
+  })
+
+  it.each([
+    { resource: 'source', endpoint: `/api/v1${sourcePath}` },
+    { resource: 'terms', endpoint: sourceTermsPath },
+  ])('keeps an editor conflict and draft through a failed background $resource refresh and retry', async ({ resource, endpoint }) => {
+    currentUser = author
+    terms = numberedTerms(2)
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let failNextRefresh = false
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (failNextRefresh && url === endpoint) {
+        failNextRefresh = false
+        throw { response: { status: 503 } }
+      }
+      return respond(url, config)
+    })
+    vi.mocked(api.patch).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+    vi.mocked(api.post).mockImplementationOnce(async () => {
+      terms[1] = { ...terms[1], learnt: true }
+      failNextRefresh = true
+      return { data: { card: terms[1] } }
+    })
+
+    renderSources()
+    const actions = userEvent.setup()
+    const [editFirst] = await screen.findAllByRole('button', { name: 'Edit' })
+    await actions.click(editFirst)
+    const definition = screen.getByLabelText<HTMLInputElement>('Definition')
+    await actions.clear(definition)
+    await actions.type(definition, 'my draft')
+    await actions.click(screen.getByRole('button', { name: 'Save changes' }))
+    const reloadCard = await screen.findByRole('button', { name: 'Reload card' })
+
+    await actions.click(screen.getByRole('button', { name: 'Already know' }))
+    const errorHeading = await screen.findByRole('heading', { name: `Could not load ${resource}` })
+    expect(screen.getByLabelText('Definition')).toBe(definition)
+    expect(definition.value).toBe('my draft')
+    expect(screen.getByRole('button', { name: 'Reload card' })).toBe(reloadCard)
+
+    await actions.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByRole('button', { name: 'Unlearned (1)' })
+    await waitFor(() => expect(errorHeading.isConnected).toBe(false))
+    expect(screen.getByLabelText('Definition')).toBe(definition)
+    expect(definition.value).toBe('my draft')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save changes' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Reload card' })).toBe(reloadCard)
+  })
+
+  it.each([
+    { status: 401, key: ['source', 10, author.id], errorTitle: 'Could not load source' },
+    { status: 403, key: ['source', 10, author.id, 'terms'], errorTitle: 'Could not load terms' },
+    { status: 404, key: ['source', 10, author.id], errorTitle: 'Could not load source' },
+  ])('hides owner cards and their editor on a $status response', async ({ status, key, errorTitle }) => {
+    currentUser = author
+    terms = numberedTerms(3)
+    terms[2] = { ...terms[2], learnt: true }
+    const client = renderSources()
+    const actions = userEvent.setup()
+    await actions.click(await screen.findByRole('button', { name: 'Learnt (1)' }))
+    await screen.findByText('word 3')
+    await actions.click(screen.getByRole('button', { name: 'Unlearned (2)' }))
+    const [editFirst] = await screen.findAllByRole('button', { name: 'Edit' })
+    await actions.click(editFirst)
+    await actions.type(screen.getByLabelText('Definition'), ' draft')
+
+    vi.mocked(api.get).mockRejectedValueOnce({ response: { status } })
+    await act(() => client.invalidateQueries({ queryKey: key, exact: key.length === 3 }))
+
+    await screen.findByRole('heading', { name: errorTitle })
+    expect(screen.queryByLabelText('Definition')).toBeNull()
+    expect(screen.queryByText('word 2')).toBeNull()
+    expect(screen.queryByText('word 3')).toBeNull()
+    expect(screen.queryByText(source.title)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Practice' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Unlearned|Learnt/ })).toBeNull()
+
+    if (status === 403) {
+      const respond = vi.mocked(api.get).getMockImplementation()!
+      let rejectTerms = true
+      vi.mocked(api.get).mockImplementation(async (url, config) => {
+        if (url === sourceTermsPath && rejectTerms) {
+          rejectTerms = false
+          throw { response: { status: 503 } }
+        }
+        return respond(url, config)
+      })
+      const retry = screen.getByRole<HTMLButtonElement>('button', { name: 'Try again' })
+      await actions.click(retry)
+      await waitFor(() => {
+        expect(rejectTerms).toBe(false)
+        expect(retry.disabled).toBe(false)
+      })
+      expect(screen.queryByText(source.title)).toBeNull()
+    }
+
+    await actions.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByText('word 1')
+    expect(screen.queryByLabelText('Definition')).toBeNull()
+  })
+
+  it('checks the source list before closing the editor of a deleted card', async () => {
+    currentUser = author
+    terms = numberedTerms(2)
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let holdTermsRefresh = false
+    let releaseTermsRefresh!: () => void
+    const pendingTerms = new Promise<void>((resolve) => { releaseTermsRefresh = resolve })
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (holdTermsRefresh && url === sourceTermsPath) await pendingTerms
+      return respond(url, config)
+    })
+
+    renderSources()
+    const actions = userEvent.setup()
+    const [editFirst] = await screen.findAllByRole('button', { name: 'Edit' })
+    await actions.click(editFirst)
+    await actions.type(screen.getByLabelText('Definition'), ' draft')
+    holdTermsRefresh = true
+    vi.mocked(api.patch).mockRejectedValueOnce({ response: { status: 404 } })
+    await actions.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    const close = await screen.findByRole<HTMLButtonElement>('button', { name: 'Close editor' })
+    expect(close.disabled).toBe(true)
+    expect(screen.queryByLabelText('Definition')).toBeNull()
+
+    terms = terms.slice(1)
+    releaseTermsRefresh()
+    await waitFor(() => expect(close.disabled).toBe(false))
+    await actions.click(close)
+    expect(screen.queryByText('word 1')).toBeNull()
+    expect(screen.getByText('word 2')).toBeTruthy()
+  })
+
+  it('waits for the restored second page after deleting and replacing its last card', async () => {
+    currentUser = author
+    terms = numberedTerms(11)
+    const replacement = { id: 12, phrase: 'replacement card', meaning: null, sourceId: source.id }
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let deferPageTwo = false
+    let releasePageTwo!: () => void
+    const pendingPageTwo = new Promise<void>((resolve) => { releasePageTwo = resolve })
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (deferPageTwo && url === sourceTermsPath && config?.params?.page === 2) {
+        await pendingPageTwo
+      }
+      return respond(url, config)
+    })
+    vi.mocked(api.delete).mockImplementation(async () => {
+      terms.pop()
+      return { data: null }
+    })
+    vi.mocked(api.post).mockImplementation(async () => {
+      terms.push(replacement)
+      return { data: [replacement] }
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Next' }))
+    await screen.findByText('word 11')
+    await actions.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByText('word 1')
+
+    await actions.click(screen.getByRole('button', { name: 'Add Term Manually' }))
+    await actions.type(screen.getByLabelText('Phrase'), replacement.phrase)
+    await actions.click(screen.getByRole('button', { name: 'Add term' }))
+    deferPageTwo = true
+    await actions.click(await screen.findByRole('button', { name: 'Next' }))
+
+    expect(screen.queryByText('word 1')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+    expect(screen.getByText('Loading terms…')).toBeTruthy()
+
+    releasePageTwo()
+    expect(await screen.findByText(replacement.phrase)).toBeTruthy()
+    expect(screen.queryByText('word 1')).toBeNull()
+    confirm.mockRestore()
+  })
+
+  it('resets the term page and pending edits when navigating to another source', async () => {
+    currentUser = author
+    terms = numberedTerms(11)
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Next' }))
+    await screen.findByText('word 11')
+    await actions.click(screen.getByRole('button', { name: 'Edit' }))
+    await actions.click(screen.getByRole('link', { name: 'Open another source' }))
+
+    await screen.findByText('another card')
+    expect(screen.queryByLabelText('Phrase')).toBeNull()
+    expect(api.get).toHaveBeenLastCalledWith(`/api/v1${otherSourcePath}/terms`, expect.objectContaining({ params: { page: 1, learnt: false } }))
+  })
+
+  it('retries the failed term page without displaying cards from the previous page', async () => {
+    terms = numberedTerms(11)
+    renderSources()
+    const actions = userEvent.setup()
+
+    await screen.findByText('word 1')
+    vi.mocked(api.get).mockRejectedValueOnce(new Error('Network unavailable'))
+    await actions.click(screen.getByRole('button', { name: 'Next' }))
+
+    await screen.findByRole('heading', { name: 'Could not load terms' })
+    expect(screen.queryByText('word 1')).toBeNull()
+    await actions.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('word 11')).toBeTruthy()
+  })
+
+  it('refreshes counts and pages after creating a card and analyzing text', async () => {
+    currentUser = author
+    terms = numberedTerms(10)
+    const manual = { id: 11, phrase: 'manual card', meaning: null, sourceId: source.id }
+    const analyzed = { id: 12, phrase: 'Analyzed', meaning: null, sourceId: source.id }
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let pendingPageSignal: { aborted: boolean } | undefined
+    vi.mocked(api.get).mockImplementation((url, config) => {
+      if (url === sourceTermsPath && config?.params?.page === 2 && !pendingPageSignal) {
+        pendingPageSignal = config?.signal
+        return new Promise(() => {})
+      }
+      return respond(url, config)
+    })
+    vi.mocked(api.post).mockImplementation(async (url) => {
+      if (url === '/api/v1/terms') {
+        terms.push(manual)
+        return { data: [manual] }
+      }
+      if (url === textImportsPath) {
+        return { data: {
+          id: 'preview-1',
+          words: [{ key: 'analyzed', phrase: analyzed.phrase, existing: false, addedOccurrences: 1, totalOccurrences: 1 }],
+        } }
+      }
+      if (url === `${textImportsPath}/preview-1/confirm`) {
+        terms.push(analyzed)
+        return { data: source }
+      }
+      throw new Error(`Unexpected request to ${url}`)
+    })
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Add Term Manually' }))
+    await actions.type(screen.getByLabelText('Phrase'), manual.phrase)
+    await actions.click(screen.getByRole('button', { name: 'Add term' }))
+    await screen.findByRole('button', { name: 'Unlearned (11)' })
+    await actions.click(await screen.findByRole('button', { name: 'Next' }))
+    await screen.findByText('Loading terms…')
+
+    await actions.click(screen.getByRole('button', { name: 'Analyze Text' }))
+    await actions.type(screen.getByLabelText('Text to analyze'), analyzed.phrase)
+    await actions.click(screen.getByRole('button', { name: 'Preview import' }))
+    await screen.findByRole('heading', { name: 'Review import' })
+    expect(api.post).toHaveBeenLastCalledWith(textImportsPath, {
+      sourceId: source.id, frequencies: [{ key: 'analyzed', occurrences: 1 }],
+    })
+    expect(screen.getByRole('button', { name: 'Unlearned (11)' })).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Save import' }))
+    await screen.findByRole('button', { name: 'Unlearned (12)' })
+
+    await screen.findByText(manual.phrase)
+    expect(screen.getByText(analyzed.phrase)).toBeTruthy()
+    expect(screen.getByText('12 terms')).toBeTruthy()
+    expect(pendingPageSignal?.aborted).toBe(true)
+  })
+
+  it('shows the damaged file and retries confirmation of the four valid files without a new preview', async () => {
+    currentUser = author
+    const kingCard = { id: 1, phrase: 'King', meaning: null, sourceId: source.id, observedFrequency: 2 }
+    terms = [kingCard]
+    const subtitle = new File(['1\n00:00:01,000 --> 00:00:03,000\nKing king Jon'], 'episode.srt')
+    const vtt = new File(['WEBVTT\n\n00:01.000 --> 00:03.000\nKing'], 'another.vtt')
+    const badFile = new File(['broken'], 'broken.vtt')
+    const third = new File(['1\n00:00:01,000 --> 00:00:03,000\nKing Jon'], 'third.srt')
+    const fourth = new File(['WEBVTT\n\n00:01.000 --> 00:03.000\nKing Jon Jon'], 'fourth.vtt')
+    const remainingRead = deferredRead()
+    const readThird = third.arrayBuffer.bind(third)
+    vi.spyOn(third, 'arrayBuffer').mockImplementation(async () => {
+      await remainingRead.promise
+      return readThird()
+    })
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: {
+        id: 'preview-2',
+        words: [
+          { key: 'king', phrase: 'King', existing: true, addedOccurrences: 5, totalOccurrences: 7 },
+          { key: 'jon', phrase: 'Jon', existing: false, addedOccurrences: 4, totalOccurrences: 4 },
+        ],
+      } })
+      .mockRejectedValueOnce(new Error('Network disconnected'))
+      .mockImplementationOnce(async () => {
+        kingCard.observedFrequency = 7
+        return { data: source }
+      })
+    renderSources()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
+    const uploadLabel = 'Upload TXT, SRT, or VTT files'
+    const batch = [subtitle, vtt, badFile, third, fourth]
+    await user.upload(screen.getByLabelText(uploadLabel), batch)
+    await user.click(screen.getByRole('button', { name: 'Preview import' }))
+
+    expect(await screen.findByText('Processing locally… 3 of 5 processed.')).toBeTruthy()
+    const partialResults = within(screen.getByRole('list', { name: 'Import files' }))
+    expect(partialResults.getAllByRole('listitem')).toHaveLength(3)
+    expect(within(partialResults.getByText(badFile.name).closest('li')!).getByText(/Could not read the subtitle cues/)).toBeTruthy()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(importWorkers).toHaveLength(1)
+    expect(importWorkers[0].url.pathname).toMatch(/textImport\.worker\.ts$/)
+    expect(importWorkers[0].options).toEqual({ type: 'module' })
+    expect(importWorkers[0].postMessage).toHaveBeenCalledExactlyOnceWith({ text: '', files: batch })
+    expect(importWorkers[0].terminate).not.toHaveBeenCalled()
+    await act(async () => { remainingRead.release() })
+
+    const king = await screen.findByRole('row', { name: /King.*In dictionary/ })
+    expect(importWorkers[0].terminate).toHaveBeenCalledTimes(1)
+    expect(within(king).getAllByRole('cell').slice(1).map((cell) => cell.textContent)).toEqual(['5', '7'])
+    expect(within(king).queryByRole('button')).toBeNull()
+    expect(screen.getByText('Observed occurrences: 2')).toBeTruthy()
+    const files = within(screen.getByRole('list', { name: 'Import files' }))
+    expect(files.getAllByRole('listitem')).toHaveLength(batch.length)
+    for (const file of [subtitle, vtt, third, fourth]) {
+      expect(within(files.getByText(file.name).closest('li')!).getByText(/occurrences/)).toBeTruthy()
+    }
+    const brokenResult = within(files.getByText(badFile.name).closest('li')!)
+    expect(brokenResult.getByText(/Could not read the subtitle cues/)).toBeTruthy()
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
+      sourceId: source.id, frequencies: [{ key: 'king', occurrences: 5 }, { key: 'jon', occurrences: 4 }],
+    })
+    const wordFrequencies = within(screen.getByRole('region', { name: 'Word frequencies' }))
+    await user.click(wordFrequencies.getByRole('button', { name: 'Remove Jon from preview' }))
+    expect(wordFrequencies.queryByRole('row', { name: /Jon/ })).toBeNull()
+    expect(screen.getByText('0 new cards selected')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Save import' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not confirm the import')
+    expect(wordFrequencies.queryByRole('row', { name: /Jon/ })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Retry save' }))
+    await screen.findByRole('button', { name: 'Preview import' })
+    expect(await screen.findByText('Observed occurrences: 7')).toBeTruthy()
+    expect(screen.queryByText('Jon')).toBeNull()
+
+    const confirms = vi.mocked(api.post).mock.calls.slice(1)
+    expect(confirms).toEqual(Array(2).fill([`${textImportsPath}/preview-2/confirm`, { selectedKeys: [] }]))
+    expect(screen.getByLabelText<HTMLInputElement>(uploadLabel).files).toHaveLength(0)
+    await user.upload(screen.getByLabelText(uploadLabel), subtitle)
+    expect(screen.getByLabelText<HTMLInputElement>(uploadLabel).files?.item(0)).toBe(subtitle)
+  })
+
+  it.each(['collapse', 'navigation'])('stops local processing on %s and ignores late results', async (exit) => {
+    currentUser = author
+    const read = deferredRead()
+    const file = new File(['Old words'], 'old.txt')
+    const readFile = file.arrayBuffer.bind(file)
+    vi.spyOn(file, 'arrayBuffer').mockImplementation(async () => {
+      await read.promise
+      return readFile()
+    })
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { id: 'current-preview', words: [] } })
+    renderSources()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
+    await user.upload(screen.getByLabelText('Upload TXT, SRT, or VTT files'), file)
+    await user.click(screen.getByRole('button', { name: 'Preview import' }))
+    expect(await screen.findByText('Processing locally… 0 of 1 processed.')).toBeTruthy()
+
+    const worker = importWorkers[0]
+    await user.click(exit === 'collapse'
+      ? screen.getByRole('button', { name: 'Analyze Text' })
+      : screen.getByRole('link', { name: 'Open another source' }))
+    expect(worker.terminate).toHaveBeenCalledTimes(1)
+
+    await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
+    await user.type(screen.getByLabelText('Text to analyze'), 'Current')
+    await act(async () => { read.release() })
+    expect(screen.queryByText(file.name)).toBeNull()
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Text to analyze').value).toBe('Current')
+    expect(api.post).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Preview import' }))
+    await screen.findByRole('button', { name: 'Save import' })
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
+      sourceId: exit === 'collapse' ? source.id : otherSource.id, frequencies: [{ key: 'current', occurrences: 1 }],
+    })
+  })
+
+  it('shows local word counts before the server responds and retries a failed draft with counts alone', async () => {
+    currentUser = author
+    const request = deferredRead()
+    const unsupportedWord = '\u{10940}'
+    vi.mocked(api.post)
+      .mockImplementationOnce(async () => {
+        await request.promise
+        throw new Error('Connection lost before receiving the draft')
+      })
+      .mockResolvedValueOnce({ data: {
+        id: 'retry-preview',
+        words: [{ key: "don't", phrase: "Don't", existing: true, addedOccurrences: 2, totalOccurrences: 4 }],
+      } })
+    renderSources()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
+    await user.type(screen.getByLabelText('Text to analyze'), `Don’t don't ${unsupportedWord}`)
+    await user.click(screen.getByRole('button', { name: 'Preview import' }))
+
+    const localWord = await screen.findByRole('row', { name: /don't/ })
+    expect(within(localWord).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(["don't", '2', '—'])
+    expect(screen.getByRole('row', { name: new RegExp(unsupportedWord) })).toBeTruthy()
+    expect(screen.getByText('Checking the Source for existing words…')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Save import' })).toBeNull()
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
+      sourceId: source.id, frequencies: [{ key: "don't", occurrences: 2 }, { key: unsupportedWord, occurrences: 1 }],
+    })
+
+    await act(async () => { request.release() })
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Retry preview' }))
+    const serverWord = await screen.findByRole('row', { name: /Don't.*In dictionary/ })
+    expect(within(serverWord).getAllByRole('cell').slice(1).map((cell) => cell.textContent)).toEqual(['2', '4'])
+    expect(screen.queryByRole('row', { name: new RegExp(unsupportedWord) })).toBeNull()
+    expect(screen.getByText(/1 word form was skipped/)).toBeTruthy()
+    expect(vi.mocked(api.post).mock.calls[0]).toEqual(vi.mocked(api.post).mock.calls[1])
+  })
+
+  it('lets the user edit local input after a failed preview request', async () => {
+    currentUser = author
+    vi.mocked(api.post).mockRejectedValueOnce(new Error('Connection lost before receiving the draft'))
+      .mockResolvedValueOnce({ data: { id: 'corrected-preview', words: [] } })
+    renderSources()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
+    await user.type(screen.getByLabelText('Text to analyze'), 'Jon Jon')
+    await user.upload(screen.getByLabelText('Upload TXT, SRT, or VTT files'), new File(['Ready'], 'episode.txt'))
+    await user.click(screen.getByRole('button', { name: 'Preview import' }))
+    await user.click(await screen.findByRole('button', { name: 'Back' }))
+
+    const input = screen.getByLabelText<HTMLTextAreaElement>('Text to analyze')
+    expect(input.value).toBe('Jon Jon')
+    expect(screen.getByText('Selected files episode.txt')).toBeTruthy()
+    await user.clear(input)
+    await user.type(input, 'King')
+    await user.click(screen.getByRole('button', { name: 'Preview import' }))
+    await screen.findByRole('button', { name: 'Save import' })
+    expect(api.post).toHaveBeenLastCalledWith(textImportsPath, {
+      sourceId: source.id, frequencies: [{ key: 'king', occurrences: 1 }, { key: 'ready', occurrences: 1 }],
+    })
+  })
+
+  it.each([false, true])('retries the same SourceView confirmation after collapsing and switching tabs (rollback: %s)', async (rollback) => {
+    currentUser = author
+    const response = deferredRead()
+    const first = new File(['1\n00:00:01,000 --> 00:00:03,000\nJon Jon'], 'first.srt')
+    const jon = { key: 'jon', phrase: 'Jon', existing: false }
+    const card = { id: 1, phrase: 'Jon', meaning: null, sourceId: source.id, observedFrequency: 4 }
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: {
+        id: 'first',
+        words: [{ ...jon, addedOccurrences: 2, totalOccurrences: 2 }],
+      } })
+      .mockResolvedValueOnce({ data: source })
+      .mockResolvedValueOnce({ data: {
+        id: 'second',
+        words: [{ ...jon, addedOccurrences: 2, totalOccurrences: 4 }],
+      } })
+      .mockImplementationOnce(async () => {
+        if (!rollback) terms.push(card)
+        await response.promise
+        throw failedConfirmation(rollback)
+      })
+      .mockImplementationOnce(async () => {
+        if (rollback) terms.push(card)
+        return { data: source }
+      })
+    renderSources()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
+    const preview = async (file: File) => {
+      await user.upload(screen.getByLabelText('Upload TXT, SRT, or VTT files'), file)
+      await user.click(screen.getByRole('button', { name: 'Preview import' }))
+      await screen.findByRole('button', { name: 'Save import' })
+      return within(screen.getByRole('region', { name: 'Word frequencies' }))
+    }
+    const firstPreview = await preview(first)
+    expect(within(firstPreview.getByRole('row', { name: /Jon/ })).getAllByRole('cell').slice(1).map((cell) => cell.textContent))
+      .toEqual(['2', '2'])
+    firstPreview.getByRole('button', { name: 'Remove Jon from preview' }).focus()
+    await user.keyboard('{Enter}')
+    expect(firstPreview.queryByRole('row', { name: /Jon/ })).toBeNull()
+    expect(firstPreview.getByText('No words left in the preview. You can still save the frequencies.')).toBeTruthy()
+    expect(within(screen.getByRole('list', { name: 'Import files' })).getByText(/2 occurrences/)).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Save import' }))
+    await user.keyboard('{Enter}')
+    await screen.findByRole('button', { name: 'Preview import' })
+    expect(screen.queryByText('Jon')).toBeNull()
+    expect(api.post).toHaveBeenLastCalledWith(`${textImportsPath}/first/confirm`, { selectedKeys: [] })
+
+    const secondPreview = await preview(first)
+    const rows = secondPreview.getAllByRole('row', { name: /Jon/ })
+    expect(rows).toHaveLength(1)
+    expect(within(rows[0]).getAllByRole('cell').slice(1).map((cell) => cell.textContent)).toEqual(['2', '4'])
+    await user.click(screen.getByRole('button', { name: 'Save import' }))
+    await user.click(screen.getByRole('button', { name: 'Analyze Text' }))
+    expect(screen.queryByRole('heading', { name: 'Review import' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Add Term Manually' }))
+    expect(screen.getByLabelText('Phrase')).toBeTruthy()
+    await act(async () => { response.release() })
+    expect(screen.queryByRole('alert')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Analyze Text' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not confirm the import')
+    expect(screen.queryByText('Observed occurrences: 4')).toBeNull()
+    expect(secondPreview.getByRole<HTMLButtonElement>('button', { name: 'Remove Jon from preview' }).disabled).toBe(!rollback)
+    await user.click(screen.getByRole('button', { name: 'Retry save' }))
+    expect(await screen.findByText('Observed occurrences: 4')).toBeTruthy()
+    expect(screen.getAllByText('Jon')).toHaveLength(1)
+    expect(vi.mocked(api.post).mock.calls.slice(-2)).toEqual(
+      Array(2).fill([`${textImportsPath}/second/confirm`, { selectedKeys: ['jon'] }]),
+    )
+  })
+
+  it('shows every failed subtitle without offering confirmation or changing the dictionary', async () => {
+    currentUser = author
+    terms = [{ id: 1, phrase: 'Jon', meaning: null, sourceId: source.id, observedFrequency: 2 }]
+    const batch = [
+      new File(['1\n00:00:01,000 -> 00:00:03,000\nJon'], 'bad-timing.srt'),
+      new File(['SUBTITLES\n\n00:01.000 --> 00:03.000\nWorks'], 'bad-header.vtt'),
+      new File([new Uint8Array([0x80])], 'bad-encoding.srt'),
+      new File(['WEBVTT\n\n00:xx.000 --> 00:03.000\nWaits'], 'bad-cue.vtt'),
+      new File(['1\nMissing timing\nLeaves'], 'bad-block.srt'),
+    ]
+    const files = batch.map(({ name }) => ({
+      name,
+      error: name === 'bad-encoding.srt'
+        ? 'Use a UTF-8 file or a UTF-16 file with a byte order mark.'
+        : 'Could not read the subtitle cues. Check the timestamps and formatting.',
+    }))
+    renderSources()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
+    expect(await screen.findByText('Observed occurrences: 2')).toBeTruthy()
+    await user.upload(screen.getByLabelText('Upload TXT, SRT, or VTT files'), batch)
+    await user.click(screen.getByRole('button', { name: 'Preview import' }))
+
+    expect((await screen.findByText('No text could be imported.')).getAttribute('role')).toBe('status')
+    const results = within(screen.getByRole('list', { name: 'Import files' }))
+    expect(results.getAllByRole('listitem')).toHaveLength(batch.length)
+    for (const { name, error } of files) {
+      expect(within(results.getByText(name).closest('li')!).getByText(error)).toBeTruthy()
+    }
+    expect(screen.queryByRole('heading', { name: 'Review import' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save import' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel preview' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Unlearned (1)' })).toBeTruthy()
+    expect(screen.getByText('Jon')).toBeTruthy()
+    expect(screen.getByText('Observed occurrences: 2')).toBeTruthy()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('retries Source creation after hiding the confirmation in My Sources (rollback: %s)', async (rollback) => {
+    currentUser = author
+    const response = deferredRead()
+    const text = 'Jon Jon Winterfell'
+    const words = [
+      { key: 'jon', phrase: 'Jon', existing: false, addedOccurrences: 2, totalOccurrences: 2 },
+      { key: 'winterfell', phrase: 'Winterfell', existing: false, addedOccurrences: 1, totalOccurrences: 1 },
+    ]
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: { id: 'abandoned', words } })
+      .mockResolvedValueOnce({ data: { id: 'new-source', words } })
+      .mockImplementationOnce(async () => {
+        await response.promise
+        throw failedConfirmation(rollback)
+      })
+      .mockResolvedValueOnce({ data: source })
+    renderSources('/sources/my')
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Create from text' }))
+    const analyzer = within(screen.getByRole('region', { name: 'Text Analyzer' }))
+    const preview = async () => {
+      await user.type(analyzer.getByLabelText('Text to analyze'), text)
+      await user.click(analyzer.getByRole('button', { name: 'Preview import' }))
+      await analyzer.findByRole('button', { name: 'Create source' })
+    }
+    await user.type(analyzer.getByLabelText('Title'), 'World of Ice and Fire')
+    await user.click(analyzer.getByRole('checkbox', { name: 'Make source public' }))
+    await preview()
+    expect(analyzer.getByText('World of Ice and Fire · Public')).toBeTruthy()
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
+      source: { title: 'World of Ice and Fire', isPublic: true },
+      frequencies: [{ key: 'jon', occurrences: 2 }, { key: 'winterfell', occurrences: 1 }],
+    })
+    await user.click(analyzer.getByRole('button', { name: 'Cancel preview' }))
+    await analyzer.findByRole('button', { name: 'Preview import' })
+    expect(analyzer.getByLabelText<HTMLTextAreaElement>('Text to analyze').value).toBe('')
+    expect(api.delete).toHaveBeenCalledWith(`${textImportsPath}/abandoned`)
+    expect(api.post).toHaveBeenCalledTimes(1)
+
+    await preview()
+    const jon = analyzer.getByRole('button', { name: 'Remove Jon from preview' })
+    await user.click(analyzer.getByRole('button', { name: 'Remove Winterfell from preview' }))
+    expect(document.activeElement).toBe(jon)
+    expect(analyzer.queryByRole('row', { name: /Winterfell/ })).toBeNull()
+    expect(analyzer.getByText('1 new card selected')).toBeTruthy()
+    await user.click(analyzer.getByRole('button', { name: 'Create source' }))
+    await user.click(screen.getByRole('button', { name: 'Create from text' }))
+    expect(screen.queryByRole('region', { name: 'Text Analyzer' })).toBeNull()
+    await act(async () => { response.release() })
+    await user.click(screen.getByRole('button', { name: 'Create from text' }))
+    expect((await analyzer.findByRole('alert')).textContent).toContain('Could not confirm the import')
+    if (rollback) await user.click(analyzer.getByRole('button', { name: 'Remove Jon from preview' }))
+    await user.click(analyzer.getByRole('button', { name: 'Retry save' }))
+    await screen.findByRole('button', { name: 'Analyze Text' })
+    expect(vi.mocked(api.post).mock.calls.slice(-2)).toEqual([
+      [`${textImportsPath}/new-source/confirm`, { selectedKeys: ['jon'] }],
+      [`${textImportsPath}/new-source/confirm`, { selectedKeys: rollback ? [] : ['jon'] }],
+    ])
+  })
+
+  it.each(['confirmation', 'invalidation'])('stays on the new screen when leaving My Sources during %s', async (stage) => {
+    currentUser = author
+    const confirmation = deferredRead()
+    const invalidation = deferredRead()
+    const createdSource = { ...source, id: 30, title: 'Imported dictionary' }
+    let listRequests = 0
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === '/api/v1/sources' && ++listRequests > 1) await invalidation.promise
+      return respond(url, config)
+    })
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: { id: 'new-source', words: [] } })
+      .mockImplementationOnce(async () => {
+        await confirmation.promise
+        return { data: createdSource }
+      })
+    const client = renderSources('/sources/my')
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    const user = userEvent.setup()
+
+    await screen.findByText(source.title)
+    await user.click(screen.getByRole('button', { name: 'Create from text' }))
+    await user.type(screen.getByLabelText('Title'), createdSource.title)
+    await user.type(screen.getByLabelText('Text to analyze'), 'Jon')
+    await user.click(screen.getByRole('button', { name: 'Preview import' }))
+    await user.click(await screen.findByRole('button', { name: 'Create source' }))
+    expect(api.post).toHaveBeenLastCalledWith(`${textImportsPath}/new-source/confirm`, { selectedKeys: [] })
+
+    if (stage === 'invalidation') {
+      await act(async () => { confirmation.release() })
+      await waitFor(() => expect(listRequests).toBe(2))
+    }
+    await user.click(screen.getByRole('link', { name: 'Open another source' }))
+    await screen.findByRole('heading', { name: otherSource.title })
+
+    await act(async () => {
+      confirmation.release()
+      invalidation.release()
+    })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sources'] })
+    expect(screen.getByRole('heading', { name: otherSource.title })).toBeTruthy()
+  })
+
+  it.each(['preparation', 'confirmation', 'invalidation'])('respects a pending BrowserRouter navigation during %s', async (stage) => {
+    currentUser = author
+    const activity = deferredRead()
+    const refetch = deferredRead()
+    const created = { ...source, id: 30, title: 'Imported dictionary' }
+    let listRequests = 0
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === '/api/v1/sources' && ++listRequests > 1) {
+        await refetch.promise
+        return { data: { data: [source, created] } }
+      }
+      return respond(url, config)
+    })
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: { id: 'new-source', words: [] } })
+      .mockImplementationOnce(async () => {
+        await activity.promise
+        return { data: created }
+      })
+    const { loadSettings, releaseSettings, cleanup } = renderSourcesWithPendingSettings()
+    const user = userEvent.setup()
+
+    try {
+      await screen.findByText(source.title)
+      await user.click(screen.getByRole('button', { name: 'Create from text' }))
+      const analyzer = screen.getByRole('region', { name: 'Text Analyzer' })
+      await user.type(within(analyzer).getByLabelText('Title'), created.title)
+      if (stage === 'preparation') {
+        const file = new File(['Jon'], 'episode.txt')
+        const readFile = file.arrayBuffer.bind(file)
+        vi.spyOn(file, 'arrayBuffer').mockImplementation(async () => {
+          await activity.promise
+          return readFile()
+        })
+        await user.upload(within(analyzer).getByLabelText('Upload TXT, SRT, or VTT files'), file)
+      } else {
+        await user.type(within(analyzer).getByLabelText('Text to analyze'), 'Jon')
+      }
+      await user.click(within(analyzer).getByRole('button', { name: 'Preview import' }))
+      if (stage === 'preparation') {
+        await within(analyzer).findByText('Processing locally… 0 of 1 processed.')
+      } else {
+        await user.click(await within(analyzer).findByRole('button', { name: 'Create source' }))
+      }
+      if (stage === 'invalidation') {
+        await act(async () => { activity.release() })
+        await waitFor(() => expect(listRequests).toBe(2))
+      }
+
+      await user.click(screen.getByRole('link', { name: 'Open Settings' }))
+      expect(loadSettings).toHaveBeenCalled()
+      expect(window.location.pathname).toBe('/settings')
+      expect(screen.getByRole('region', { name: 'Text Analyzer' })).toBe(analyzer)
+
+      await act(async () => {
+        activity.release()
+        refetch.release()
+      })
+      if (stage === 'preparation') {
+        expect(importWorkers[0].terminate).toHaveBeenCalledTimes(1)
+        expect(api.post).not.toHaveBeenCalled()
+      } else {
+        expect(await screen.findByText(created.title)).toBeTruthy()
+        expect(api.post).toHaveBeenLastCalledWith(`${textImportsPath}/new-source/confirm`, { selectedKeys: [] })
+      }
+      expect(window.location.pathname).toBe('/settings')
+
+      await act(async () => { releaseSettings() })
+      expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy()
+    } finally {
+      cleanup()
+    }
+  })
+
+  it.each([
+    { action: 'Preview import', initialUrl: '/sources/my', settingsUrl: '/settings' },
+    { action: 'Retry preview', initialUrl: '/sources/my?from=import#analyzer', settingsUrl: '/settings?tab=account#overview' },
+    { action: 'Save import', initialUrl: `${sourcePath}?from=import`, settingsUrl: '/settings#notifications' },
+  ])('ignores $action on the previous route while Settings loads', async ({ action, initialUrl, settingsUrl }) => {
+    currentUser = author
+    if (action === 'Retry preview') vi.mocked(api.post).mockRejectedValueOnce(new Error('No preview response'))
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 'draft-before-navigation', words: [] } })
+    const { loadSettings, releaseSettings, cleanup } = renderSourcesWithPendingSettings(initialUrl, settingsUrl)
+    const targetUrl = new URL(settingsUrl, window.location.href).href
+    const user = userEvent.setup()
+
+    try {
+      expect(window.history.state?.key).toBeUndefined()
+      const isNewSource = action !== 'Save import'
+      await user.click(await screen.findByRole('button', { name: isNewSource ? 'Create from text' : 'Analyze Text' }))
+      const input = screen.getByLabelText('Text to analyze')
+      if (isNewSource) await user.type(screen.getByLabelText('Title'), 'Imported dictionary')
+      await user.type(input, 'Jon')
+      if (action !== 'Preview import') await user.click(screen.getByRole('button', { name: 'Preview import' }))
+      const button = await screen.findByRole<HTMLButtonElement>('button', { name: action })
+      const workerCount = importWorkers.length
+      const postCount = vi.mocked(api.post).mock.calls.length
+
+      await user.click(screen.getByRole('link', { name: 'Open Settings' }))
+      expect(loadSettings).toHaveBeenCalled()
+      expect(window.location.href).toBe(targetUrl)
+      expect(screen.getByRole('button', { name: action })).toBe(button)
+      expect(button.disabled).toBe(false)
+
+      await user.click(button)
+      expect(importWorkers).toHaveLength(workerCount)
+      expect(api.post).toHaveBeenCalledTimes(postCount)
+      expect(window.location.href).toBe(targetUrl)
+
+      await act(async () => { releaseSettings() })
+      expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy()
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('refreshes the server page after importing an Excel file', async () => {
+    currentUser = author
+    const success = vi.spyOn(toast, 'success')
+    terms = numberedTerms(10)
+    const imported = { id: 11, phrase: 'imported card', meaning: null, sourceId: source.id }
+    const sheet = utils.aoa_to_sheet([])
+    utils.sheet_add_aoa(sheet, [['   ', '  ']], { origin: 'A3' })
+    utils.sheet_add_aoa(sheet, [[imported.phrase]], { origin: 'A7' })
+    vi.mocked(api.post).mockImplementation(async () => {
+      terms.push(imported)
+      return { data: [imported] }
+    })
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Import from Excel' }))
+    await actions.upload(document.querySelector<HTMLInputElement>('input[type=file]')!, xlsxFile(sheet))
+    await screen.findByText('1 row ready to upload')
+    await actions.click(screen.getByRole('button', { name: 'Upload terms' }))
+    await screen.findByRole('button', { name: 'Unlearned (11)' })
+    expect(screen.getByText('11 terms')).toBeTruthy()
+
+    await actions.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByText(imported.phrase)).toBeTruthy()
+    expect(api.post).toHaveBeenCalledWith('/api/v1/terms', {
+      terms: [{ phrase: imported.phrase, meaning: null, sourceId: source.id, rowNumber: 7 }],
+    })
+    expect(success).toHaveBeenCalledWith('1 card added or updated from Excel.')
+    success.mockRestore()
+  })
+
+  it('shows the existing card with its Excel translation and reset progress after reloading', async () => {
+    currentUser = author
+    const blank = {
+      id: 11, phrase: 'bank', meaning: null, sourceId: source.id, learnt: true, contentVersion: 4,
+      learningScore: 3, learningThreshold: 3, nextReviewAt: '2026-11-23T10:00:00Z',
+    }
+    terms = [blank]
+    vi.mocked(api.post).mockImplementation(async () => {
+      const updated = {
+        ...blank, meaning: 'банк', learnt: false, contentVersion: 5, learningScore: 0, nextReviewAt: null,
+      }
+      terms = [updated]
+      return { data: [updated] }
+    })
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Learnt (1)' }))
+    expect(await screen.findByText('Score 3 / 3')).toBeTruthy()
+    expect(screen.getByText('Next review')).toBeTruthy()
+
+    await actions.click(screen.getByRole('button', { name: 'Import from Excel' }))
+    const input = document.querySelector<HTMLInputElement>('input[type=file]')!
+    await actions.upload(input, xlsxFile(utils.aoa_to_sheet([['bank', 'банк']])))
+    await screen.findByText('1 row ready to upload')
+    await actions.click(screen.getByRole('button', { name: 'Upload terms' }))
+
+    expect(await screen.findByText('No learnt terms yet.')).toBeTruthy()
+    await actions.click(await screen.findByRole('button', { name: 'Unlearned (1)' }))
+    expect(await screen.findByText('банк')).toBeTruthy()
+    expect(screen.getByText('Score 0 / 3')).toBeTruthy()
+    expect(screen.getByText('No review scheduled')).toBeTruthy()
+    expect(screen.getByText('1 terms')).toBeTruthy()
+    expect(api.post).toHaveBeenCalledExactlyOnceWith('/api/v1/terms', {
+      terms: [{ phrase: 'bank', meaning: 'банк', sourceId: source.id, rowNumber: 1 }],
+    })
+  })
+
+  it.each([
+    { cell: 'shore', meaning: 'shore' },
+    { cell: ' \t ', meaning: null },
+  ])('preserves progress when Excel includes a covered row with translation $meaning', async ({ cell, meaning }) => {
+    currentUser = author
+    const success = vi.spyOn(toast, 'success')
+    const learntReview = '2026-11-23T10:00:00Z'
+    const unlearntReview = '2026-11-21T10:05:00Z'
+    terms = [
+      { id: 11, phrase: 'Bank', meaning: 'shore', sourceId: source.id, learnt: true, contentVersion: 4,
+        learningScore: 3, learningThreshold: 3, nextReviewAt: learntReview },
+      { id: 12, phrase: 'Take off', meaning: 'leave', sourceId: source.id, learnt: false, contentVersion: 2,
+        learningScore: 2, learningThreshold: 3, nextReviewAt: unlearntReview },
+    ]
+    vi.mocked(api.post).mockResolvedValue({ data: [] })
+    renderSources()
+    const actions = userEvent.setup()
+
+    await screen.findByText('Take off')
+    await actions.click(await screen.findByRole('button', { name: 'Import from Excel' }))
+    const input = document.querySelector<HTMLInputElement>('input[type=file]')!
+    const sheet = utils.aoa_to_sheet([['BANK', cell], ['TAKE OFF', ' leave ']])
+    await actions.upload(input, xlsxFile(sheet))
+    await screen.findByText('2 rows ready to upload')
+    vi.mocked(api.get).mockClear()
+    await actions.click(screen.getByRole('button', { name: 'Upload terms' }))
+
+    await waitFor(() => expect(success).toHaveBeenCalledWith('No cards changed. This source already covers the imported rows.'))
+    expect(api.post).toHaveBeenCalledExactlyOnceWith('/api/v1/terms', {
+      terms: [
+        { phrase: 'BANK', meaning, sourceId: source.id, rowNumber: 1 },
+        { phrase: 'TAKE OFF', meaning: 'leave', sourceId: source.id, rowNumber: 2 },
+      ],
+    })
+    expect(api.get).toHaveBeenCalledWith(sourceTermsPath, expect.objectContaining({ params: { page: 1, learnt: false } }))
+    expect(screen.getByText('2 terms')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Unlearned (1)' })).toBeTruthy()
+    expect(screen.getByText('leave')).toBeTruthy()
+    expect(screen.getByText('Score 2 / 3')).toBeTruthy()
+    expect(screen.getByText('Next review').querySelector('time')?.dateTime).toBe(unlearntReview)
+
+    await actions.click(screen.getByRole('button', { name: 'Learnt (1)' }))
+    expect(await screen.findByText('Bank')).toBeTruthy()
+    expect(screen.getByText('shore')).toBeTruthy()
+    expect(screen.getByText('Score 3 / 3')).toBeTruthy()
+    expect(screen.getByText('Next review').querySelector('time')?.dateTime).toBe(learntReview)
+    success.mockRestore()
+  })
+
+  it('removes NUL characters from both cells before staging the Excel import', async () => {
+    currentUser = author
+    vi.mocked(api.post).mockResolvedValue({ data: [{ id: 1 }] })
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Import from Excel' }))
+    const sheet = utils.aoa_to_sheet([])
+    utils.sheet_add_aoa(sheet, [['\u0000', '\u0000\u0000']], { origin: 'A4' })
+    utils.sheet_add_aoa(sheet, [['  ex\u0000ample ', ' de\u0000fi\u0000nition  ']], { origin: 'A9' })
+    const input = document.querySelector<HTMLInputElement>('input[type=file]')!
+    await actions.upload(input, xlsxFile(sheet))
+
+    await screen.findByText('1 row ready to upload')
+    await actions.click(screen.getByRole('button', { name: 'Upload terms' }))
+    expect(api.post).toHaveBeenCalledWith('/api/v1/terms', {
+      terms: [{ phrase: 'example', meaning: 'definition', sourceId: source.id, rowNumber: 9 }],
+    })
+  })
+
+  it('disables upload and identifies missing words by worksheet row after a valid file was staged', async () => {
+    currentUser = author
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Import from Excel' }))
+    const input = document.querySelector<HTMLInputElement>('input[type=file]')!
+    await actions.upload(input, xlsxFile(utils.aoa_to_sheet([['valid']])))
+    await screen.findByText('1 row ready to upload')
+
+    const sheet = utils.aoa_to_sheet([])
+    utils.sheet_add_aoa(sheet, [['Kept row']], { origin: 'A4' })
+    utils.sheet_add_aoa(sheet, [['No word']], { origin: 'B7' })
+    utils.sheet_add_aoa(sheet, [['\u0000', 'No word either']], { origin: 'A10' })
+    await actions.upload(input, xlsxFile(sheet))
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Add a word or phrase in column A on Excel rows 7, 10.')
+    expect(screen.queryByText('1 row ready to upload')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Upload terms' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('reports a translation in column B when the worksheet range starts in that column', async () => {
+    currentUser = author
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Import from Excel' }))
+    const sheet = utils.aoa_to_sheet([])
+    utils.sheet_add_aoa(sheet, [['Translation only']], { origin: 'B8' })
+    const input = document.querySelector<HTMLInputElement>('input[type=file]')!
+    await actions.upload(input, xlsxFile(sheet))
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Add a word or phrase in column A on Excel row 8.')
+  })
+})
+
+describe('source duplicate groups', () => {
+  beforeEach(() => {
+    currentUser = author
+    duplicateGroups = [duplicateGroup('bank', 30)]
+  })
+
+  it('lets the owner cancel or explicitly choose the card and translation before merging', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    vi.mocked(api.post).mockImplementation(async () => {
+      duplicateGroups = []
+      return { data: {} }
+    })
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Duplicates' }))
+    const group = await screen.findByRole('region', { name: 'bank' })
+    expect(within(group).getByText('Observed occurrences: 7')).toBeTruthy()
+    expect(within(group).getByText('BANK · Unlearned · #31')).toBeTruthy()
+    expect(within(group).getByText('bank · Learnt · #30')).toBeTruthy()
+    await actions.click(within(group).getByRole('button', { name: 'Merge cards' }))
+    await actions.click(within(group).getByRole('button', { name: 'Keep cards separate' }))
+    expect(within(group).queryByLabelText('Card to keep')).toBeNull()
+    expect(api.post).not.toHaveBeenCalled()
+
+    await actions.click(within(group).getByRole('button', { name: 'Merge cards' }))
+    const submit = within(group).getByRole<HTMLButtonElement>('button', { name: 'Merge and delete' })
+    expect(submit.disabled).toBe(true)
+    await actions.selectOptions(within(group).getByLabelText('Card to keep'), '30')
+    await actions.selectOptions(within(group).getByLabelText('Translation to keep'), '31')
+    await actions.click(submit)
+    expect(confirm).toHaveBeenCalledWith('Keep card #30 and delete card #31?')
+    expect(api.post).not.toHaveBeenCalled()
+
+    await actions.click(submit)
+    expect(await screen.findByText('No duplicate phrases in this source.')).toBeTruthy()
+    expect(api.post).toHaveBeenCalledWith(`${duplicatesPath}/merge`, {
+      keepId: 30, keepContentVersion: 2, removeId: 31, removeContentVersion: 4, translationId: 31,
+    })
+    confirm.mockRestore()
+  })
+
+  it('requires a card to delete when more than one duplicate can be removed', async () => {
+    const group = duplicateGroups[0]
+    const thirdCard = { id: 32, phrase: 'bank', meaning: 'third translation', learnt: false, contentVersion: 1 }
+    duplicateGroups = [{ ...group, terms: [...group.terms, thirdCard] }]
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(api.post).mockImplementation(async () => {
+      duplicateGroups = [{ ...group, terms: [{ ...group.terms[0], meaning: thirdCard.meaning }, group.terms[1]] }]
+      return { data: {} }
+    })
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Duplicates' }))
+    const cards = within(await screen.findByRole('region', { name: 'bank' }))
+    await actions.click(cards.getByRole('button', { name: 'Merge cards' }))
+    await actions.selectOptions(cards.getByLabelText('Card to keep'), '30')
+
+    const translation = cards.getByLabelText<HTMLSelectElement>('Translation to keep')
+    const submit = cards.getByRole<HTMLButtonElement>('button', { name: 'Merge and delete' })
+    expect(translation.disabled).toBe(true)
+    expect(submit.disabled).toBe(true)
+
+    await actions.selectOptions(cards.getByLabelText('Card to delete'), '32')
+    await actions.selectOptions(translation, '32')
+    await actions.click(submit)
+
+    expect(confirm).toHaveBeenCalledWith('Keep card #30 and delete card #32?')
+    expect(api.post).toHaveBeenCalledWith(`${duplicatesPath}/merge`, {
+      keepId: 30, keepContentVersion: 2, removeId: 32, removeContentVersion: 1, translationId: 32,
+    })
+    await waitFor(() => expect(cards.queryByRole('button', { name: 'Delete card 32' })).toBeNull())
+    expect(cards.getByText('second translation')).toBeTruthy()
+    confirm.mockRestore()
+  })
+
+  it('confirms and versions an individual delete, then clamps the last page', async () => {
+    duplicateGroups = [
+      ...Array.from({ length: 10 }, (_, index) => duplicateGroup(`word ${index}`, 100 + index * 2)),
+      ...duplicateGroups,
+    ]
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    vi.mocked(api.delete).mockImplementation(async () => {
+      duplicateGroups.pop()
+      return { data: {} }
+    })
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Duplicates' }))
+    await actions.click(await screen.findByRole('button', { name: 'Next' }))
+    const remove = await screen.findByRole('button', { name: 'Delete card 31' })
+    await actions.click(remove)
+    expect(api.delete).not.toHaveBeenCalled()
+    await actions.click(remove)
+
+    expect(await screen.findByRole('region', { name: 'word 0' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
+    expect(api.delete).toHaveBeenCalledWith(`${duplicatesPath}/31`, { data: { expectedContentVersion: 4 } })
+    confirm.mockRestore()
+  })
+
+  it('keeps stale duplicate actions blocked until the owner reloads the group', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(api.delete).mockRejectedValueOnce({ response: { status: 409 } })
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Duplicates' }))
+    await actions.click(await screen.findByRole('button', { name: 'Delete card 30' }))
+
+    expect(await screen.findByRole('heading', { name: 'These cards changed' })).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Delete card 30' }).disabled).toBe(true)
+    duplicateGroups = []
+    await actions.click(screen.getByRole('button', { name: 'Reload duplicates' }))
+    expect(await screen.findByText('No duplicate phrases in this source.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Delete card 30' })).toBeNull()
+    confirm.mockRestore()
+  })
+
+  it('refreshes an inactive duplicate view after Excel imports and blocks cached actions until fresh', async () => {
+    const bank = duplicateGroup('bank', 30)
+    const asSourceTerm = (term: SourceDuplicateGroup['terms'][number]) => ({ ...term, sourceId: source.id })
+    const newVariant = { id: 32, phrase: 'bank', meaning: 'third translation', learnt: false, contentVersion: 0 }
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    duplicateGroups = []
+    terms = [asSourceTerm(bank.terms[0])]
+    vi.mocked(api.post)
+      .mockImplementationOnce(async () => {
+        terms.push(asSourceTerm(bank.terms[1]))
+        duplicateGroups = [bank]
+        return { data: [terms[1]] }
+      })
+      .mockImplementationOnce(async () => {
+        terms.push(asSourceTerm(newVariant))
+        const edited = { ...bank.terms[0], contentVersion: 3 }
+        duplicateGroups = [{ ...bank, terms: [edited, bank.terms[1], newVariant] }]
+        return { data: [asSourceTerm(newVariant)] }
+      })
+    vi.mocked(api.delete).mockResolvedValue({ data: {} })
+
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let holdNextRefresh = false
+    let releaseRefresh: (() => void) | undefined
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === duplicatesPath && holdNextRefresh) {
+        holdNextRefresh = false
+        await new Promise<void>((resolve) => { releaseRefresh = resolve })
+      }
+      return respond(url, config)
+    })
+
+    renderProductionSource()
+    const actions = userEvent.setup()
+    const selectDuplicates = () => actions.click(screen.getByRole('button', { name: 'Duplicates' }))
+    const upload = async (translation: string, resultCount: number) => {
+      const input = document.querySelector<HTMLInputElement>('input[type=file]')!
+      await actions.upload(input, xlsxFile(utils.aoa_to_sheet([['bank', translation]])))
+      await screen.findByText('1 row ready to upload')
+      await actions.click(screen.getByRole('button', { name: 'Upload terms' }))
+      await screen.findByText(`${resultCount} terms`)
+      await waitFor(() => expect(screen.queryByText('1 row ready to upload')).toBeNull())
+    }
+
+    await actions.click(await screen.findByRole('button', { name: 'Duplicates' }))
+    await screen.findByText('No duplicate phrases in this source.')
+
+    await actions.click(screen.getByRole('button', { name: 'Unlearned (0)' }))
+    await actions.click(screen.getByRole('button', { name: 'Import from Excel' }))
+    await upload('second translation', 2)
+    holdNextRefresh = true
+    await selectDuplicates()
+    expect(await screen.findByRole('heading', { name: 'Loading duplicates…' })).toBeTruthy()
+    expect(screen.queryByText('No duplicate phrases in this source.')).toBeNull()
+    await waitFor(() => expect(releaseRefresh).toBeTypeOf('function'))
+    await act(async () => releaseRefresh?.())
+    expect(await screen.findByRole('region', { name: 'bank' })).toBeTruthy()
+
+    await actions.click(screen.getByRole('button', { name: 'Learnt (1)' }))
+    await upload('third translation', 3)
+    releaseRefresh = undefined
+    holdNextRefresh = true
+    await selectDuplicates()
+    const cachedDelete = screen.getByRole<HTMLButtonElement>('button', { name: 'Delete card 30' })
+    expect(cachedDelete.disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Merge cards' }).disabled).toBe(true)
+    await actions.click(cachedDelete)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(api.delete).not.toHaveBeenCalled()
+
+    await waitFor(() => expect(releaseRefresh).toBeTypeOf('function'))
+    await act(async () => releaseRefresh?.())
+    expect(await screen.findByText('third translation')).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Delete card 30' }))
+    expect(api.delete).toHaveBeenCalledWith(`${duplicatesPath}/30`, { data: { expectedContentVersion: 3 } })
+    confirm.mockRestore()
+  })
+
+  it('blocks cached and open duplicate actions offline until a fresh read succeeds', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const actions = userEvent.setup()
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let holdRefresh = false
+    let finishRefresh: (() => void) | undefined
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === duplicatesPath && holdRefresh) {
+        holdRefresh = false
+        await new Promise<void>((resolve) => { finishRefresh = resolve })
+      }
+      return respond(url, config)
+    })
+    renderProductionSource()
+
+    const deleteButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Delete card 30' })
+    const mergeButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Merge cards' })
+    const selectMerge = async () => {
+      await actions.click(mergeButton())
+      await actions.selectOptions(screen.getByLabelText('Card to keep'), '30')
+      await actions.selectOptions(screen.getByLabelText('Translation to keep'), '31')
+      return screen.getByRole<HTMLButtonElement>('button', { name: 'Merge and delete' })
+    }
+
+    try {
+      await actions.click(await screen.findByRole('button', { name: 'Duplicates' }))
+      await screen.findByRole('region', { name: 'bank' })
+      const submit = await selectMerge()
+      act(() => onlineManager.setOnline(false))
+      expect(deleteButton().disabled).toBe(true)
+      expect(mergeButton().disabled).toBe(true)
+      expect(submit.matches(':disabled')).toBe(true)
+      fireEvent.submit(submit.form!)
+      expect(confirm).not.toHaveBeenCalled()
+
+      await actions.click(screen.getByRole('button', { name: 'Learnt (0)' }))
+      await actions.click(screen.getByRole('button', { name: 'Duplicates' }))
+      expect(deleteButton().disabled).toBe(true)
+      expect(mergeButton().disabled).toBe(true)
+      await actions.click(deleteButton())
+      await actions.click(mergeButton())
+      expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === duplicatesPath)).toHaveLength(1)
+      expect(confirm).not.toHaveBeenCalled()
+
+      holdRefresh = true
+      act(() => onlineManager.setOnline(true))
+      await waitFor(() => expect(finishRefresh).toBeTypeOf('function'))
+      expect(deleteButton().disabled).toBe(true)
+      expect(mergeButton().disabled).toBe(true)
+      await act(async () => finishRefresh?.())
+      await waitFor(() => expect(deleteButton().disabled).toBe(false))
+
+      const confirmedSubmit = await selectMerge()
+      confirm.mockImplementationOnce(() => {
+        onlineManager.setOnline(false)
+        return true
+      })
+      await actions.click(confirmedSubmit)
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(api.post).not.toHaveBeenCalled()
+      expect(api.delete).not.toHaveBeenCalled()
+
+      act(() => onlineManager.setOnline(true))
+      await waitFor(() => expect(deleteButton().disabled).toBe(false))
+      expect(api.post).not.toHaveBeenCalled()
+      expect(api.delete).not.toHaveBeenCalled()
+    } finally {
+      act(() => onlineManager.setOnline(true))
+      confirm.mockRestore()
+    }
+  })
+
+  it('ignores a late pre-disconnect read while reconnect is waiting for a paused mutation', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const actions = userEvent.setup()
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let duplicateRequests = 0
+    let lateSignal: { aborted: boolean } | undefined
+    let finishLate!: () => void
+    let finishFresh!: () => void
+    let finishMutation!: () => void
+    const lateRead = new Promise<void>((resolve) => { finishLate = resolve })
+    const freshRead = new Promise<void>((resolve) => { finishFresh = resolve })
+    const resumedMutation = new Promise<void>((resolve) => { finishMutation = resolve })
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === duplicatesPath) {
+        duplicateRequests += 1
+        if (duplicateRequests === 2) {
+          lateSignal = config?.signal
+          await lateRead
+        }
+        if (duplicateRequests === 3) await freshRead
+      }
+      return respond(url, config)
+    })
+
+    let client!: QueryClient
+    renderProductionSource((currentClient) => { client = currentClient })
+    const deleteButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Delete card 30' })
+    const mergeButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Merge cards' })
+    const queuedAction = vi.fn(() => resumedMutation)
+    const queryKey = [...sourceDuplicatesKey(source.id, author.id), 1]
+
+    try {
+      await actions.click(await screen.findByRole('button', { name: 'Duplicates' }))
+      await screen.findByRole('region', { name: 'bank' })
+      await actions.click(mergeButton())
+      await actions.selectOptions(screen.getByLabelText('Card to keep'), '30')
+      await actions.selectOptions(screen.getByLabelText('Translation to keep'), '31')
+      const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Merge and delete' })
+      expect(submit.matches(':disabled')).toBe(false)
+
+      let refetch!: Promise<void>
+      act(() => { refetch = client.refetchQueries({ queryKey, exact: true }) })
+      await waitFor(() => expect(duplicateRequests).toBe(2))
+      act(() => onlineManager.setOnline(false))
+      const unrelated = client.getMutationCache().build(client, { mutationFn: queuedAction })
+      const queuedResult = unrelated.execute(undefined)
+      await waitFor(() => expect(unrelated.state.isPaused).toBe(true))
+      expect(queuedAction).not.toHaveBeenCalled()
+
+      await act(async () => {
+        finishLate()
+        await refetch
+      })
+      act(() => onlineManager.setOnline(true))
+      await waitFor(() => expect(queuedAction).toHaveBeenCalledOnce())
+      expect(duplicateRequests).toBe(2)
+      expect(deleteButton().disabled).toBe(true)
+      expect(mergeButton().disabled).toBe(true)
+      expect(submit.matches(':disabled')).toBe(true)
+      await actions.click(deleteButton())
+      fireEvent.submit(submit.form!)
+      expect(confirm).not.toHaveBeenCalled()
+      expect(lateSignal?.aborted).toBe(true)
+
+      await act(async () => {
+        finishMutation()
+        await queuedResult
+      })
+      await waitFor(() => expect(duplicateRequests).toBe(3))
+      expect(deleteButton().disabled).toBe(true)
+      expect(submit.matches(':disabled')).toBe(true)
+      await act(async () => { finishFresh() })
+      await waitFor(() => expect(deleteButton().disabled).toBe(false))
+      expect(mergeButton().disabled).toBe(false)
+      expect(api.delete).not.toHaveBeenCalled()
+      expect(api.post).not.toHaveBeenCalled()
+    } finally {
+      act(() => onlineManager.setOnline(true))
+      finishLate()
+      finishFresh()
+      finishMutation()
+      confirm.mockRestore()
+    }
+  })
+})

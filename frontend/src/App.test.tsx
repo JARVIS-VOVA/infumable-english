@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import api from 'src/lib/axios'
 import App from './App'
 
-vi.mock('src/lib/axios', () => ({ default: { get: vi.fn(), patch: vi.fn() } }))
+vi.mock('src/lib/axios', () => ({ default: { get: vi.fn(), patch: vi.fn(), post: vi.fn() } }))
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -22,4 +23,101 @@ it('preserves the intended word when authentication changes on the login route',
   await screen.findByRole('heading', { name: 'Word details' })
   expect(screen.getByRole('heading', { name: 'intended word' })).toBeTruthy()
   expect(api.get).toHaveBeenCalledWith('/api/v1/terms/7', expect.any(Object))
+})
+
+it.each(['/terms', '/terms?term_id=7'])('keeps the shown version and editor conflict on %s through background refreshes', async (path) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  client.setQueryData(['user'], { id: 1, username: 'Reader' })
+  let term = { id: 7, phrase: 'loaded word', meaning: 'definition', contentVersion: 2 }
+  vi.mocked(api.get).mockImplementation(async (url) => ({ data: url === '/api/v1/terms' ? { data: [term] } : term }))
+  vi.mocked(api.patch).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><App /></MemoryRouter></QueryClientProvider>)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Edit term' }))
+  const input = screen.getByLabelText<HTMLInputElement>('Definition')
+  await user.clear(input)
+  await user.type(input, 'my draft')
+
+  term = { ...term, meaning: 'another definition', contentVersion: 3 }
+  const queryKey = [path.includes('?') ? 'term' : 'terms']
+  await act(() => client.invalidateQueries({ queryKey }))
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+  const reloadCard = await screen.findByRole('button', { name: 'Reload card' })
+  expect(input.value).toBe('my draft')
+  expect(api.patch).toHaveBeenLastCalledWith('/api/v1/terms/7', {
+    term: { phrase: 'loaded word', meaning: 'my draft' }, expectedContentVersion: 2,
+  })
+
+  vi.mocked(api.get).mockRejectedValueOnce({ response: { status: 503 } })
+  await act(() => client.invalidateQueries({ queryKey }))
+  const errorHeading = await screen.findByRole('heading', { name: 'Could not load your words' })
+  expect(screen.getByLabelText('Definition')).toBe(input)
+  expect(input.value).toBe('my draft')
+
+  await user.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(errorHeading.isConnected).toBe(false))
+  expect(screen.getByLabelText('Definition')).toBe(input)
+  expect(input.value).toBe('my draft')
+  expect(screen.getByRole('button', { name: 'Reload card' })).toBe(reloadCard)
+
+  vi.mocked(api.get).mockRejectedValueOnce({ response: { status: 404 } })
+  await act(() => client.invalidateQueries({ queryKey }))
+  await screen.findByRole('heading', { name: 'Word not found' })
+  expect(screen.queryByLabelText('Definition')).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'loaded word' })).toBeNull()
+})
+
+const renderAuthenticationForm = (path: string, status: number) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const account = { id: 1, email: 'reader@example.com', username: 'Reader' }
+  let authenticated = false
+  client.setQueryData(['user'], null)
+  vi.mocked(api.get).mockImplementation(async (url) => ({
+    data: url === '/api/v1/current_user' ? (authenticated ? account : null) : { data: [] },
+  }))
+  vi.mocked(api.post).mockImplementationOnce(async () => {
+    authenticated = true
+    return { status }
+  })
+
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><App /></MemoryRouter></QueryClientProvider>)
+  return userEvent.setup()
+}
+
+it('signs in with an email address and password', async () => {
+  const user = renderAuthenticationForm('/login', 200)
+
+  await user.click(await screen.findByRole('link', { name: 'Skip to content' }))
+  expect(document.activeElement).toBe(screen.getByRole('main'))
+  await user.type(screen.getByLabelText('Email'), 'reader@example.com')
+  await user.type(screen.getByLabelText('Password'), 'reader-password')
+  await user.click(screen.getByRole('button', { name: 'Sign in' }))
+
+  await screen.findByRole('heading', { name: 'My Dictionary' })
+  expect(api.post).toHaveBeenCalledWith('/api/v1/sessions', {
+    session: { email: 'reader@example.com', password: 'reader-password' },
+  })
+})
+
+it('opens the dictionary immediately after creating an account', async () => {
+  const user = renderAuthenticationForm('/signup', 201)
+
+  await user.type(await screen.findByLabelText('Email'), 'reader@example.com')
+  await user.type(screen.getByLabelText('Username'), 'Reader')
+  await user.type(screen.getByLabelText('Password', { exact: true }), 'reader-password')
+  await user.type(screen.getByLabelText('Confirm password'), 'reader-password')
+  await user.click(screen.getByRole('button', { name: 'Create account' }))
+
+  await screen.findByRole('heading', { name: 'My Dictionary' })
+  expect(api.post).toHaveBeenCalledWith('/api/v1/users', {
+    user: {
+      email: 'reader@example.com',
+      username: 'Reader',
+      password: 'reader-password',
+      passwordConfirmation: 'reader-password',
+      notificationTimeZone: expect.any(String),
+    },
+  })
 })

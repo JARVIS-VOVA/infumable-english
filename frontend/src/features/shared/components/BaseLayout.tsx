@@ -12,7 +12,14 @@ type BaseLayoutProps = {
 export const BaseLayout: React.FC<BaseLayoutProps> = ({ children, isLoading, title }) => {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0a0a0c]">
-      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-xl focus:bg-primary-700 focus:px-4 focus:py-3 focus:text-white">
+      <a
+        href="#main-content"
+        onClick={(event) => {
+          event.preventDefault()
+          document.getElementById('main-content')?.focus()
+        }}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-xl focus:bg-primary-700 focus:px-4 focus:py-3 focus:text-white"
+      >
         Skip to content
       </a>
       <Loader isLoading={isLoading} />

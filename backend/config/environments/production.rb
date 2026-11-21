@@ -9,7 +9,6 @@ Rails.application.configure do
   config.assume_ssl = true
   config.force_ssl = true
   config.action_dispatch.cookies_same_site_protection = :none
-  config.action_controller.forgery_protection_origin_check = false
   config.log_tags = [:request_id]
   config.logger   = ActiveSupport::TaggedLogging.logger(STDOUT)
   config.log_level = ENV.fetch('RAILS_LOG_LEVEL') { 'info' }
@@ -17,7 +16,6 @@ Rails.application.configure do
   config.active_support.report_deprecations = false
   config.cache_store = :solid_cache_store
   config.active_job.queue_adapter = :solid_queue
-  config.action_mailer.default_url_options = { host: 'example.com' }
   config.i18n.fallbacks = true
   config.active_record.dump_schema_after_migration = false
   config.active_record.attributes_for_inspect = [:id]

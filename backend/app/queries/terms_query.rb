@@ -8,9 +8,11 @@ class TermsQuery
 
   def call
     terms = @current_user.terms
-    terms = terms.where(user_id: @options[:user_id]) if @options[:user_id].present?
+    terms = terms.where(sources: { user_id: @options[:user_id] }) if @options[:user_id].present?
     terms = terms.where(source_id: @options[:source_id]) if @options[:source_id].present?
-    terms = terms.where(learnt: @options[:learnt]) if @options.key?(:learnt)
-    terms.order(priority: :desc, created_at: :desc, id: :desc)
+    if @options.key?(:learnt)
+      terms = terms.with_learnt_status(ActiveModel::Type::Boolean.new.cast(@options[:learnt]))
+    end
+    terms.in_review_order
   end
 end

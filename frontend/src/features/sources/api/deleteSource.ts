@@ -12,7 +12,7 @@ export const useDeleteSource = () => {
   return useMutation({
     mutationFn: deleteSource,
     onSuccess: async (_, deletedId) => {
-      queryClient.removeQueries({ queryKey: ['source', deletedId], exact: true })
+      queryClient.removeQueries({ queryKey: ['source', deletedId] })
       await invalidateVocabulary(queryClient)
     },
   })

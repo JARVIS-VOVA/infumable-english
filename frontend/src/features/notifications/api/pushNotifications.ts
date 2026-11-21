@@ -1,4 +1,5 @@
 import api from 'src/lib/axios'
+import { BACKEND_URL } from 'src/config/env'
 import type { PaginatedResponse } from 'src/types/pagination'
 
 type VapidPublicKeyResponse = {
@@ -118,6 +119,25 @@ export const getCurrentPushSubscription = async (): Promise<PushSubscription | n
   return registration?.pushManager.getSubscription() ?? null
 }
 
+const pushWorkerUrl = () => {
+  const apiBase = new URL(BACKEND_URL || '/', window.location.origin)
+  apiBase.pathname = `${apiBase.pathname.replace(/\/$/, '')}/`
+  return `/sw.js?${new URLSearchParams({ api_base: apiBase.href })}`
+}
+
+export const refreshExistingPushWorker = async () => {
+  if (!isPushNotificationSupported()) return
+
+  const registration = await navigator.serviceWorker.getRegistration('/sw.js')
+  const worker = registration?.installing ?? registration?.waiting ?? registration?.active
+  if (worker && new URL(worker.scriptURL).pathname === '/sw.js') {
+    const url = pushWorkerUrl()
+    if (worker.scriptURL !== new URL(url, window.location.origin).href) {
+      await navigator.serviceWorker.register(url)
+    }
+  }
+}
+
 export const subscribeToPushNotifications = async (): Promise<BrowserPushSubscriptionResult> => {
   if (!isPushNotificationSupported()) {
     throw new Error('Push notifications are not supported in this browser')
@@ -128,7 +148,7 @@ export const subscribeToPushNotifications = async (): Promise<BrowserPushSubscri
     throw new Error('Notifications permission was not granted')
   }
 
-  const registration = await navigator.serviceWorker.register('/sw.js')
+  const registration = await navigator.serviceWorker.register(pushWorkerUrl())
   const readyRegistration = await navigator.serviceWorker.ready
   const activeRegistration = readyRegistration || registration
   const publicKey = await getVapidPublicKey()

@@ -3,19 +3,21 @@
 class SourceBlueprint < Blueprinter::Base
   identifier :id
 
-  fields :title, :is_public, :user_id, :created_at, :updated_at
+  fields :title, :is_public, :user_id, :target_language, :created_at, :updated_at
 
   field :author_username do |source, _options|
     source.user.username
   end
 
-  field :terms_count do |source, _options|
-    source.has_attribute?(:terms_count) ? source[:terms_count].to_i : source.terms.size
+  field :terms_count do |source, options|
+    options.fetch(:terms_count) do
+      source.has_attribute?(:terms_count) ? source[:terms_count].to_i : source.terms.size
+    end
   end
 
   view :with_terms do
     association :terms, blueprint: TermBlueprint do |source, _options|
-      source.terms.order(priority: :desc, phrase: :asc)
+      source.terms.in_source_order.with_observed_frequency
     end
   end
 end

@@ -11,7 +11,7 @@ class Api::V1::UsersController < ApplicationController
   def create
     @user = User.new(user_params)
     if @user.save
-      sign_in(:user, @user)
+      sign_in_account(@user)
       return head :created
     end
     render json: { errors: @user.errors.full_messages }, status: :unprocessable_content

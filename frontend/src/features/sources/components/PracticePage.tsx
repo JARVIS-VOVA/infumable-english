@@ -1,131 +1,355 @@
 import React from 'react'
 import { Link, useParams } from 'react-router-dom'
-import toast from 'react-hot-toast'
-import { ArrowLeft, ArrowRight, Check, RotateCcw } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft } from 'lucide-react'
+import { useUser } from 'src/features/auth/api/getUser'
 import { BaseLayout } from 'src/features/shared/components/BaseLayout'
 import { RequestState } from 'src/features/shared/components/RequestState'
-import { Button, Card } from 'src/features/shared/components/ui'
-import { useTerms } from 'src/features/terms/api/getTerms'
-import { useUpdateTerm } from 'src/features/terms/api/updateTerm'
-import type { Term } from 'src/features/terms/types'
+import { Button, Card, Input } from 'src/features/shared/components/ui'
+import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
+import { updateTerm } from 'src/features/terms/api/updateTerm'
+import { getApiErrorMessage, getApiErrorStatus, isApiAccessError } from 'src/lib/apiError'
+import {
+  presentPracticeCard, saveRecallAnswer,
+  type PracticeAnswer, type PracticePresentation, type RecallResult,
+} from '../api/recall'
+import { readSession, saveSession } from './recallSession'
+import { TermProgress } from 'src/features/terms/components/TermProgress'
 
-const PRACTICE_SIZE = 20
-const EMPTY_WORDS: Term[] = []
+type SessionSummary = {
+  answered: number
+  learnt: number
+  paused: boolean
+  epoch?: number
+  remaining?: number
+  confirmedAnswer?: { snapshot: string; learnt: boolean }
+}
+const unconfirmedAnswerError = 'Could not confirm your answer was saved.'
 
-const PracticeSession = ({ sourceId }: { sourceId: number }) => {
-  const { data: response, isLoading, error, refetch, isFetching } = useTerms({ sourceId, learnt: false, perPage: PRACTICE_SIZE, page: 1 })
-  // Freeze this set once practice begins; background cache refreshes must not
-  // remove learnt cards or reset the user's position in the active session.
-  const [sessionWords, setSessionWords] = React.useState<Term[] | null>(null)
-  const words = sessionWords ?? response?.data ?? EMPTY_WORDS
-  const [index, setIndex] = React.useState(0)
-  const [isFlipped, setIsFlipped] = React.useState(false)
-  const [isRestarting, setIsRestarting] = React.useState(false)
-  const { mutateAsync: saveTerm, isPending: isSaving } = useUpdateTerm()
-  const word = words[index]
-  const isComplete = words.length > 0 && index >= words.length
-  const isBusy = isSaving || isRestarting
+const formatAnswerFeedback = ({ card, newlyLearnt }: RecallResult, answer: PracticeAnswer) => {
+  const phrase = card.phrase || 'This card'
+  const translation = answer === 'forgot' && card.phrase && card.meaning ? ` — ${card.meaning}` : ''
+  const achievement = newlyLearnt ? 'Reached the learnt threshold. ' : ''
+  return `${phrase}${translation}. ${achievement}Score after this answer: ${card.learningScore} / ${card.learningThreshold}.`
+}
 
-  const flip = React.useCallback(() => {
-    setSessionWords(words)
-    setIsFlipped((flipped) => !flipped)
-  }, [words])
+const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: number }) => {
+  const [online, setOnline] = React.useState(() => navigator.onLine)
+  const client = useQueryClient()
+  const sessionKey = `practice:${viewerId}:${sourceId}`
+  const snapshotKey = `${sessionKey}:snapshot`
+  const [summary, setSummary] = React.useState(() => readSession<SessionSummary>(sessionKey) ?? { answered: 0, learnt: 0, paused: false })
+  const [connectionChecked, setConnectionChecked] = React.useState(online && summary.paused)
+  const [presentation, setPresentation] = React.useState<PracticePresentation>()
+  const [revealed, setRevealed] = React.useState(false)
+  const [editing, setEditing] = React.useState(false)
+  const [definition, setDefinition] = React.useState('')
+  const [feedback, setFeedback] = React.useState('')
+  const [error, setError] = React.useState('')
+  const [unconfirmedAnswer, setUnconfirmedAnswer] = React.useState<{ snapshot: string; inFlight: boolean }>()
+  const [needsCard, setNeedsCard] = React.useState(false)
+  const [isSaving, setIsSaving] = React.useState(false)
+  const [isReading, setIsReading] = React.useState(false)
+  const busyGuard = React.useRef(false)
+  const mounted = React.useRef(false)
+  const presentationRequest = React.useRef<AbortController | undefined>(undefined)
+  const lastRead = React.useRef<PracticePresentation | undefined>(undefined)
+  const cardHeading = React.useRef<HTMLHeadingElement>(null)
+  const currentSummary = React.useRef(summary)
+  const confirmedFeedback = React.useRef('')
 
-  const move = React.useCallback((direction: number) => {
-    setSessionWords(words)
-    setIndex((current) => Math.min(words.length, Math.max(0, current + direction)))
-    setIsFlipped(false)
-  }, [words])
+  const updateSummary = React.useCallback((next: SessionSummary) => {
+    currentSummary.current = next
+    saveSession(sessionKey, next)
+    setSummary(next)
+  }, [sessionKey])
 
-  const toggleLearnt = React.useCallback(async () => {
-    if (!word || isBusy) return
-    setSessionWords(words)
+  const cancelRead = React.useCallback(() => {
+    const request = presentationRequest.current
+    presentationRequest.current = undefined
+    request?.abort()
+  }, [])
+
+  const loadCard = React.useCallback(async (previousSnapshot?: string, preserveDraft = false) => {
+    if (!mounted.current || !navigator.onLine) return
+
+    const request = new AbortController()
+    cancelRead()
+    presentationRequest.current = request
+    const { confirmedAnswer } = currentSummary.current
+    setIsReading(true)
+    setNeedsCard(false)
+    setError('')
     try {
-      await saveTerm({ id: word.id, term: { learnt: !word.learnt } })
-      setSessionWords((current) => (current ?? words).map((item) => item.id === word.id ? { ...item, learnt: !word.learnt } : item))
-    } catch {
-      toast.error('Could not save your progress. Please try again.')
-    }
-  }, [word, words, isBusy, saveTerm])
+      const next = await presentPracticeCard(
+        sourceId, { previousSnapshot, answeredSnapshot: confirmedAnswer?.snapshot }, request.signal,
+      )
+      if (presentationRequest.current !== request || !navigator.onLine) return
 
-  const restart = async () => {
-    setIsRestarting(true)
-    try {
-      const result = await refetch({ throwOnError: true })
-      setSessionWords(result.data?.data ?? [])
-      setIndex(0)
-      setIsFlipped(false)
-    } catch {
-      toast.error('Could not load the next set. Please try again.')
+      setUnconfirmedAnswer((answer) => answer?.inFlight || answer?.snapshot === next.snapshot ? answer : undefined)
+      saveSession(snapshotKey, next.snapshot)
+      const sameCycle = currentSummary.current.epoch === next.learningEpoch
+      const currentAnswer = next.answeredSnapshotCurrent ? confirmedAnswer : undefined
+      updateSummary({
+        answered: (sameCycle ? currentSummary.current.answered : 0) + Number(Boolean(currentAnswer)),
+        learnt: (sameCycle ? currentSummary.current.learnt : 0) + Number(Boolean(currentAnswer?.learnt && next.answeredCardLearnt)),
+        paused: false,
+        remaining: next.progress.unlearntCount,
+        epoch: next.learningEpoch,
+      })
+      if (confirmedAnswer) {
+        const message = currentAnswer ? confirmedFeedback.current || 'Answer saved.'
+          : 'Previous answer confirmed. Showing current progress.'
+        setFeedback(message)
+        confirmedFeedback.current = ''
+      } else if (!sameCycle) {
+        setFeedback('')
+      }
+      const previousCard = lastRead.current?.card
+      const sameCard = sameCycle && previousCard?.id === next.card?.id && previousCard?.contentVersion === next.card?.contentVersion
+      lastRead.current = next
+      setPresentation(next)
+      setConnectionChecked(true)
+      setRevealed(false)
+      if (!preserveDraft || !sameCard) {
+        setEditing(false)
+        setDefinition('')
+      }
+    } catch (requestError) {
+      if (presentationRequest.current !== request || !navigator.onLine) return
+
+      if (confirmedAnswer) setFeedback('Answer saved.')
+      const accessError = isApiAccessError(requestError)
+      if (accessError || (previousSnapshot && getApiErrorStatus(requestError) === 400)) {
+        saveSession(snapshotKey, null)
+        lastRead.current = undefined
+      }
+      if (accessError) {
+        setPresentation(undefined)
+        setEditing(false)
+      }
+      setNeedsCard(true)
+      setError(accessError ? 'Practice unavailable' : 'Could not load a card. Check your connection and try again.')
     } finally {
-      setIsRestarting(false)
+      if (presentationRequest.current === request) {
+        presentationRequest.current = undefined
+        setIsReading(false)
+      }
     }
-  }
+  }, [cancelRead, snapshotKey, sourceId, updateSummary])
+
+  const run = React.useCallback(async (request: () => Promise<void>) => {
+    if (busyGuard.current || presentationRequest.current || !navigator.onLine) return
+    busyGuard.current = true
+    setIsSaving(true)
+    try {
+      await request()
+    } finally {
+      busyGuard.current = false
+      if (mounted.current) setIsSaving(false)
+    }
+  }, [])
 
   React.useEffect(() => {
-    const handleKey = (event: KeyboardEvent) => {
-      if (!word || isLoading || isBusy || event.repeat || event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return
-      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, button, a, [contenteditable]')) return
-      const action = { Space: flip, Enter: () => { void toggleLearnt() }, ArrowLeft: () => move(-1), ArrowRight: () => move(1) }[event.code]
-      if (action) { event.preventDefault(); action() }
+    mounted.current = true
+    const disconnect = () => {
+      cancelRead()
+      setOnline(false)
+      setConnectionChecked(false)
+      setIsReading(false)
+      setFeedback('')
     }
-    window.addEventListener('keydown', handleKey)
-    return () => window.removeEventListener('keydown', handleKey)
-  }, [word, isLoading, isBusy, flip, move, toggleLearnt])
+    const reconnect = () => {
+      setOnline(true)
+      setConnectionChecked(false)
+      if (!currentSummary.current.paused) {
+        const previousSnapshot = readSession<string>(snapshotKey) ?? lastRead.current?.snapshot ?? undefined
+        void loadCard(previousSnapshot, true)
+      }
+    }
 
-  const learntCount = words.filter((item) => item.learnt).length
+    let active = true
+    window.addEventListener('offline', disconnect)
+    window.addEventListener('online', reconnect)
+    queueMicrotask(() => {
+      if (active && navigator.onLine && !presentationRequest.current && !currentSummary.current.paused) {
+        void loadCard(readSession<string>(snapshotKey))
+      }
+    })
+    return () => {
+      active = false
+      window.removeEventListener('offline', disconnect)
+      window.removeEventListener('online', reconnect)
+      mounted.current = false
+      cancelRead()
+    }
+  }, [cancelRead, loadCard, snapshotKey])
+
+  React.useLayoutEffect(() => {
+    if (presentation?.snapshot && !editing) cardHeading.current?.focus()
+  }, [presentation?.snapshot, editing])
+
+  const invalidatePresentation = () => {
+    cancelRead()
+    lastRead.current = undefined
+    saveSession(snapshotKey, null)
+    setConnectionChecked(false)
+    setIsReading(false)
+    setPresentation(undefined)
+    setFeedback('')
+    setNeedsCard(true)
+  }
+
+  const card = presentation?.card
+  const answer = (choice: PracticeAnswer) => {
+    const snapshot = presentation?.snapshot
+    if (!card || !snapshot || needsCard || editing || !connectionChecked) return
+
+    const wasUnconfirmed = unconfirmedAnswer?.snapshot === snapshot
+    void run(async () => {
+      setError('')
+      setUnconfirmedAnswer({ snapshot, inFlight: true })
+      try {
+        const result = await saveRecallAnswer(sourceId, { termId: card.id, snapshot, answer: choice })
+        if (!mounted.current) return
+
+        setUnconfirmedAnswer(undefined)
+        confirmedFeedback.current = wasUnconfirmed || lastRead.current?.snapshot !== snapshot
+          ? '' : formatAnswerFeedback(result, choice)
+        updateSummary({
+          ...currentSummary.current,
+          confirmedAnswer: { snapshot, learnt: Boolean(result.newlyLearnt) },
+        })
+        saveSession(snapshotKey, null)
+        void invalidateVocabulary(client)
+        await loadCard()
+      } catch (requestError) {
+        if (!mounted.current) return
+
+        const status = getApiErrorStatus(requestError)
+        const accessError = isApiAccessError(requestError)
+        if (status === 400 || status === 409 || accessError) {
+          setUnconfirmedAnswer(undefined)
+          invalidatePresentation()
+          setError(accessError ? 'Practice unavailable' : getApiErrorMessage(
+            requestError, 'This card or learning cycle changed. Load the current card to continue.',
+          ))
+        } else {
+          const samePresentation = lastRead.current?.snapshot === snapshot
+          setUnconfirmedAnswer(samePresentation || !navigator.onLine ? { snapshot, inFlight: false } : undefined)
+          if (samePresentation && !presentationRequest.current && navigator.onLine) {
+            setError((currentError) => currentError || unconfirmedAnswerError)
+          }
+        }
+      }
+    })
+  }
+
+  const saveDefinition = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const meaning = definition.trim()
+    if (!card || !meaning || needsCard || !connectionChecked) return
+    void run(async () => {
+      setError('')
+      try {
+        await updateTerm({ id: card.id, term: { meaning }, expectedContentVersion: card.contentVersion })
+        if (!mounted.current) return
+        void invalidateVocabulary(client)
+        await loadCard(presentation?.snapshot ?? undefined)
+      } catch (requestError) {
+        if (!mounted.current) return
+        if (getApiErrorStatus(requestError) === 409) setNeedsCard(true)
+        if (isApiAccessError(requestError)) {
+          invalidatePresentation()
+          setEditing(false)
+        }
+        setError(getApiErrorMessage(requestError, 'Could not save the definition. Try again.'))
+      }
+    })
+  }
+
+  const resume = () => {
+    updateSummary({ ...summary, paused: false })
+    setConnectionChecked(false)
+    setFeedback('')
+    void loadCard(readSession<string>(snapshotKey))
+  }
+
+  const isBusy = isSaving || isReading
+  const blocked = isBusy || needsCard
+  const hideCard = summary.paused || !online || !connectionChecked
+  const retryCard = () => {
+    void loadCard(readSession<string>(snapshotKey))
+  }
 
   return (
-    <BaseLayout title="Practice" isLoading={isLoading}>
-      <div className="max-w-3xl mx-auto space-y-6">
-        <Link to={`/sources/${sourceId}`} className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary-700 dark:text-primary-300 hover:underline"><ArrowLeft aria-hidden="true" className="h-4 w-4" />Back to source</Link>
-        {isLoading && <RequestState title="Loading your practice set…" />}
-        {error && sessionWords === null && <RequestState isError title="Could not load practice" message="Check your connection and try again." action="Try again" onAction={() => { void refetch() }} isLoading={isFetching} />}
-        {!isLoading && !(error && sessionWords === null) && (
+    <BaseLayout title="Practice">
+      <div className="mx-auto max-w-3xl space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Link to={`/sources/${sourceId}`} className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary-700 hover:underline dark:text-primary-300">
+            <ArrowLeft aria-hidden="true" className="h-4 w-4" />Back to source
+          </Link>
+          {!summary.paused && <Button variant="outline" size="sm" disabled={isBusy} onClick={() => updateSummary({ ...summary, paused: true })}>Stop practice</Button>}
+        </div>
+        <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums text-slate-600 dark:text-slate-300">
+          <span>{summary.answered} answered</span>
+          <span>{summary.learnt} learnt this session</span>
+          {connectionChecked && summary.remaining !== undefined && <span>{summary.remaining} left in source</span>}
+        </p>
+        {!online ? (
+          <RequestState
+            title="You’re offline"
+            message={unconfirmedAnswer ? `${unconfirmedAnswerError} Reconnect to continue practice.` : 'Reconnect to continue practice.'}
+          />
+        ) : summary.paused ? (
+          <RequestState title="Practice paused" action="Resume practice" onAction={resume} />
+        ) : (
           <>
-            {words.length > 0 && (
-              <div className="space-y-3">
-                <div className="flex flex-wrap justify-between gap-2 text-sm text-slate-600 dark:text-slate-400">
-                  <span aria-live="polite">{isComplete ? 'Session complete' : `Card ${index + 1} of ${words.length}`}</span>
-                  <span>{learntCount} learnt this session</span>
-                </div>
-                <progress aria-label="Practice progress" value={Math.min(index, words.length)} max={words.length} className="h-1.5 w-full overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-slate-200 [&::-webkit-progress-value]:bg-primary-600 [&::-moz-progress-bar]:bg-primary-600 dark:[&::-webkit-progress-bar]:bg-slate-800" />
-              </div>
-            )}
-            <Card padding="lg" className="min-h-80 sm:min-h-96 flex flex-col items-center justify-center text-center">
-              {words.length === 0 || isComplete ? (
-                <div className="space-y-4 max-w-md">
-                  <Check aria-hidden="true" className="mx-auto h-9 w-9 text-primary-600 dark:text-primary-400" />
-                  <h2 className="text-3xl font-black italic uppercase tracking-tight">{isComplete ? 'Session complete' : 'All caught up'}</h2>
-                  <p className="text-slate-600 dark:text-slate-300">{isComplete ? `You reviewed ${words.length} cards and marked ${learntCount} as learnt.` : 'There are no unlearned words in this source. Add more words or return to the source to review learnt ones.'}</p>
-                  {isComplete && <Button onClick={() => { void restart() }} isLoading={isRestarting}><RotateCcw aria-hidden="true" className="h-4 w-4" />Practise remaining words</Button>}
-                </div>
-              ) : (
-                <div className="w-full space-y-6 sm:space-y-8 py-3">
-                  <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${word?.learnt ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-white/5 dark:text-slate-300'}`}>
-                    {word?.learnt && <Check aria-hidden="true" className="h-3.5 w-3.5" />}{word?.learnt ? 'Learnt' : 'Still learning'}
-                  </span>
-                  <h2 className="text-3xl sm:text-5xl font-black italic uppercase tracking-tight leading-tight [overflow-wrap:anywhere]">{word?.phrase || word?.meaning}</h2>
-                  <div className="min-h-20 flex items-center justify-center" aria-live="polite">
-                    {isFlipped ? <p className="text-xl sm:text-2xl font-medium leading-relaxed text-slate-700 dark:text-slate-200 [overflow-wrap:anywhere]">{word?.meaning || 'No definition yet. You can add one in the source.'}</p> : <p className="text-sm text-slate-600 dark:text-slate-400">Reveal the definition when you are ready.</p>}
-                  </div>
-                </div>
-              )}
-            </Card>
-            {word && (
-              <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                  <Button variant="outline" onClick={flip} disabled={isBusy}>{isFlipped ? 'Hide definition' : 'Reveal definition'}</Button>
-                  <Button variant={word.learnt ? 'outline' : 'primary'} onClick={() => { void toggleLearnt() }} isLoading={isSaving}>{word.learnt ? 'Learn again' : 'Mark learnt'}</Button>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <Button variant="ghost" onClick={() => move(-1)} disabled={index === 0 || isBusy}><ArrowLeft aria-hidden="true" className="h-4 w-4" />Previous</Button>
-                  <Button variant="ghost" onClick={() => move(1)} disabled={isBusy}>{index === words.length - 1 ? 'Finish session' : 'Next'}<ArrowRight aria-hidden="true" className="h-4 w-4" /></Button>
-                </div>
-                <p className="hidden sm:block text-center text-xs text-slate-600 dark:text-slate-400">Space to reveal · Enter to mark learnt · Arrow keys to move</p>
-              </div>
-            )}
+            <div role="status" aria-live="polite" className="text-sm text-slate-700 dark:text-slate-300 [overflow-wrap:anywhere]">{feedback}</div>
+            {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
+            {needsCard && <Button variant="outline" onClick={retryCard} disabled={isBusy}>Load current card</Button>}
+            {isReading && (!card || !connectionChecked) && <RequestState title="Loading practice…" />}
+            {presentation && !card && connectionChecked && !isBusy && <RequestState title="No cards in this source" message="Add words to the source to start practising." />}
           </>
+        )}
+
+        {!hideCard && card && (
+          <Card padding="lg" className="space-y-6" aria-busy={isBusy}>
+            <h2 ref={cardHeading} tabIndex={-1} className="text-3xl font-black tracking-tight sm:text-5xl [overflow-wrap:anywhere]">{card.phrase || card.meaning}</h2>
+            <TermProgress term={card} />
+
+            {editing ? (
+              <form className="space-y-4" onSubmit={saveDefinition}>
+                <Input label="Definition" value={definition} onChange={(event) => setDefinition(event.target.value)} autoFocus disabled={isBusy} readOnly={needsCard} />
+                <div className="flex flex-wrap gap-2">
+                  <Button type="submit" disabled={blocked || !definition.trim()}>Save definition</Button>
+                  <Button variant="outline" disabled={isBusy} onClick={() => { setEditing(false); setDefinition(''); setError('') }}>Cancel</Button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  {card.meaning && card.phrase ? (
+                    <>
+                      <Button variant="ghost" aria-expanded={revealed} aria-controls="practice-definition" disabled={blocked} onClick={() => setRevealed(!revealed)}>
+                        {revealed ? 'Hide definition' : 'Reveal definition'}
+                      </Button>
+                      <div id="practice-definition" hidden={!revealed} className="text-lg [overflow-wrap:anywhere]">{card.meaning}</div>
+                    </>
+                  ) : !card.meaning && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm text-slate-600 dark:text-slate-300">No definition yet.</span>
+                      <Button variant="ghost" disabled={blocked} onClick={() => setEditing(true)}>Add definition</Button>
+                    </div>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Button variant="outline" disabled={blocked} onClick={() => answer('forgot')}>Forgot</Button>
+                  <Button disabled={blocked} onClick={() => answer('remember')}>Remember</Button>
+                </div>
+              </>
+            )}
+          </Card>
         )}
       </div>
     </BaseLayout>
@@ -134,10 +358,13 @@ const PracticeSession = ({ sourceId }: { sourceId: number }) => {
 
 const PracticePage = () => {
   const sourceId = Number(useParams().id)
+  const { data: user } = useUser()
   if (!Number.isSafeInteger(sourceId) || sourceId <= 0) {
     return <BaseLayout title="Practice"><RequestState isError title="Source not found" message="Choose a source from your list to start practising." /></BaseLayout>
   }
-  return <PracticeSession key={sourceId} sourceId={sourceId} />
+
+  if (!user) return null
+  return <PracticeSession key={`${user.id}:${sourceId}`} sourceId={sourceId} viewerId={user.id} />
 }
 
 export default PracticePage

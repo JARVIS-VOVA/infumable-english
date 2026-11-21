@@ -8,7 +8,7 @@ class RegisterPushSubscription
 
     subscription.with_lock do
       if subscription.persisted? && subscription.user_id != user.id
-        unless matching_keys?(subscription, attributes[:keys])
+        unless subscription.matches_browser_keys?(attributes[:keys])
           raise OwnershipMismatch, 'Could not verify ownership of this browser subscription'
         end
 
@@ -30,10 +30,4 @@ class RegisterPushSubscription
 
     subscription
   end
-
-  def self.matching_keys?(subscription, keys)
-    ActiveSupport::SecurityUtils.secure_compare(subscription.p256dh, keys&.[](:p256dh).to_s) &&
-      ActiveSupport::SecurityUtils.secure_compare(subscription.auth, keys&.[](:auth).to_s)
-  end
-  private_class_method :matching_keys?
 end

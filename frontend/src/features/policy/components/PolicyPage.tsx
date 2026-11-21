@@ -45,7 +45,7 @@ const POLICY_SECTIONS = [
   {
     title: 'Policy Updates',
     content:
-      'We reserve the right to update this policy at any time. Material changes will be communicated via email or in-app notification. Continued use of the platform after updates constitutes acceptance of the revised policy. The date of the last update is displayed at the top of this page.',
+      'We reserve the right to update this policy at any time. Material changes will be posted on this page. Continued use of the platform after updates constitutes acceptance of the revised policy. The date of the last update is displayed at the top of this page.',
   },
 ]
 

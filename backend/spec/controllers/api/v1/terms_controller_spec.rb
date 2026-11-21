@@ -10,12 +10,13 @@ RSpec.describe Api::V1::TermsController, type: :controller do
       allow(controller).to receive(:current_user).and_return(user)
     end
 
-    it 'returns unprocessable content with validation errors when create! raises RecordInvalid' do
-      invalid_term = Term.new(user: user, source: source, phrase: nil, meaning: nil, priority: 1)
+    it 'returns unprocessable content with validation errors when adding a card raises RecordInvalid' do
+      invalid_term = Term.new(source: source, phrase: nil, meaning: nil, priority: 1)
       invalid_term.validate
       exception = ActiveRecord::RecordInvalid.new(invalid_term)
 
-      allow(user.terms).to receive(:create!).and_raise(exception)
+      allow(user.sources).to receive(:find_by).with(id: source.id).and_return(source)
+      allow(source).to receive(:add_card!).and_raise(exception)
 
       post :create, params: { term: { phrase: 'hola', source_id: source.id } }
 
@@ -27,7 +28,7 @@ RSpec.describe Api::V1::TermsController, type: :controller do
   describe '#update' do
     let(:user) { create(:user) }
     let(:source) { Source.create!(user: user, title: 'My source') }
-    let(:term) { Term.create!(user: user, source: source, phrase: 'hola', meaning: 'hello') }
+    let(:term) { source.terms.create!(phrase: 'hola', meaning: 'hello') }
 
     before do
       sign_in(user)
@@ -44,7 +45,7 @@ RSpec.describe Api::V1::TermsController, type: :controller do
   describe '#destroy' do
     let(:user) { create(:user) }
     let(:source) { Source.create!(user: user, title: 'My source') }
-    let(:term) { Term.create!(user: user, source: source, phrase: 'hola', meaning: 'hello') }
+    let(:term) { source.terms.create!(phrase: 'hola', meaning: 'hello') }
     let(:errors) { ['Cannot delete term'] }
 
     before do
@@ -55,7 +56,7 @@ RSpec.describe Api::V1::TermsController, type: :controller do
       allow(user).to receive(:terms).and_return(terms_assoc)
       allow(terms_assoc).to receive(:find).with(term.id.to_s).and_return(term)
 
-      errors_obj = instance_double(ActiveModel::Errors, full_messages: errors)
+      errors_obj = instance_double(ActiveModel::Errors, full_messages: errors, of_kind?: false)
       allow(term).to receive_messages(destroy: false, errors: errors_obj)
     end
 

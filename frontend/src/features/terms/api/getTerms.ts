@@ -28,10 +28,15 @@ export const useTerms = ({ page, perPage, sourceId, learnt }: GetTermsParams, op
   })
 }
 
-export const useTerm = (id: number | null) => {
+export const useTerm = (id: number | null, fromPushReview = false) => {
   return useQuery({
     queryKey: ['term', id],
     queryFn: ({ signal }) => getTerm(id as number, signal),
     enabled: Boolean(id),
+    ...(fromPushReview && {
+      refetchOnMount: 'always',
+      refetchOnReconnect: 'always',
+      refetchOnWindowFocus: 'always',
+    }),
   })
 }

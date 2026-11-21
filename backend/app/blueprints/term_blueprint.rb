@@ -1,7 +1,15 @@
 # frozen_string_literal: true
 
-class TermBlueprint < Blueprinter::Base
-  identifier :id
+class TermBlueprint < PublicTermBlueprint
+  fields :learnt, :learnt_at, :content_version, :learning_score, :success_count, :next_review_at, :next_review_kind
 
-  fields :phrase, :meaning, :priority, :source_id, :learnt
+  field :learning_threshold do |term, _options|
+    RecallRules.new(term).threshold
+  end
+
+  view :dictionary do
+    field :learning_snapshot do |term, options|
+      RecallSnapshot.issue(source: options.fetch(:source), term: term, channel: 'dictionary')
+    end
+  end
 end

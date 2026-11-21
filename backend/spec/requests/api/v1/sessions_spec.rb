@@ -3,6 +3,8 @@
 require 'swagger_helper'
 
 RSpec.describe 'api/v1/sessions', type: :request do
+  include ActiveSupport::Testing::TimeHelpers
+
   let(:auth_user) { nil }
 
   before { sign_in auth_user if auth_user }
@@ -28,7 +30,7 @@ RSpec.describe 'api/v1/sessions', type: :request do
 
       response 200, 'session created' do
         let(:existing_user) { create(:user, password: 'password123') }
-        let(:session) { { session: { email: existing_user.email, password: 'password123' } } }
+        let(:session) { { session: { email: " #{existing_user.email.upcase} ", password: 'password123' } } }
 
         run_test!
       end
@@ -73,6 +75,30 @@ RSpec.describe 'api/v1/sessions', type: :request do
       response 401, 'unauthorized' do
         run_test!
       end
+    end
+  end
+
+  describe 'sign-in rate limiting' do
+    let(:user) { create(:user, password: 'password123') }
+
+    it 'temporarily limits sign-in by IP and allows retries after the window' do
+      10.times { login_from('192.0.2.10', password: 'incorrect') }
+
+      login_from('192.0.2.10', password: user.password)
+      expect(response).to have_http_status(:too_many_requests)
+
+      login_from('192.0.2.11', password: user.password)
+      expect(response).to have_http_status(:ok)
+
+      travel 5.minutes + 1.second do
+        login_from('192.0.2.10', password: user.password)
+        expect(response).to have_http_status(:ok)
+      end
+    end
+
+    def login_from(ip_address, password:)
+      post '/api/v1/sessions', params: { session: { email: user.email, password: password } },
+                               env: { 'REMOTE_ADDR' => ip_address }, as: :json
     end
   end
 end

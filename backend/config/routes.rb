@@ -20,15 +20,27 @@ Rails.application.routes.draw do
         end
       end
       resources :push_notification_deliveries, only: %w[index]
+      post 'push_reviews/:presentation_id/answer', to: 'push_reviews#create'
       delete :push_subscriptions, to: 'push_subscriptions#destroy'
-      resources :terms, only: %w[index create show update destroy]
+      resources :terms, only: %w[index create show update destroy] do
+        get :practice, on: :collection
+      end
+      resources :text_imports, only: %w[create destroy] do
+        post :confirm, on: :member
+      end
       resources :sources, only: %w[index create show update destroy] do
         collection do
           get :public, action: :public_index
         end
         member do
+          get :terms
+          post :practice, to: 'recall#practice'
+          post 'terms/:term_id/recall', to: 'recall#answer'
+          post :reset_progress, to: 'recall#reset'
+          get :duplicates, to: 'source_duplicates#index'
+          post 'duplicates/merge', to: 'source_duplicates#merge'
+          delete 'duplicates/:term_id', to: 'source_duplicates#destroy', as: :duplicate_term
           post :clone
-          post :analyze
         end
       end
     end

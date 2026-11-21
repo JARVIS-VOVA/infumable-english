@@ -10,9 +10,22 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_06_18_124718) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_21_012127) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+
+  create_table "learning_actions", force: :cascade do |t|
+    t.uuid "action_id", null: false
+    t.datetime "created_at", null: false
+    t.integer "learning_threshold"
+    t.string "request_digest", null: false
+    t.jsonb "result", null: false
+    t.integer "rules_version"
+    t.bigint "source_id", null: false
+    t.bigint "term_id"
+    t.index ["source_id", "action_id"], name: "index_learning_actions_on_source_id_and_action_id", unique: true
+    t.index ["term_id"], name: "index_learning_actions_on_term_id"
+  end
 
   create_table "push_notification_deliveries", force: :cascade do |t|
     t.text "body", null: false
@@ -48,11 +61,34 @@ ActiveRecord::Schema[8.1].define(version: 2026_06_18_124718) do
     t.datetime "last_seen_at", null: false
     t.datetime "last_successful_delivery_at"
     t.string "p256dh", null: false
+    t.bigint "review_revision", default: 0, null: false
     t.datetime "updated_at", null: false
     t.text "user_agent"
     t.bigint "user_id", null: false
     t.index ["endpoint"], name: "index_push_subscriptions_on_endpoint", unique: true
     t.index ["user_id"], name: "index_push_subscriptions_on_user_id"
+  end
+
+  create_table "scheduled_term_push_devices", force: :cascade do |t|
+    t.integer "attempts_count", default: 0, null: false
+    t.datetime "next_attempt_at"
+    t.bigint "push_subscription_id", null: false
+    t.bigint "review_revision", null: false
+    t.bigint "scheduled_term_push_id", null: false
+    t.datetime "sent_at"
+    t.index ["push_subscription_id"], name: "index_scheduled_term_push_devices_on_push_subscription_id"
+    t.index ["scheduled_term_push_id", "push_subscription_id"], name: "idx_on_scheduled_term_push_id_push_subscription_id_022e84a8b2", unique: true
+  end
+
+  create_table "scheduled_term_pushes", force: :cascade do |t|
+    t.uuid "presentation_id", null: false
+    t.datetime "slot_at", null: false
+    t.text "snapshot", null: false
+    t.bigint "term_id"
+    t.bigint "user_id", null: false
+    t.index ["presentation_id"], name: "index_scheduled_term_pushes_on_presentation_id", unique: true
+    t.index ["term_id"], name: "index_scheduled_term_pushes_on_term_id"
+    t.index ["user_id", "slot_at"], name: "index_scheduled_term_pushes_on_user_id_and_slot_at", unique: true
   end
 
   create_table "solid_cable_messages", force: :cascade do |t|
@@ -197,9 +233,27 @@ ActiveRecord::Schema[8.1].define(version: 2026_06_18_124718) do
     t.index ["key"], name: "index_solid_queue_semaphores_on_key", unique: true
   end
 
+  create_table "source_phrase_frequencies", force: :cascade do |t|
+    t.bigint "occurrences", null: false
+    t.string "phrase_key", null: false
+    t.bigint "source_id", null: false
+    t.index ["source_id"], name: "index_source_phrase_frequencies_on_source_id"
+    t.check_constraint "occurrences > 0", name: "source_phrase_frequencies_positive_occurrences"
+    t.exclusion_constraint "((((source_id)::text || ':'::text) || (phrase_key)::text)) WITH =", using: :hash, name: "source_phrase_frequencies_unique_form"
+  end
+
+  create_table "source_text_inputs", force: :cascade do |t|
+    t.string "fingerprint", null: false
+    t.jsonb "frequencies", null: false
+    t.bigint "source_id", null: false
+    t.index ["source_id", "fingerprint"], name: "index_source_text_inputs_on_source_id_and_fingerprint", unique: true
+  end
+
   create_table "sources", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.boolean "is_public", default: false, null: false
+    t.bigint "learning_epoch", default: 0, null: false
+    t.string "target_language"
     t.string "title", null: false
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
@@ -207,18 +261,42 @@ ActiveRecord::Schema[8.1].define(version: 2026_06_18_124718) do
   end
 
   create_table "terms", force: :cascade do |t|
+    t.bigint "content_version", default: 0, null: false
     t.datetime "created_at", null: false
+    t.datetime "last_notified_at"
+    t.datetime "last_reviewed_at"
+    t.bigint "learning_epoch", default: 0, null: false
+    t.integer "learning_score", default: 0, null: false
+    t.integer "learning_threshold"
     t.boolean "learnt", default: false, null: false
+    t.datetime "learnt_at"
+    t.bigint "learnt_revision", default: 0, null: false
     t.string "meaning"
+    t.datetime "next_review_at"
+    t.string "normalized_phrase"
     t.string "phrase"
     t.integer "priority", default: 1, null: false
-    t.bigint "source_id"
+    t.integer "rules_version"
+    t.bigint "source_id", null: false
+    t.integer "spacing_step"
+    t.bigint "success_count", default: 0, null: false
     t.datetime "updated_at", null: false
-    t.bigint "user_id"
     t.index ["learnt"], name: "index_terms_on_learnt"
+    t.index ["normalized_phrase"], name: "index_terms_on_normalized_phrase", using: :hash
     t.index ["priority"], name: "index_terms_on_priority"
+    t.index ["source_id", "next_review_at", "last_reviewed_at"], name: "index_terms_on_source_review_schedule", where: "(next_review_at IS NOT NULL)"
     t.index ["source_id"], name: "index_terms_on_source_id"
-    t.index ["user_id"], name: "index_terms_on_user_id"
+  end
+
+  create_table "text_import_previews", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.datetime "confirmed_at"
+    t.datetime "created_at", null: false
+    t.jsonb "inputs", default: {}, null: false
+    t.jsonb "source_attributes"
+    t.bigint "source_id"
+    t.bigint "user_id", null: false
+    t.index ["source_id"], name: "index_text_import_previews_on_source_id"
+    t.index ["user_id"], name: "index_text_import_previews_on_user_id"
   end
 
   create_table "users", force: :cascade do |t|
@@ -249,16 +327,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_06_18_124718) do
     t.index ["reset_password_token"], name: "index_users_on_reset_password_token", unique: true
   end
 
+  add_foreign_key "learning_actions", "sources", on_delete: :cascade
+  add_foreign_key "learning_actions", "terms", on_delete: :cascade
   add_foreign_key "push_notification_deliveries", "push_subscriptions", on_delete: :nullify
   add_foreign_key "push_notification_deliveries", "terms", on_delete: :nullify
   add_foreign_key "push_notification_deliveries", "users"
   add_foreign_key "push_subscriptions", "users"
+  add_foreign_key "scheduled_term_push_devices", "push_subscriptions", on_delete: :cascade
+  add_foreign_key "scheduled_term_push_devices", "scheduled_term_pushes", on_delete: :cascade
+  add_foreign_key "scheduled_term_pushes", "terms", on_delete: :nullify
+  add_foreign_key "scheduled_term_pushes", "users", on_delete: :cascade
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_claimed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_failed_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_ready_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_recurring_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "source_phrase_frequencies", "sources", on_delete: :cascade
+  add_foreign_key "source_text_inputs", "sources", on_delete: :cascade
   add_foreign_key "sources", "users"
   add_foreign_key "terms", "sources"
+  add_foreign_key "text_import_previews", "sources", on_delete: :cascade
+  add_foreign_key "text_import_previews", "users", on_delete: :cascade
 end

@@ -2,7 +2,17 @@
 
 RSpec.describe User, type: :model do
   describe 'associations' do
-    it { should have_many(:terms).class_name('Term') }
+    it { should have_many(:terms).through(:sources) }
+
+    it 'deletes terms through their sources when the account is destroyed' do
+      user = create(:user)
+      source = user.sources.create!(title: 'My source')
+      term = source.terms.create!(phrase: 'hello')
+      other_term = create(:user).sources.create!(title: 'Another source').terms.create!(phrase: 'hi')
+
+      expect { user.destroy! }.to change { Term.exists?(term.id) }.from(true).to(false)
+      expect(Term.exists?(other_term.id)).to be(true)
+    end
   end
 
   describe 'validations' do

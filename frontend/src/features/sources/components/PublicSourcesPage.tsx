@@ -1,5 +1,5 @@
 import React from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { BaseLayout } from 'src/features/shared/components/BaseLayout'
 import { Button, Card } from 'src/features/shared/components/ui'
@@ -45,7 +45,9 @@ const PublicSourcesPage: React.FC = () => {
           {publicSources.map((source) => (
             <div key={source.id} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 dark:border-white/10 px-4 py-4">
               <div className="min-w-0 flex-1 basis-44">
-                <p className="font-bold text-slate-900 dark:text-white [overflow-wrap:anywhere]">{source.title}</p>
+                <Link to={`${ROUTES.sources}/${source.id}`} className="font-bold text-slate-900 underline underline-offset-2 hover:text-primary-700 dark:text-white dark:hover:text-primary-300 [overflow-wrap:anywhere]">
+                  {source.title}
+                </Link>
                 <p className="text-sm text-slate-500 dark:text-slate-400">
                   {source.authorUsername}
                 </p>

@@ -123,9 +123,6 @@ paths:
                       type: string
                     is_public:
                       type: boolean
-                    text:
-                      type: string
-                      nullable: true
                   required:
                   - title
               required:
@@ -149,6 +146,8 @@ paths:
       summary: "#show"
       tags:
       - Sources
+      description: Returns source details and card counts. Learning counts are available
+        to the owner only.
       responses:
         '200':
           description: source found
@@ -186,6 +185,35 @@ paths:
       responses:
         '204':
           description: source destroyed
+  "/api/v1/sources/{id}/terms":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+    get:
+      summary: "#terms"
+      tags:
+      - Sources
+      description: Returns up to ten cards. Learning fields and the learnt filter
+        are available to the owner only.
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: learnt
+        in: query
+        required: false
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: source terms page returned
+        '403':
+          description: forbidden for private source from other user
   "/api/v1/sources/{id}/clone":
     parameters:
     - name: id
@@ -200,36 +228,6 @@ paths:
       responses:
         '201':
           description: source cloned
-  "/api/v1/sources/{id}/analyze":
-    parameters:
-    - name: id
-      in: path
-      required: true
-      schema:
-        type: integer
-    post:
-      summary: "#analyze"
-      tags:
-      - Sources
-      parameters: []
-      responses:
-        '200':
-          description: text analyzed and terms added
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                source:
-                  type: object
-                  properties:
-                    text:
-                      type: string
-                  required:
-                  - text
-              required:
-              - source
   "/api/v1/terms":
     get:
       summary: "#index"
@@ -272,9 +270,11 @@ paths:
       parameters: []
       responses:
         '201':
-          description: terms created from batch payload with blank row skipped
+          description: returns new cards and existing cards filled from the batch.
+            Skipped rows are omitted.
         '422':
-          description: all rows are empty in batch payload
+          description: batch is malformed, empty, or has a row missing a word in column
+            A
         '403':
           description: source does not belong to current user
       requestBody:
@@ -309,8 +309,12 @@ paths:
                         nullable: true
                       source_id:
                         type: integer
-                    required:
-                    - source_id
+                        minimum: 1
+                        description: Required for rows with content
+                      row_number:
+                        type: integer
+                        minimum: 1
+                        description: Physical Excel row number for validation errors
               oneOf:
               - required:
                 - term
@@ -336,10 +340,16 @@ paths:
       summary: "#update"
       tags:
       - Terms
+      description: Content edits reset learning progress. Send the content version
+        from the loaded card to guard against concurrent edits.
       parameters: []
       responses:
         '202':
           description: term updated
+        '400':
+          description: invalid expected content or version
+        '409':
+          description: the term content changed since the client loaded it
         '422':
           description: term update invalid
       requestBody:
@@ -357,9 +367,23 @@ paths:
                     meaning:
                       type: string
                       nullable: true
-                    learnt:
-                      type: boolean
+                expected_content_version:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                expected_content:
+                  deprecated: true
+                  type: object
+                  properties:
+                    phrase:
+                      type: string
                       nullable: true
+                    meaning:
+                      type: string
+                      nullable: true
+                  required:
+                  - phrase
+                  - meaning
               required:
               - term
     delete:
@@ -369,6 +393,153 @@ paths:
       responses:
         '200':
           description: term destroyed
+  "/api/v1/text_imports":
+    post:
+      summary: Preview word frequencies
+      tags:
+      - Sources
+      description: Send aggregate word counts produced locally from valid TXT, SRT,
+        VTT or pasted text. Provide either source_id for an owned Source or source
+        attributes for a new Source. The draft omits candidates with Unicode characters the server has not classified.
+        The preview id is valid for one hour before confirmation.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                source_id:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                source:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    title:
+                      type: string
+                    is_public:
+                      type: boolean
+                  required:
+                  - title
+                frequencies:
+                  type: array
+                  minItems: 1
+                  description: One entry per normalized word.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                      key:
+                        type: string
+                        description: NFC lowercase word candidate with ASCII internal apostrophes.
+                          Exclude emoji, variation selectors and enclosing marks.
+                      occurrences:
+                        type: integer
+                        minimum: 1
+                        maximum: 9007199254740991
+                    required:
+                    - key
+                    - occurrences
+              required:
+              - frequencies
+              oneOf:
+              - required:
+                - source_id
+              - required:
+                - source
+      parameters: []
+      responses:
+        '200':
+          description: preview ready for review
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                - words
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  words:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - key
+                      - phrase
+                      - existing
+                      - added_occurrences
+                      - total_occurrences
+                      properties:
+                        key:
+                          type: string
+                        phrase:
+                          type: string
+                        existing:
+                          type: boolean
+                        added_occurrences:
+                          type: integer
+                        total_occurrences:
+                          type: integer
+                          format: int64
+        '400':
+          description: invalid JSON preview, destination, or no recognizable word keys
+        '404':
+          description: Source missing or not owned by the current user
+        '422':
+          description: invalid new Source or a frequency total outside the exact JSON integer range
+  "/api/v1/text_imports/{id}/confirm":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: string
+        format: uuid
+      required: true
+    post:
+      summary: Confirm a text import
+      tags:
+      - Sources
+      description: Add every previewed occurrence and only the selected cards. An empty
+        selection saves frequencies alone. Each preview id commits once. Retries return
+        its Source, and a different preview adds its own counts.
+      parameters: []
+      responses:
+        '200':
+          description: saved source returned
+        '422':
+          description: invalid selected words or a frequency total outside the exact JSON integer range
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                selected_keys:
+                  type: array
+                  items:
+                    type: string
+              required:
+              - selected_keys
+  "/api/v1/text_imports/{id}":
+    parameters:
+    - name: id
+      in: path
+      schema:
+        type: string
+        format: uuid
+      required: true
+    delete:
+      summary: Cancel an unconfirmed preview
+      tags:
+      - Sources
+      responses:
+        '204':
+          description: preview discarded
   "/api/v1/users":
     get:
       summary: "#index"
@@ -384,7 +555,7 @@ paths:
       parameters: []
       responses:
         '201':
-          description: successful user created
+          description: account created and session started
         '422':
           description: invalid request
       requestBody:

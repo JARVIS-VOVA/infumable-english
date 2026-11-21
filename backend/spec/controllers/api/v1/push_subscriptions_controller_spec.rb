@@ -197,7 +197,7 @@ RSpec.describe Api::V1::PushSubscriptionsController, type: :controller do
     it 'supports selecting the browser by endpoint and sending a term' do
       subscription = create(:push_subscription, user: user)
       source = Source.create!(user: user, title: 'Words')
-      term = Term.create!(user: user, source: source, phrase: 'hello')
+      term = source.terms.create!(phrase: 'hello')
       sender = instance_double(PushNotificationSender)
       allow(PushNotificationSender).to receive(:new).with(subscription).and_return(sender)
       allow(sender).to receive(:call)

@@ -6,24 +6,42 @@ class TermNotificationPayload
   MAX_BODY_LENGTH = 300
 
   class << self
-    def for(term)
-      {
-        title: 'Infumable English',
-        body: body_for(term),
-        url: "/terms?term_id=#{term.id}",
-        tag: "term-#{term.id}",
-        term: term,
-        actions: [
-          { action: 'open-term', title: 'Open' },
-          { action: 'mark-learnt', title: 'Know it' }
-        ]
-      }
+    def for(term, snapshot: nil, subscription: nil)
+      review = RecallSnapshot.read(snapshot)
+      if subscription&.enabled? && review&.channel == 'push' &&
+         review.matches?(subscription.user, term.source, term.id) && review.current?(term.source, term)
+        return review_payload(term, review.presentation_id)
+      end
+
+      card_payload(term)
+    end
+
+    def feedback(term)
+      card_payload(term).merge(tag: "feedback-#{term.id}")
     end
 
     private
 
-    def body_for(term)
-      [term.phrase.presence, term.meaning.presence].compact.join(' - ').truncate(MAX_BODY_LENGTH)
+    def card_payload(term)
+      {
+        title: 'Infumable English',
+        body: [term.phrase.presence, term.meaning.presence].compact.join(' - ').truncate(MAX_BODY_LENGTH),
+        url: "/terms?term_id=#{term.id}",
+        tag: "term-#{term.id}",
+        term: term
+      }
+    end
+
+    def review_payload(term, presentation_id)
+      card_payload(term).merge(
+        body: (term.phrase.presence || term.meaning).truncate(MAX_BODY_LENGTH),
+        url: "/terms?term_id=#{term.id}&push_review=#{presentation_id}",
+        tag: "review-#{presentation_id}",
+        actions: [
+          { action: 'remember', title: 'Remember' },
+          { action: 'forgot', title: 'Forgot' }
+        ]
+      )
     end
   end
 end

@@ -5,6 +5,7 @@ export type BulkCreateTermInput = {
   phrase: string;
   meaning: string | null;
   sourceId: number;
+  rowNumber: number;
 }
 
 export const createTermsBulk = (terms: BulkCreateTermInput[]): Promise<SourceTerm[]> => {

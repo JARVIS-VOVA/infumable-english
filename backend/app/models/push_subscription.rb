@@ -13,6 +13,17 @@ class PushSubscription < ApplicationRecord
   validate :endpoint_is_safe, if: :will_save_change_to_endpoint?
   validate :push_keys_are_valid, if: :push_keys_changed?
 
+  before_update :advance_review_revision
+
+  def self.disable_for_sign_out
+    where(enabled: true).update_all(['enabled = ?, review_revision = review_revision + 1', false])
+  end
+
+  def matches_browser_keys?(keys)
+    ActiveSupport::SecurityUtils.secure_compare(p256dh, keys&.[](:p256dh).to_s) &&
+      ActiveSupport::SecurityUtils.secure_compare(auth, keys&.[](:auth).to_s)
+  end
+
   def device_name
     self[:device_name].presence || auto_device_name
   end
@@ -65,6 +76,12 @@ class PushSubscription < ApplicationRecord
   end
 
   private
+
+  def advance_review_revision
+    if will_save_change_to_enabled? || will_save_change_to_user_id? || will_save_change_to_endpoint? || push_keys_changed?
+      self.review_revision += 1
+    end
+  end
 
   def push_keys_changed?
     new_record? || will_save_change_to_p256dh? || will_save_change_to_auth?

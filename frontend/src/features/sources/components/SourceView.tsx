@@ -1,57 +1,103 @@
 import React from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  onlineManager, useMutation, useQueryClient, type QueryClient, type QueryFilters, type QueryKey,
+} from '@tanstack/react-query'
 import { useDropzone } from 'react-dropzone'
 import { BaseLayout } from 'src/features/shared/components/BaseLayout'
 import { Button, Card, Input } from 'src/features/shared/components/ui'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
 import ROUTES from 'src/constants/routes'
 import api from 'src/lib/axios'
-import { useSource } from '../api/getSource'
+import { sourceKey, useSource } from '../api/getSource'
+import { sourceTermsKey, useSourceTerms } from '../api/getSourceTerms'
 import { TermForm } from 'src/features/terms/components/TermForm'
 import { useUser } from 'src/features/auth/api/getUser'
-import { useAnalyzeSource } from '../api/analyzeSource'
 import { useUpdateSource } from '../api/updateSource'
 import { useDeleteSource } from '../api/deleteSource'
 import { createTermsBulk, type BulkCreateTermInput } from 'src/features/terms/api/createTermsBulk'
-import type { Source, SourceTerm } from '../types'
 import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
-import { getApiErrorMessage } from 'src/lib/apiError'
+import type { Term } from 'src/features/terms/types'
+import { getApiErrorMessage, isApiAccessError } from 'src/lib/apiError'
 import { RequestState } from 'src/features/shared/components/RequestState'
+import { SourceDuplicates } from './SourceDuplicates'
+import { TextImportForm } from './TextImportForm'
+import { TermProgress } from 'src/features/terms/components/TermProgress'
+import { useDictionaryLearning } from './useDictionaryLearning'
+import { isOnline } from './recallSession'
 
-const TERMS_PAGE_SIZE = 10
+type TermsTab = 'unlearned' | 'learnt' | 'duplicates'
 
-const SourceView: React.FC = () => {
+const isCurrentRead = (queryClient: QueryClient, key: QueryKey, renderedData: unknown) => {
+  const read = queryClient.getQueryState(key)
+  return read?.status === 'success' && read.fetchStatus === 'idle' && !read.isInvalidated && read.data === renderedData
+}
+
+const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number }) => {
   const navigate = useNavigate()
-  const { id } = useParams()
-  const sourceId = Number(id)
   const queryClient = useQueryClient()
-  const { data: source, isLoading, error, refetch, isFetching } = useSource(sourceId)
-  const { data: currentUser } = useUser()
+  const { data: source, isFetchedAfterMount, error, refetch, isFetching } = useSource(sourceId, viewerId)
   const updateSourceMutation = useUpdateSource()
   const deleteSourceMutation = useDeleteSource()
-  const analyzeMutation = useAnalyzeSource()
-  const [activeTermsTab, setActiveTermsTab] = React.useState<'unlearned' | 'learnt'>('unlearned')
+  const [activeTermsTab, setActiveTermsTab] = React.useState<TermsTab>('unlearned')
   const [activeAddTab, setActiveAddTab] = React.useState<'manual' | 'analyze' | 'xlsx' | null>(null)
   const [isEditSourceOpen, setIsEditSourceOpen] = React.useState(false)
-  const [analyzeText, setAnalyzeText] = React.useState('')
-  const [editingTermId, setEditingTermId] = React.useState<number | null>(null)
+  const [editingTerm, setEditingTerm] = React.useState<Term | null>(null)
   const [editTitle, setEditTitle] = React.useState('')
   const [editIsPublic, setEditIsPublic] = React.useState(false)
   const [importFileName, setImportFileName] = React.useState('')
   const [importTerms, setImportTerms] = React.useState<BulkCreateTermInput[]>([])
+  const [importError, setImportError] = React.useState('')
   const [isParsingImportFile, setIsParsingImportFile] = React.useState(false)
   const [termsPage, setTermsPage] = React.useState(1)
-  const isOwner = !!source && currentUser?.id === source.userId
+  const [termsAccessBlocked, setTermsAccessBlocked] = React.useState(false)
+  const isLoading = !isFetchedAfterMount && !error
+  const isOwner = source?.userId === viewerId && source.learntCount !== undefined
+  const isTextImportOpen = activeAddTab === 'analyze'
+  const isEditingSource = isOwner && isEditSourceOpen
+  const sourceAccessLost = isApiAccessError(error)
+  const canLoadTerms = !isLoading && !sourceAccessLost && (isOwner || (!error && !!source?.isPublic))
+  const showDuplicates = isOwner && activeTermsTab === 'duplicates'
+  const learntFilter = isOwner ? activeTermsTab === 'learnt' : undefined
+  const {
+    data: termsResult,
+    error: termsError,
+    isSuccess: termsReadSucceeded,
+    isFetching: isFetchingTerms,
+    refetch: refetchTerms,
+  } = useSourceTerms(sourceId, viewerId, termsPage, learntFilter, canLoadTerms && !showDuplicates)
+  const termsResponse = termsResult?.page
+  const termsMeta = termsResponse?.meta
+  const fallbackPage = termsResult?.fallbackPage
+  const termsAccessDenied = isApiAccessError(termsError)
+  const termsAccessLost = !showDuplicates && (termsAccessDenied || termsAccessBlocked)
+  const accessLost = sourceAccessLost || termsAccessLost
+  const canReadSource = canLoadTerms && !accessLost
+  const activeEditor = isOwner ? editingTerm : null
+  const listedTerms = termsError ? [] : (termsResponse?.data ?? [])
+  const displayedTerms = activeEditor && !listedTerms.some((term) => term.id === activeEditor.id)
+    ? [activeEditor, ...listedTerms]
+    : listedTerms
+
+  if (termsAccessDenied && !termsAccessBlocked) setTermsAccessBlocked(true)
+  if (termsReadSucceeded && termsAccessBlocked) setTermsAccessBlocked(false)
+  if (accessLost && editingTerm) setEditingTerm(null)
+
+  if (!showDuplicates && fallbackPage !== undefined && !accessLost && !termsError && !isFetchingTerms) {
+    setTermsPage(fallbackPage)
+  }
 
   const clearImportState = React.useCallback(() => {
     setImportFileName('')
     setImportTerms([])
+    setImportError('')
   }, [])
 
   const parseExcelFile = React.useCallback(
     async (file: File) => {
+      clearImportState()
+      setImportFileName(file.name)
       setIsParsingImportFile(true)
       try {
         const XLSX = await import('xlsx')
@@ -60,43 +106,41 @@ const SourceView: React.FC = () => {
         const firstSheetName = workbook.SheetNames[0]
 
         if (!firstSheetName) {
-          clearImportState()
-          toast.error('The selected file has no worksheet.')
+          setImportError('The selected file has no worksheet.')
           return
         }
 
         const firstSheet = workbook.Sheets[firstSheetName]
-        const rows = XLSX.utils.sheet_to_json<(string | number | null)[]>(firstSheet, {
-          header: 1,
+        const rows = XLSX.utils.sheet_to_json<{ A?: string; B?: string; __rowNum__: number }>(firstSheet, {
+          header: 'A',
           raw: false,
-          defval: '',
           blankrows: false,
         })
 
         const parsedTerms = rows
           .map((row) => ({
-            phrase: String(row?.[0] ?? '').trim(),
-            meaning: String(row?.[1] ?? '').trim(),
-          }))
-          .filter((row) => row.phrase.length > 0 || row.meaning.length > 0)
-          .map((row) => ({
-            phrase: row.phrase,
-            meaning: row.meaning || null,
+            phrase: (row.A ?? '').replaceAll('\u0000', '').trim(),
+            meaning: (row.B ?? '').replaceAll('\u0000', '').trim() || null,
             sourceId,
+            rowNumber: row.__rowNum__ + 1,
           }))
+          .filter(({ phrase, meaning }) => phrase || meaning)
 
-        setImportFileName(file.name)
-        setImportTerms(parsedTerms)
-
-        if (parsedTerms.length === 0) {
-          toast.error('No importable rows found. Add phrase (A) or meaning (B) values.')
+        const missingPhrases = parsedTerms.filter(({ phrase }) => !phrase).map(({ rowNumber }) => rowNumber)
+        if (missingPhrases.length > 0) {
+          const label = missingPhrases.length === 1 ? 'row' : 'rows'
+          setImportError(`Add a word or phrase in column A on Excel ${label} ${missingPhrases.join(', ')}.`)
           return
         }
 
-        toast.success(`${parsedTerms.length} rows ready for import.`)
+        if (parsedTerms.length === 0) {
+          setImportError('No importable rows found. Add a word or phrase in column A.')
+          return
+        }
+
+        setImportTerms(parsedTerms)
       } catch (err) {
-        clearImportState()
-        toast.error(getApiErrorMessage(err, 'Could not parse the Excel file.'))
+        setImportError(getApiErrorMessage(err, 'Could not parse the Excel file.'))
       } finally {
         setIsParsingImportFile(false)
       }
@@ -104,27 +148,40 @@ const SourceView: React.FC = () => {
     [clearImportState, sourceId]
   )
 
-  const markKnownMutation = useMutation({
-    mutationFn: (termId: number) => api.patch(`/api/v1/terms/${termId}`, { term: { learnt: true } }),
-    onSuccess: async () => {
-      await invalidateVocabulary(queryClient)
-      toast.success('Marked as learnt')
-    },
-    onError: () => {
-      toast.error('Could not update term')
-    },
-  })
+  React.useEffect(() => {
+    if (!isOwner) return
 
-  const markUnlearnedMutation = useMutation({
-    mutationFn: (termId: number) => api.patch(`/api/v1/terms/${termId}`, { term: { learnt: false } }),
-    onSuccess: async () => {
-      await invalidateVocabulary(queryClient)
-      toast.success('Moved to unlearned')
-    },
-    onError: () => {
-      toast.error('Could not update term')
-    },
-  })
+    const prefix = sourceKey(sourceId, viewerId)
+    const ownerReads: QueryFilters = {
+      queryKey: prefix,
+      predicate: ({ queryKey }) => queryKey.length === prefix.length || queryKey[prefix.length] === 'terms',
+    }
+    const invalidateOnDisconnect = (connected: boolean) => {
+      if (connected) return
+
+      // NOTE: Cancel pre-disconnect replies before marking every cached tab and page stale.
+      void queryClient.cancelQueries(ownerReads)
+      void queryClient.invalidateQueries({ ...ownerReads, refetchType: 'none' })
+    }
+    if (!onlineManager.isOnline()) invalidateOnDisconnect(false)
+
+    return onlineManager.subscribe(invalidateOnDisconnect)
+  }, [isOwner, queryClient, sourceId, viewerId])
+
+  const hasCurrentLearningReads = () =>
+    isOwner && !accessLost && isOnline() && isCurrentRead(queryClient, sourceKey(sourceId, viewerId), source) &&
+    (showDuplicates || (!!termsResponse && isCurrentRead(queryClient, sourceTermsKey(sourceId, viewerId, termsPage, learntFilter), termsResult)))
+  const learning = useDictionaryLearning(sourceId, viewerId, hasCurrentLearningReads)
+
+  const reloadTerms = async () => {
+    const sourceResult = await refetch()
+    if (sourceResult.isSuccess && (showDuplicates || (await refetchTerms()).isSuccess)) learning.clearConflict()
+  }
+
+  const retrySourceAccess = async () => {
+    const result = await refetch()
+    if (result.isSuccess) await refetchTerms()
+  }
 
   const deleteTermMutation = useMutation({
     mutationFn: (termId: number) => api.delete(`/api/v1/terms/${termId}`),
@@ -139,23 +196,17 @@ const SourceView: React.FC = () => {
 
   const importTermsMutation = useMutation({
     mutationFn: createTermsBulk,
-    onSuccess: async (createdTerms: SourceTerm[]) => {
-      queryClient.setQueryData<Source | undefined>(['source', sourceId], (oldSource) => {
-        if (!oldSource) return oldSource
-
-        const existingTerms = oldSource.terms || []
-        return {
-          ...oldSource,
-          terms: [...createdTerms, ...existingTerms],
-          termsCount: (oldSource.termsCount ?? existingTerms.length) + createdTerms.length,
-        }
-      })
+    onMutate: () => setImportError(''),
+    onSuccess: async (savedTerms) => {
       await invalidateVocabulary(queryClient)
-      toast.success(`${createdTerms.length} terms imported`)
+      const count = savedTerms.length
+      toast.success(count === 0
+        ? 'No cards changed. This source already covers the imported rows.'
+        : `${count} ${count === 1 ? 'card' : 'cards'} added or updated from Excel.`)
       clearImportState()
     },
     onError: (err) => {
-      toast.error(getApiErrorMessage(err, 'Could not import terms from Excel'))
+      setImportError(getApiErrorMessage(err, 'Could not import terms from Excel'))
     },
   })
 
@@ -175,6 +226,7 @@ const SourceView: React.FC = () => {
     },
     multiple: false,
     noClick: true,
+    disabled: isParsingImportFile || importTermsMutation.isPending,
     onDrop: onDropExcelFile,
   })
 
@@ -216,49 +268,28 @@ const SourceView: React.FC = () => {
     }
   }
 
-  const handleAnalyze = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (!analyzeText.trim()) return
-
-    try {
-      await analyzeMutation.mutateAsync({
-        id: sourceId,
-        source: { text: analyzeText },
-      })
-      setAnalyzeText('')
-      toast.success('Terms added from text')
-    } catch (err) {
-      toast.error(getApiErrorMessage(err, 'Could not analyze text'))
-    }
-  }
-
   const handleImportTerms = async () => {
     if (importTerms.length === 0 || importTermsMutation.isPending) return
     try {
       await importTermsMutation.mutateAsync(importTerms)
     } catch {
-      // The mutation reports the error and keeps the parsed file ready to retry.
+      // NOTE: The mutation reports the error and keeps the parsed file ready to retry.
     }
   }
 
+  const ownerEmptyMessage = activeTermsTab === 'unlearned' ? 'No unlearned terms.' : 'No learnt terms yet.'
 
-  const allTerms = source?.terms || []
-  const unlearnedTerms = allTerms.filter((term) => !term.learnt)
-  const learntTerms = allTerms.filter((term) => !!term.learnt)
-  const visibleTerms = activeTermsTab === 'unlearned' ? unlearnedTerms : learntTerms
-  const totalTermPages = Math.max(1, Math.ceil(visibleTerms.length / TERMS_PAGE_SIZE))
-  const currentTermsPage = Math.min(termsPage, totalTermPages)
-  const paginatedVisibleTerms = visibleTerms.slice((currentTermsPage - 1) * TERMS_PAGE_SIZE, currentTermsPage * TERMS_PAGE_SIZE)
+  const changeTermsPage = (page: number) => {
+    setEditingTerm(null)
+    setTermsPage(page)
+  }
 
-  React.useEffect(() => {
-    setTermsPage(1)
-  }, [activeTermsTab, sourceId])
+  const selectTermsTab = (tab: TermsTab) => {
+    if (tab === activeTermsTab) return
 
-  React.useEffect(() => {
-    if (termsPage > totalTermPages) {
-      setTermsPage(totalTermPages)
-    }
-  }, [termsPage, totalTermPages])
+    setActiveTermsTab(tab)
+    changeTermsPage(1)
+  }
 
   const toggleAddTab = (tab: 'manual' | 'analyze' | 'xlsx') => {
     setActiveAddTab((current) => (current === tab ? null : tab))
@@ -267,14 +298,17 @@ const SourceView: React.FC = () => {
   return (
     <BaseLayout title="Source" isLoading={isLoading}>
       {isLoading && <RequestState title="Loading source…" />}
-      {error && (
+      {error && !termsAccessLost && (
         <RequestState isError title="Could not load source" message="It may be unavailable, or your connection may be interrupted." action="Try again" onAction={() => { void refetch() }} isLoading={isFetching} />
       )}
+      {termsAccessLost && (
+        <RequestState isError title="Could not load terms" message="This source may be unavailable. Try again to check your access." action="Try again" onAction={() => { void retrySourceAccess() }} isLoading={isFetching || isFetchingTerms} />
+      )}
 
-      {source && (
+      {source && canReadSource && (
         <div className="space-y-8">
           <Card padding="lg">
-            {isEditSourceOpen ? (
+            {isEditingSource ? (
               <div className="space-y-4">
                 <Input
                   label="Title"
@@ -296,12 +330,20 @@ const SourceView: React.FC = () => {
             )}
             <div className="flex flex-wrap gap-2 mt-4">
               <span className="text-[10px] uppercase font-black tracking-widest px-2 py-1 rounded-full border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300">
-                {source.termsCount || allTerms.length} terms
+                {source.termsCount} terms
               </span>
               <span className="text-[10px] uppercase font-black tracking-widest px-2 py-1 rounded-full border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300">
-                {(isEditSourceOpen ? editIsPublic : source.isPublic) ? 'Public' : 'Private'}
+                {(isEditingSource ? editIsPublic : source.isPublic) ? 'Public' : 'Private'}
               </span>
             </div>
+            {isOwner && (
+              <p className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums text-slate-600 dark:text-slate-300">
+                <span>{source.learntCount} / {source.termsCount} learnt</span>
+                {source.learningCount !== undefined && <span>{source.learningCount} learning</span>}
+                {source.newCount !== undefined && <span>{source.newCount} new</span>}
+                {source.reviewTodayCount !== undefined && <span>{source.reviewTodayCount} due by today</span>}
+              </p>
+            )}
             {isOwner && (
               <div className="flex flex-wrap gap-2 mt-5">
                 <Button
@@ -311,7 +353,7 @@ const SourceView: React.FC = () => {
                 >
                   Practice
                 </Button>
-                {isEditSourceOpen ? (
+                {isEditingSource ? (
                   <>
                     <Button
                       size="sm"
@@ -351,6 +393,31 @@ const SourceView: React.FC = () => {
                 >
                   Delete source
                 </Button>
+                {source.resetProgressSnapshot && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={learning.disabled}
+                    onClick={() => learning.reset(source.title, source.resetProgressSnapshot!)}
+                  >
+                    Reset progress
+                  </Button>
+                )}
+              </div>
+            )}
+            {isOwner && !learning.online && <p role="status" className="mt-4 text-sm">Reconnect to update progress.</p>}
+            {isOwner && learning.online && (isFetching || (isFetchingTerms && termsResponse)) && (
+              <p role="status" className="mt-4 text-sm">Refreshing learning progress…</p>
+            )}
+            {isOwner && learning.needsRetry && (
+              <div role="alert" className="mt-4 flex flex-wrap items-center gap-3">
+                <p className="text-sm text-red-700 dark:text-red-300">Could not confirm the progress update.</p>
+                <Button variant="outline" size="sm" disabled={!learning.online || learning.isBusy} onClick={learning.retry}>Retry update</Button>
+              </div>
+            )}
+            {isOwner && learning.hasConflict && (
+              <div className="mt-4">
+                <RequestState isError title="Learning progress changed" message="Reload the source before updating your progress." action="Reload terms" onAction={() => { void reloadTerms() }} isLoading={isFetching || isFetchingTerms} />
               </div>
             )}
           </Card>
@@ -367,7 +434,9 @@ const SourceView: React.FC = () => {
                 </Button>
                 <Button
                   size="sm"
-                  variant={activeAddTab === 'analyze' ? 'primary' : 'outline'}
+                  variant={isTextImportOpen ? 'primary' : 'outline'}
+                  aria-expanded={isTextImportOpen}
+                  aria-controls={`text-import-${source.id}`}
                   onClick={() => toggleAddTab('analyze')}
                 >
                   Analyze Text
@@ -385,42 +454,19 @@ const SourceView: React.FC = () => {
                 <div className="mt-6">
                   <TermForm
                     sourceId={source.id}
-                    onSuccess={async () => {
-                      await queryClient.invalidateQueries({ queryKey: ['source', sourceId] })
-                      await queryClient.invalidateQueries({ queryKey: ['terms'] })
-                      toast.success('Term created')
-                    }}
+                    onSuccess={() => { toast.success('Term created') }}
                   />
                 </div>
               )}
 
-              {activeAddTab === 'analyze' && (
-                <form onSubmit={handleAnalyze} className="mt-6 space-y-4">
-                  <p className="text-sm text-slate-600 dark:text-slate-300">
-                    Add more terms from any text: film subtitles, book paragraphs, articles, or transcripts.
-                  </p>
-                  <textarea
-                    aria-label="Text to analyse"
-                    className="w-full min-h-52 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 px-4 py-3 text-base focus:outline-none focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 transition-colors"
-                    placeholder="Paste subtitles, book text, or article text to extract terms..."
-                    value={analyzeText}
-                    onChange={(event) => setAnalyzeText(event.target.value)}
-                  />
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    isLoading={analyzeMutation.isPending}
-                    disabled={!analyzeText.trim() || analyzeMutation.isPending}
-                  >
-                    Analyze text
-                  </Button>
-                </form>
-              )}
+              <div id={`text-import-${source.id}`} hidden={!isTextImportOpen} className="mt-6">
+                <TextImportForm open={isTextImportOpen} sourceId={source.id} onSaved={() => { toast.success('Text import saved') }} />
+              </div>
 
               {activeAddTab === 'xlsx' && (
                 <div className="mt-6 space-y-4">
                   <p className="text-sm text-slate-600 dark:text-slate-300">
-                    Excel format: column A = phrase, column B = meaning. Rows where both columns are empty are ignored.
+                    Put the word or phrase in column A and the optional translation in column B. Blank rows are skipped.
                   </p>
                   <div
                     {...getRootProps()}
@@ -457,9 +503,10 @@ const SourceView: React.FC = () => {
                   )}
                   {importTerms.length > 0 && (
                     <p className="text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                      Ready to upload: {importTerms.length} terms
+                      {importTerms.length} {importTerms.length === 1 ? 'row' : 'rows'} ready to upload
                     </p>
                   )}
+                  {importError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{importError}</p>}
                   <Button
                     type="button"
                     variant="primary"
@@ -475,98 +522,127 @@ const SourceView: React.FC = () => {
           )}
 
           <Card padding="lg">
-            <div className="flex flex-wrap gap-3 mb-4">
-              <Button
-                size="sm"
-                variant={activeTermsTab === 'unlearned' ? 'primary' : 'outline'}
-                onClick={() => setActiveTermsTab('unlearned')}
-              >
-                Unlearned ({unlearnedTerms.length})
-              </Button>
-              <Button
-                size="sm"
-                variant={activeTermsTab === 'learnt' ? 'primary' : 'outline'}
-                onClick={() => setActiveTermsTab('learnt')}
-              >
-                Learnt ({learntTerms.length})
-              </Button>
-            </div>
-
-            <h4 className="text-2xl font-black italic uppercase tracking-tighter mb-4">Terms</h4>
-            {visibleTerms.length === 0 && (
-              <p className="text-slate-500">
-                {activeTermsTab === 'unlearned' ? 'No unlearned terms.' : 'No learnt terms yet.'}
-              </p>
+            {isOwner && (
+              <div className="flex flex-wrap gap-3 mb-4" role="group" aria-label="Term views">
+                <Button
+                  size="sm"
+                  variant={activeTermsTab === 'unlearned' ? 'primary' : 'outline'}
+                  aria-pressed={activeTermsTab === 'unlearned'}
+                  onClick={() => selectTermsTab('unlearned')}
+                >
+                  Unlearned ({source.unlearntCount})
+                </Button>
+                <Button
+                  size="sm"
+                  variant={activeTermsTab === 'learnt' ? 'primary' : 'outline'}
+                  aria-pressed={activeTermsTab === 'learnt'}
+                  onClick={() => selectTermsTab('learnt')}
+                >
+                  Learnt ({source.learntCount})
+                </Button>
+                <Button
+                  size="sm"
+                  variant={showDuplicates ? 'primary' : 'outline'}
+                  aria-pressed={showDuplicates}
+                  onClick={() => selectTermsTab('duplicates')}
+                >
+                  Duplicates
+                </Button>
+              </div>
             )}
-            <div className="space-y-3">
-              {paginatedVisibleTerms.map((term) => (
-                <div key={term.id} className="border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3">
-                  {editingTermId === term.id ? (
-                    <TermForm
-                      sourceId={source.id}
-                      initialValues={term}
-                      onSuccess={async () => {
-                        setEditingTermId(null)
-                        await queryClient.invalidateQueries({ queryKey: ['source', sourceId] })
-                        await queryClient.invalidateQueries({ queryKey: ['terms'] })
-                        toast.success('Term updated')
-                      }}
-                      onCancel={() => setEditingTermId(null)}
-                    />
-                  ) : (
-                    <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-                      <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-base text-slate-900 dark:text-white [overflow-wrap:anywhere]">{term.phrase || term.meaning}</p>
-                        {term.phrase && term.meaning && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 [overflow-wrap:anywhere]">{term.meaning}</p>}
-                        <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Priority {term.priority ?? 1}</p>
-                      </div>
-                      {isOwner && (
-                        <div className="flex flex-wrap gap-2 shrink-0">
-                          <Button size="sm" variant="outline" onClick={() => setEditingTermId(term.id)}>
-                            Edit
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            isLoading={deleteTermMutation.isPending}
-                            onClick={() => { if (window.confirm('Delete this term?')) deleteTermMutation.mutate(term.id) }}
-                          >
-                            Delete
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="glass"
-                            isLoading={markKnownMutation.isPending || markUnlearnedMutation.isPending}
-                            onClick={() => {
-                              if (activeTermsTab === 'unlearned') {
-                                markKnownMutation.mutate(term.id)
-                              } else {
-                                markUnlearnedMutation.mutate(term.id)
-                              }
+
+            {showDuplicates ? (
+              <SourceDuplicates sourceId={sourceId} viewerId={viewerId} />
+            ) : (
+              <>
+                <h4 className="text-2xl font-black italic uppercase tracking-tighter mb-4">Terms</h4>
+                {termsError && (
+                  <RequestState isError title="Could not load terms" action="Try again" onAction={() => { void refetchTerms() }} isLoading={isFetchingTerms} />
+                )}
+                {!termsError && !termsResponse && <RequestState title="Loading terms…" />}
+                {!termsError && termsResponse?.data.length === 0 && (
+                  <p className="text-slate-500">
+                    {isOwner ? ownerEmptyMessage : 'This source has no terms.'}
+                  </p>
+                )}
+                <div className="space-y-3">
+                  {displayedTerms.map((term) => {
+                    const { contentVersion } = term
+                    return (
+                      <div key={term.id} className="border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3">
+                        {activeEditor?.id === term.id ? (
+                          <TermForm
+                            sourceId={source.id}
+                            initialValues={activeEditor}
+                            onSuccess={() => {
+                              setEditingTerm(null)
+                              toast.success('Term updated')
                             }}
-                          >
-                            {activeTermsTab === 'unlearned' ? 'Mark learnt' : 'Learn again'}
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                            onCancel={() => setEditingTerm(null)}
+                          />
+                        ) : (
+                          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                            <div className="min-w-0 flex-1">
+                              <p className="font-semibold text-base text-slate-900 dark:text-white [overflow-wrap:anywhere]">{term.phrase || term.meaning}</p>
+                              {term.phrase && term.meaning && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 [overflow-wrap:anywhere]">{term.meaning}</p>}
+                              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                                {term.observedFrequency == null
+                                  ? 'Frequency unknown'
+                                  : `Observed occurrences: ${term.observedFrequency}`}
+                              </p>
+                              {isOwner && <div className="mt-2"><TermProgress term={term} /></div>}
+                            </div>
+                            {isOwner && contentVersion !== undefined && (
+                              <div className="flex flex-wrap gap-2 shrink-0">
+                                <Button size="sm" variant="outline" onClick={() => setEditingTerm({ ...term, contentVersion })}>
+                                  Edit
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  isLoading={deleteTermMutation.isPending}
+                                  onClick={() => { if (window.confirm('Delete this term?')) deleteTermMutation.mutate(term.id) }}
+                                >
+                                  Delete
+                                </Button>
+                                {term.learningSnapshot && (
+                                  <Button size="sm" variant="glass" disabled={learning.disabled} onClick={() => learning.answer(term)}>
+                                    {term.learnt ? 'Learn again' : 'Already know'}
+                                  </Button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
                 </div>
-              ))}
-            </div>
-            {visibleTerms.length > 0 && (
-              <PaginationControls
-                currentPage={currentTermsPage}
-                totalPages={totalTermPages}
-                onPageChange={setTermsPage}
-                className="mt-6"
-              />
+                {!termsError && termsMeta && (
+                  <PaginationControls
+                    currentPage={termsMeta.currentPage}
+                    totalPages={termsMeta.totalPages}
+                    onPageChange={changeTermsPage}
+                    className="mt-6"
+                  />
+                )}
+              </>
             )}
           </Card>
         </div>
       )}
     </BaseLayout>
   )
+}
+
+const SourceView = () => {
+  const { id } = useParams()
+  const { data: currentUser } = useUser()
+  const sourceId = Number(id)
+
+  if (!currentUser) return null
+
+  return <SourcePage key={`${currentUser.id}:${sourceId}`} sourceId={sourceId} viewerId={currentUser.id} />
 }
 
 export default SourceView

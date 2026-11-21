@@ -2,14 +2,18 @@ import React, { useState } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { useTerm, useTerms } from '../api/getTerms'
 import { useDeleteTerm } from '../api/deleteTerm'
-import { useUpdateTerm } from '../api/updateTerm'
 import { TermForm } from './TermForm'
+import { TermProgress } from './TermProgress'
+import { PushReviewActions } from './PushReviewActions'
 import { Card, IconButton, Button } from 'src/features/shared/components/ui'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
 import toast from 'react-hot-toast'
 import { RequestState } from 'src/features/shared/components/RequestState'
+import { getApiErrorStatus, isApiAccessError } from 'src/lib/apiError'
+import type { Term } from '../types'
 
 const PAGE_SIZE = 10
+const PRESENTATION_ID_FORMAT = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 export const TermsList: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -18,21 +22,24 @@ export const TermsList: React.FC = () => {
   const termId = Number(searchParams.get('term_id') || 0)
   const markLearntTermId = Number(searchParams.get('mark_learnt_term_id') || 0)
   const singleTermId = termId || markLearntTermId || null
-  const { data: termsResponse, isLoading: isTermsLoading, error: termsError, refetch: refetchTerms } = useTerms({ page, perPage: PAGE_SIZE }, { enabled: !singleTermId })
-  const { data: singleTerm, isLoading: isSingleTermLoading, error: singleTermError } = useTerm(singleTermId)
+  const pushReview = searchParams.get('push_review') ?? ''
+  const hasPushReview = Number.isSafeInteger(termId) && termId > 0 && PRESENTATION_ID_FORMAT.test(pushReview)
+  const termsQuery = useTerms({ page, perPage: PAGE_SIZE }, { enabled: !singleTermId })
+  const singleTermQuery = useTerm(singleTermId, hasPushReview)
   const deleteMutation = useDeleteTerm()
-  const { mutateAsync: updateTerm } = useUpdateTerm()
-  const markLearntRequests = React.useRef(new Map<number, Promise<unknown>>())
-  const [failedMarkLearntTermId, setFailedMarkLearntTermId] = useState<number | null>(null)
-  const [markLearntAttempt, setMarkLearntAttempt] = useState(0)
-  const [editingId, setEditingId] = useState<number | null>(null)
+  const [editingTerm, setEditingTerm] = useState<Term | null>(null)
   const highlightedTermId = singleTermId || 0
+  const { data: termsResponse } = termsQuery
+  const { data: singleTerm } = singleTermQuery
+  const { error, isLoading, isFetching, refetch } = singleTermId ? singleTermQuery : termsQuery
+  const accessLost = isApiAccessError(error)
   const terms = singleTermId ? (singleTerm ? [singleTerm] : []) : (termsResponse?.data || [])
+  const displayedTerms = editingTerm && !terms.some((term) => term.id === editingTerm.id) ? [editingTerm, ...terms] : terms
   const totalPages = termsResponse?.meta?.totalPages || 1
   const currentPage = termsResponse?.meta?.currentPage || page
   const totalTermsCount = singleTermId ? terms.length : (termsResponse?.meta?.totalCount || 0)
-  const isLoading = singleTermId ? isSingleTermLoading : isTermsLoading
-  const error = singleTermId ? singleTermError : termsError
+
+  if (accessLost && editingTerm) setEditingTerm(null)
 
   const handleDelete = (id: number) => {
     if (window.confirm('Are you sure you want to delete this term?')) {
@@ -46,65 +53,40 @@ export const TermsList: React.FC = () => {
     }
   }
 
-  React.useEffect(() => {
-    if (!markLearntTermId) {
-      return
-    }
+  if (isLoading && !editingTerm) return <RequestState title="Loading words…" />
 
-    let active = true
-    let request = markLearntRequests.current.get(markLearntTermId)
-    if (!request) {
-      request = updateTerm({ id: markLearntTermId, term: { learnt: true } })
-      markLearntRequests.current.set(markLearntTermId, request)
-    }
+  const notFound = getApiErrorStatus(error) === 404
+  const backToWords = !!singleTermId && accessLost
+  const errorState = error && (
+    <RequestState
+      isError
+      title={notFound ? 'Word not found' : 'Could not load your words'}
+      message={notFound ? 'It may have been deleted or belong to another account.' : 'Check your connection and try again.'}
+      action={backToWords ? 'Back to all words' : 'Try again'}
+      onAction={() => {
+        if (backToWords) setSearchParams({}, { replace: true })
+        else void refetch()
+      }}
+      isLoading={isFetching}
+    />
+  )
 
-    void request.then(
-      () => {
-        if (active) {
-          toast.success('Term marked as learnt')
-          setSearchParams({ term_id: String(markLearntTermId) }, { replace: true })
-        }
-      },
-      () => {
-        if (active) {
-          setFailedMarkLearntTermId(markLearntTermId)
-          toast.error('Could not mark term as learnt')
-        }
-      }
-    )
-
-    return () => { active = false }
-  }, [markLearntTermId, setSearchParams, updateTerm, markLearntAttempt])
-
-  if (isLoading) return <RequestState title="Loading words…" />
-
-  if (error) {
-    const notFound = (error as { response?: { status?: number } }).response?.status === 404
-    return <RequestState isError title={notFound ? 'Word not found' : 'Could not load your words'} message={notFound ? 'It may have been deleted or belong to another account.' : 'Check your connection and try again.'} action={singleTermId ? 'Back to all words' : 'Try again'} onAction={() => {
-      if (singleTermId) setSearchParams({}, { replace: true })
-      else void refetchTerms()
-    }} />
-  }
+  if (error && (accessLost || !editingTerm)) return errorState
 
   return (
     <div className="space-y-8">
+      {errorState}
       <section className="space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="space-y-4">
-            {failedMarkLearntTermId === markLearntTermId && failedMarkLearntTermId !== null && (
-              <Button variant="secondary" size="sm" onClick={() => {
-                markLearntRequests.current.delete(markLearntTermId)
-                setFailedMarkLearntTermId(null)
-                setMarkLearntAttempt((attempt) => attempt + 1)
-              }}>
-                Retry marking as learnt
-              </Button>
-            )}
             <h3 className="text-xl font-bold text-slate-900 dark:text-white">
               {singleTermId ? 'Word details' : 'All words'}
             </h3>
             {singleTermId && (
-              <Button variant="secondary" size="sm" onClick={() => setSearchParams({}, { replace: true })}>
+              <Button variant="secondary" size="sm" onClick={() => {
+                setEditingTerm(null)
+                setSearchParams({}, { replace: true })
+              }}>
                 Back to all words
               </Button>
             )}
@@ -119,12 +101,12 @@ export const TermsList: React.FC = () => {
           </div>
         </div>
 
-        {terms.length === 0 ? (
+        {displayedTerms.length === 0 ? (
           <RequestState title="Your dictionary is ready for its first words" message="Create a source or open an existing one to add words and their definitions." action="Go to my sources" onAction={() => navigate('/sources/my')} />
         ) : (
           <div className="space-y-6">
             <div className="grid gap-5 lg:grid-cols-2">
-              {terms.map((term) => (
+              {displayedTerms.map((term) => (
                 <Card
                   key={term.id}
                   className={`group transition-colors hover:border-primary-400 ${
@@ -132,15 +114,15 @@ export const TermsList: React.FC = () => {
                   }`}
                   padding="none"
                 >
-                  {editingId === term.id ? (
+                  {editingTerm?.id === term.id ? (
                     <div className="p-8 md:p-10">
                       <TermForm
-                        initialValues={term}
+                        initialValues={editingTerm}
                         onSuccess={() => {
-                          setEditingId(null)
+                          setEditingTerm(null)
                           toast.success('System recalibrated')
                         }}
-                        onCancel={() => setEditingId(null)}
+                        onCancel={() => setEditingTerm(null)}
                       />
                     </div>
                   ) : (
@@ -148,12 +130,12 @@ export const TermsList: React.FC = () => {
                       <div className="flex flex-wrap justify-between items-start gap-4 mb-6">
                         <div className="min-w-0 flex-1 basis-48 space-y-4">
                           <h4 className="text-2xl sm:text-3xl font-black italic uppercase tracking-tight text-slate-900 dark:text-white group-hover:text-primary-500 transition-colors duration-500 leading-none [overflow-wrap:anywhere]">
-                            {term.phrase || 'Definition only'}
+                            {term.phrase || (hasPushReview && term.id === termId ? term.meaning : null) || 'Definition only'}
                           </h4>
                         </div>
                         <div className="ml-auto flex gap-2 shrink-0">
                           <IconButton
-                            onClick={() => setEditingId(term.id)}
+                            onClick={() => setEditingTerm(term)}
                             variant="glass"
                             color="primary"
                             title="Edit term"
@@ -176,18 +158,17 @@ export const TermsList: React.FC = () => {
                       </div>
 
                       <div className="mt-auto space-y-6">
-                        <div className="bg-slate-50 dark:bg-black/20 p-4 sm:p-5 rounded-xl">
-                          <span className="text-[10px] uppercase font-black tracking-[0.3em] text-slate-400 dark:text-slate-500 block mb-3 leading-none">Definition</span>
-                          <p className="text-slate-800 dark:text-slate-100 leading-relaxed font-medium text-lg sm:text-xl [overflow-wrap:anywhere]">{term.meaning}</p>
-                        </div>
-
-                        {term.example && (
-                          <div className="px-2">
-                            <span className="text-[10px] uppercase font-black tracking-[0.3em] text-slate-400 dark:text-slate-500 block mb-3 leading-none">Example</span>
-                            <p className="text-slate-600 dark:text-slate-300 italic font-medium text-base md:text-lg leading-relaxed [overflow-wrap:anywhere]">
-                              "{term.example}"
-                            </p>
-                          </div>
+                        {hasPushReview && term.id === termId ? (
+                          <PushReviewActions
+                            key={`${pushReview}:${searchParams.get('push_answer')}`}
+                            presentationId={pushReview}
+                            termId={term.id}
+                            unconfirmed={searchParams.get('push_answer') === 'unconfirmed'}
+                          >
+                            <TermDetails term={term} />
+                          </PushReviewActions>
+                        ) : (
+                          <TermDetails term={term} />
                         )}
                       </div>
                     </div>
@@ -202,3 +183,21 @@ export const TermsList: React.FC = () => {
     </div>
   )
 }
+
+const TermDetails = ({ term }: { term: Term }) => (
+  <>
+    <div className="bg-slate-50 dark:bg-black/20 p-4 sm:p-5 rounded-xl">
+      <span className="text-[10px] uppercase font-black tracking-[0.3em] text-slate-400 dark:text-slate-500 block mb-3 leading-none">Definition</span>
+      <p className="text-slate-800 dark:text-slate-100 leading-relaxed font-medium text-lg sm:text-xl [overflow-wrap:anywhere]">{term.meaning}</p>
+    </div>
+    <TermProgress term={term} />
+    {term.example && (
+      <div className="px-2">
+        <span className="text-[10px] uppercase font-black tracking-[0.3em] text-slate-400 dark:text-slate-500 block mb-3 leading-none">Example</span>
+        <p className="text-slate-600 dark:text-slate-300 italic font-medium text-base md:text-lg leading-relaxed [overflow-wrap:anywhere]">
+          "{term.example}"
+        </p>
+      </div>
+    )}
+  </>
+)

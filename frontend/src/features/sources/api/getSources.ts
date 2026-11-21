@@ -12,9 +12,10 @@ export const getSources = ({ page, perPage }: GetSourcesParams): Promise<Paginat
   return api.get('/api/v1/sources', { params: { page, perPage } }).then((res) => res.data)
 }
 
-export const useSources = ({ page, perPage }: GetSourcesParams) => {
+export const useSources = ({ page, perPage }: GetSourcesParams, options: { enabled?: boolean } = {}) => {
   return useQuery({
     queryKey: ['sources', 'mine', page, perPage],
     queryFn: () => getSources({ page, perPage }),
+    enabled: options.enabled,
   })
 }

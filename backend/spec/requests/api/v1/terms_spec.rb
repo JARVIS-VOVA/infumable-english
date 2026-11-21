@@ -20,7 +20,7 @@ RSpec.describe 'api/v1/terms', type: :request do
       parameter name: :per_page, in: :query, type: :integer, required: false
 
       response 200, 'terms list returned' do
-        let!(:term) { Term.create!(user: current_user, source: source, phrase: 'hola', meaning: 'hello') }
+        let!(:term) { source.terms.create!(phrase: 'hola', meaning: 'hello') }
 
         run_test! do |response|
           expect(json_response[:data].map { |item| item[:id] }).to include(term.id)
@@ -28,11 +28,12 @@ RSpec.describe 'api/v1/terms', type: :request do
       end
 
       response 200, 'terms list filtered by source and learnt with custom per_page' do
+        let(:user_id) { current_user.id }
         let(:source_id) { source.id }
         let(:learnt) { false }
         let(:per_page) { 1 }
-        let!(:matching_term) { Term.create!(user: current_user, source: source, phrase: 'hola', meaning: 'hello', learnt: false) }
-        let!(:filtered_out_term) { Term.create!(user: current_user, source: source, phrase: 'adios', meaning: 'bye', learnt: true) }
+        let!(:matching_term) { source.terms.create!(phrase: 'hola', meaning: 'hello', learnt: false) }
+        let!(:filtered_out_term) { source.terms.create!(phrase: 'adios', meaning: 'bye', learnt_at: 1.day.ago) }
 
         run_test! do |response|
           ids = json_response[:data].map { |item| item[:id] }
@@ -45,7 +46,7 @@ RSpec.describe 'api/v1/terms', type: :request do
 
       response 200, 'terms list returns last page when requested page is out of range' do
         let(:page) { 999 }
-        let!(:term) { Term.create!(user: current_user, source: source, phrase: 'hola', meaning: 'hello') }
+        let!(:term) { source.terms.create!(phrase: 'hola', meaning: 'hello') }
 
         run_test! do |_response|
           expect(json_response[:data].map { |item| item[:id] }).to include(term.id)
@@ -77,9 +78,9 @@ RSpec.describe 'api/v1/terms', type: :request do
               properties: {
                 phrase: { type: :string, nullable: true },
                 meaning: { type: :string, nullable: true },
-                source_id: { type: :integer }
-              },
-              required: ['source_id']
+                source_id: { type: :integer, minimum: 1, description: 'Required for rows with content' },
+                row_number: { type: :integer, minimum: 1, description: 'Physical Excel row number for validation errors' }
+              }
             }
           }
         },
@@ -90,14 +91,14 @@ RSpec.describe 'api/v1/terms', type: :request do
       }
 
       response 201, 'term created' do
-        let(:term) { { term: { phrase: 'amigo', meaning: 'friend', source_id: source.id } } }
+        let(:term) { { term: { phrase: 'take off', meaning: 'злітати', source_id: source.id } } }
 
         run_test! do |_response|
-          expect(Term.where(user: current_user, source: source, phrase: 'amigo')).to exist
+          expect(source.terms.pluck(:phrase)).to eq(['take off'])
         end
       end
 
-      response 201, 'terms created from batch payload with blank row skipped' do
+      response 201, 'returns new cards and existing cards filled from the batch. Skipped rows are omitted.' do
         let(:term) do
           {
             terms: [
@@ -117,7 +118,7 @@ RSpec.describe 'api/v1/terms', type: :request do
         end
       end
 
-      response 422, 'all rows are empty in batch payload' do
+      response 422, 'batch is malformed, empty, or has a row missing a word in column A' do
         let(:term) do
           {
             terms: [
@@ -148,7 +149,7 @@ RSpec.describe 'api/v1/terms', type: :request do
       produces 'application/json'
 
       response 200, 'term found' do
-        let(:existing_term) { Term.create!(user: current_user, source: source, phrase: 'hola') }
+        let(:existing_term) { source.terms.create!(phrase: 'hola') }
         let(:id) { existing_term.id }
 
         run_test!
@@ -157,7 +158,7 @@ RSpec.describe 'api/v1/terms', type: :request do
       response 404, 'term belongs to another user' do
         let(:other_user) { create(:user) }
         let(:other_source) { Source.create!(user: other_user, title: 'Other source') }
-        let(:existing_term) { Term.create!(user: other_user, source: other_source, phrase: 'ciao') }
+        let(:existing_term) { other_source.terms.create!(phrase: 'ciao') }
         let(:id) { existing_term.id }
 
         run_test!
@@ -167,6 +168,7 @@ RSpec.describe 'api/v1/terms', type: :request do
     patch '#update' do
       tags 'Terms'
       consumes 'application/json'
+      description 'Content edits reset learning progress. Send the content version from the loaded card to guard against concurrent edits.'
       parameter name: :term, in: :body, schema: {
         type: :object,
         properties: {
@@ -174,28 +176,59 @@ RSpec.describe 'api/v1/terms', type: :request do
             type: :object,
             properties: {
               phrase: { type: :string, nullable: true },
-              meaning: { type: :string, nullable: true },
-              learnt: { type: :boolean, nullable: true }
+              meaning: { type: :string, nullable: true }
             }
+          },
+          expected_content_version: { type: :integer, format: :int64, minimum: 0 },
+          expected_content: {
+            deprecated: true,
+            type: :object,
+            properties: {
+              phrase: { type: :string, nullable: true },
+              meaning: { type: :string, nullable: true }
+            },
+            required: %w[phrase meaning]
           }
         },
         required: ['term']
       }
 
       response 202, 'term updated' do
-        let(:existing_term) { Term.create!(user: current_user, source: source, phrase: 'hola') }
+        let(:existing_term) do
+          source.terms.create!(phrase: 'hola', learnt_at: 1.day.ago)
+        end
         let(:id) { existing_term.id }
         let(:term) { { term: { meaning: 'hello', learnt: true } } }
 
         run_test! do |_response|
-          existing_term.reload
-          expect(existing_term.meaning).to eq('hello')
-          expect(existing_term.learnt).to be(true)
+          expect(existing_term.reload).to have_attributes(meaning: 'hello', learnt: false, learnt_at: nil)
+          expect(json_response).to include(meaning: 'hello', learnt: false, learnt_at: nil)
+        end
+      end
+
+      response 400, 'invalid expected content or version' do
+        let(:existing_term) { source.terms.create!(phrase: 'Bank') }
+        let(:id) { existing_term.id }
+        let(:term) { { term: { learnt: true }, expected_content_version: nil } }
+
+        run_test! do |_response|
+          expect(existing_term.reload).not_to be_learnt
+        end
+      end
+
+      response 409, 'the term content changed since the client loaded it' do
+        let(:existing_term) { source.terms.create!(phrase: 'Tree') }
+        let(:id) { existing_term.id }
+        let(:term) { { term: { meaning: 'oak' }, expected_content_version: existing_term.content_version + 1 } }
+
+        run_test! do |_response|
+          expect(json_response[:errors]).to include('This card changed. Reload it to continue.')
+          expect(existing_term.reload).to have_attributes(phrase: 'Tree', learnt: false)
         end
       end
 
       response 422, 'term update invalid' do
-        let(:existing_term) { Term.create!(user: current_user, source: source, phrase: 'hola') }
+        let(:existing_term) { source.terms.create!(phrase: 'hola') }
         let(:id) { existing_term.id }
         let(:term) { { term: { phrase: '', meaning: '' } } }
 
@@ -209,7 +242,7 @@ RSpec.describe 'api/v1/terms', type: :request do
       tags 'Terms'
 
       response 200, 'term destroyed' do
-        let(:existing_term) { Term.create!(user: current_user, source: source, phrase: 'hola') }
+        let(:existing_term) { source.terms.create!(phrase: 'hola') }
         let(:id) { existing_term.id }
 
         run_test! do

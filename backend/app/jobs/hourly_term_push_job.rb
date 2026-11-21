@@ -4,41 +4,86 @@ class HourlyTermPushJob < ApplicationJob
   queue_as :default
 
   def perform(user_id = nil)
-    users_scope(user_id).find_each do |user|
-      next unless user.notifications_allowed_now?
+    slot_at = (recurring_run_at || scheduled_at || enqueued_at || Time.current).utc.beginning_of_hour
 
-      user.push_subscriptions.enabled.find_each do |subscription|
-        term = random_term_for(user)
-        next unless term
+    users_scope(user_id, slot_at).find_each do |user|
+      slot = find_or_select_slot(user, slot_at)
+      next unless slot
 
-        payload = TermNotificationPayload.for(term)
-        PushNotificationSender.new(subscription).call(**payload)
-      rescue PushNotificationSender::DeliveryError, ActiveRecord::RecordNotFound => e
-        Rails.logger.warn("Failed to send hourly term push to subscription #{subscription.id}: #{e.message}")
-      end
+      slot.devices.where(sent_at: nil).find_each { |device| ScheduledTermPushDeliveryJob.enqueue_device(device) }
+    rescue ActiveRecord::RecordNotFound
+      # NOTE: The user may have been deleted after the batch was loaded.
     end
   end
 
   private
 
-  def users_scope(user_id)
+  def recurring_run_at
+    return unless provider_job_id && self.class.queue_adapter_name == 'solid_queue'
+
+    # NOTE: Solid Queue's scheduled_at records enqueue time for a recurring job.
+    SolidQueue::RecurringExecution.where(job_id: provider_job_id).pick(:run_at)
+  end
+
+  def users_scope(user_id, slot_at)
     return User.where(id: user_id) if user_id.present?
 
-    User.where(notifications_enabled: true).joins(:push_subscriptions).merge(PushSubscription.enabled).distinct
+    users = User.where(notifications_enabled: true).joins(:push_subscriptions).merge(PushSubscription.enabled).distinct
+    return users if slot_at == Time.current.utc.beginning_of_hour
+
+    users.where(id: ScheduledTermPush.where(slot_at: slot_at).select(:user_id))
+  end
+
+  def find_or_select_slot(user, slot_at)
+    user.with_learning_lock do
+      next unless user.notifications_enabled?
+
+      existing_slot = ScheduledTermPush.find_by(user: user, slot_at: slot_at)
+      next existing_slot if existing_slot
+
+      now = Time.current
+      create_slot(user, slot_at) if slot_at == now.utc.beginning_of_hour && user.notifications_allowed_now?(now)
+    end
+  end
+
+  def create_slot(user, slot_at)
+    return unless user.push_subscriptions.enabled.exists?
+
+    term = random_term_for(user)
+    return unless term
+
+    source = user.sources.lock.find_by(id: term.source_id)
+    return unless source
+
+    term = source.terms.lock.find_by(id: term.id)
+    return unless term
+
+    subscriptions = user.push_subscriptions.enabled.order(:id).lock.to_a
+    return if subscriptions.empty?
+
+    snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'push')
+    slot = ScheduledTermPush.create!(
+      user: user, term: term, slot_at: slot_at,
+      snapshot: snapshot, presentation_id: RecallSnapshot.read(snapshot).presentation_id
+    )
+    subscriptions.each do |subscription|
+      slot.devices.create!(push_subscription: subscription, review_revision: subscription.review_revision)
+    end
+    slot
   end
 
   def random_term_for(user)
-    scope = user.terms.where(learnt: false)
+    scope = user.terms.with_learnt_status(false)
     scope = user.terms unless scope.exists?
 
     term_id = weighted_term_id(scope)
-    term_id && scope.find(term_id)
+    term_id && scope.find_by(id: term_id)
   end
 
   def weighted_term_id(scope)
-    # Exponential sampling keeps memory usage independent of priority values.
-    scope.pluck(:id, :priority).min_by do |_id, priority|
-      -Math.log(1.0 - rand) / [priority.to_i, 1].max
+    # NOTE: Exponential sampling keeps memory usage independent of card weights.
+    scope.join_phrase_frequencies.pluck(Term.arel_table[:id], Arel.sql(Term::FREQUENCY_RANK)).min_by do |_id, weight|
+      -Math.log(1.0 - rand) / [weight.to_i, 1].max
     end&.first
   end
 end

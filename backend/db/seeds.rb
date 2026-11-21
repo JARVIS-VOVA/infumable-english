@@ -10,9 +10,11 @@ source = user.sources.create_with(
 ).find_or_create_by(title: 'My Source')
 
 # Terms
-user.terms.create_with(phrase: 'Laptop', source: source).find_or_create_by(meaning: 'Ноутбук')
-user.terms.create_with(phrase: 'App', source: source).find_or_create_by(meaning: 'Додаток')
-user.terms.create_with(phrase: 'Sofa', source: source).find_or_create_by(meaning: 'Ліжко')
-user.terms.create_with(phrase: 'Meat', source: source, learnt: true).find_or_create_by(meaning: 'Мясо')
+source.terms.create_with(phrase: 'Laptop').find_or_create_by(meaning: 'Ноутбук')
+source.terms.create_with(phrase: 'App').find_or_create_by(meaning: 'Додаток')
+source.terms.create_with(phrase: 'Sofa').find_or_create_by(meaning: 'Ліжко')
+source.terms.create_with(phrase: 'Meat').find_or_create_by(meaning: 'Мясо') do |term|
+  RecallRules.new(term).mark_learnt(term, at: Time.current)
+end
 
 p 'Success seed'

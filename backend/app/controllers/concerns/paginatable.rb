@@ -5,7 +5,7 @@ module Paginatable
   include Pagy::Method
 
   def paginate(scope, default_per_page: 20, max_per_page: 100)
-    requested_page = params[:page].to_i
+    requested_page = params[:page].to_s.to_i
     requested_page = 1 if requested_page <= 0
 
     pagy_obj, records = pagy(

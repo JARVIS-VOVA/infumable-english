@@ -32,8 +32,7 @@ RSpec.describe 'api/v1/sources', type: :request do
             type: :object,
             properties: {
               title: { type: :string },
-              is_public: { type: :boolean },
-              text: { type: :string, nullable: true }
+              is_public: { type: :boolean }
             },
             required: ['title']
           }
@@ -82,6 +81,7 @@ RSpec.describe 'api/v1/sources', type: :request do
     get '#show' do
       tags 'Sources'
       produces 'application/json'
+      description 'Returns source details and card counts. Learning counts are available to the owner only.'
 
       response 200, 'source found' do
         let(:existing_source) { Source.create!(user: current_user, title: 'Source to show') }
@@ -150,63 +150,52 @@ RSpec.describe 'api/v1/sources', type: :request do
     end
   end
 
+  path '/api/v1/sources/{id}/terms' do
+    parameter name: :id, in: :path, type: :integer
+
+    get '#terms' do
+      tags 'Sources'
+      produces 'application/json'
+      description 'Returns up to ten cards. Learning fields and the learnt filter are available to the owner only.'
+      parameter name: :page, in: :query, type: :integer, required: false
+      parameter name: :learnt, in: :query, type: :boolean, required: false
+
+      response 200, 'source terms page returned' do
+        let(:id) { Source.create!(user: current_user, title: 'Source to show').id }
+
+        run_test! do
+          expect(json_response).to eq(
+            data: [],
+            meta: { current_page: 1, next_page: nil, prev_page: nil, total_pages: 1, total_count: 0, per_page: 10 }
+          )
+        end
+      end
+
+      response 403, 'forbidden for private source from other user' do
+        let(:id) { Source.create!(user: create(:user), title: 'Hidden source', is_public: false).id }
+
+        run_test!
+      end
+    end
+  end
+
   path '/api/v1/sources/{id}/clone' do
     parameter name: :id, in: :path, type: :integer
 
     post '#clone' do
       tags 'Sources'
+      consumes 'application/json'
 
       response 201, 'source cloned' do
         let(:owner) { create(:user) }
         let(:original_source) { Source.create!(user: owner, title: 'Clone me', is_public: true) }
-        let!(:original_term) { Term.create!(user: owner, source: original_source, phrase: 'hola', priority: 2) }
+        let!(:original_term) { original_source.terms.create!(phrase: 'hola', priority: 2) }
         let(:id) { original_source.id }
 
         run_test! do |response|
           original_term
           expect(json_response[:user_id]).to eq(current_user.id)
           expect(json_response[:title]).to eq('Clone me')
-        end
-      end
-    end
-  end
-
-  path '/api/v1/sources/{id}/analyze' do
-    parameter name: :id, in: :path, type: :integer
-
-    post '#analyze' do
-      tags 'Sources'
-      consumes 'application/json'
-      parameter name: :source, in: :body, schema: {
-        type: :object,
-        properties: {
-          source: {
-            type: :object,
-            properties: {
-              text: { type: :string }
-            },
-            required: ['text']
-          }
-        },
-        required: ['source']
-      }
-
-      response 200, 'text analyzed and terms added' do
-        let(:existing_source) { Source.create!(user: current_user, title: 'Analyze me') }
-        let!(:existing_hello_term) do
-          Term.create!(user: current_user, source: existing_source, phrase: 'hello', priority: 1)
-        end
-        let!(:existing_world_term) do
-          Term.create!(user: current_user, source: existing_source, phrase: 'world', priority: 1)
-        end
-        let(:id) { existing_source.id }
-        let(:source) { { source: { text: 'Hello world hello' } } }
-
-        run_test! do |_response|
-          existing_hello_term
-          existing_world_term
-          expect(existing_source.terms.where(phrase: 'hello').first&.priority).to eq(3)
-          expect(existing_source.terms.where(phrase: 'world').first&.priority).to eq(2)
         end
       end
     end

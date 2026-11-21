@@ -1,10 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import api from 'src/lib/axios'
-import type { UpdateTermDTO } from '../types/index'
+import type { Term, UpdateTermDTO } from '../types/index'
 import { invalidateVocabulary } from './invalidateVocabulary'
 
+export const isTermContentConflict = (error: unknown) => isAxiosError(error) && error.response?.status === 409
+
 export const updateTerm = ({ id, ...data }: UpdateTermDTO & { id: number }) => {
-  return api.patch(`/api/v1/terms/${id}`, data)
+  return api.patch<Term>(`/api/v1/terms/${id}`, data)
 }
 
 export const useUpdateTerm = () => {

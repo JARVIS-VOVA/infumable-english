@@ -1,0 +1,292 @@
+# frozen_string_literal: true
+
+RSpec.describe 'Scheduled push reviews', type: :request do
+  include ActiveJob::TestHelper
+  include ActiveSupport::Testing::TimeHelpers
+
+  let(:owner) { create(:user) }
+  let(:source) { owner.sources.create!(title: 'Vocabulary') }
+  let(:subscription) { create(:push_subscription, user: owner) }
+
+  around do |example|
+    original_adapter = ActiveJob::Base.queue_adapter
+    ActiveJob::Base.queue_adapter = :test
+    example.run
+  ensure
+    ActiveJob::Base.queue_adapter = original_adapter
+  end
+
+  it 'delivers and scores each meaning of the same prompt independently', :aggregate_failures do
+    messages = []
+    allow(WebPushConfig).to receive(:vapid).and_return({})
+    allow(WebPush).to receive(:payload_send) { |message:, **| messages << JSON.parse(message, symbolize_names: true) }
+
+    travel_to(Time.utc(2026, 7, 22, 12)) do
+      host! 'api.example.test'
+      https!
+      post '/api/v1/sessions', params: { session: { email: owner.email, password: owner.password } }, as: :json
+      expect(response).to have_http_status(:ok)
+      subscription
+      financial = source.terms.create!(phrase: 'bank', meaning: 'банк',
+                                       learning_score: 2, success_count: 2, next_review_at: 1.minute.ago)
+      riverside = source.terms.create!(phrase: 'bank', meaning: 'берег',
+                                       learning_score: 1, success_count: 1, next_review_at: 1.day.from_now)
+
+      travel 1.minute
+      expect { deliver_scheduled_review(0.0, 0.5) }.not_to change { learning_state(financial, riverside) }
+      first = open_review(messages.sole, financial)
+      expect(financial.reload.last_notified_at).to eq(Time.current)
+
+      travel 1.hour
+      expect { deliver_scheduled_review(0.5, 0.0) }.not_to change { learning_state(financial, riverside) }
+      expect(messages.size).to eq(2)
+      second = open_review(messages.last, riverside)
+      expect(second.fetch('push_review')).not_to eq(first.fetch('push_review'))
+      expect(riverside.reload.last_notified_at).to eq(Time.current)
+      expect(source.learning_actions).to be_empty
+
+      expect { answer_review(first, 'remember', riverside.id) }.not_to change { learning_state(financial, riverside) }
+      expect(response).to have_http_status(:not_found)
+      expect { answer_review(first, 'remember') }.not_to change { riverside.reload.attributes }
+      expect(response).to have_http_status(:ok)
+      expect(json_response[:card]).to include(id: financial.id, learning_score: 3, success_count: 3, learnt: true)
+      expect(financial.reload).to have_attributes(learnt_at: Time.current, next_review_at: 1.day.from_now)
+
+      expect do
+        perform_enqueued_jobs { answer_review(second, 'forgot') }
+      end.not_to change { financial.reload.attributes }
+      expect(response).to have_http_status(:ok)
+      expect(json_response[:card]).to include(id: riverside.id, learning_score: 0, success_count: 1, learnt: false)
+      expect(riverside.reload).to have_attributes(learnt_at: nil, next_review_at: 5.minutes.from_now)
+      expect(source.learning_actions.order(:id).pluck(:term_id)).to eq([financial.id, riverside.id])
+      expect(messages.size).to eq(3)
+      expect(messages.last).to include(term_id: riverside.id, body: 'bank - берег')
+      expect(messages.last).not_to have_key(:actions)
+    end
+  end
+
+  it 'advances the long schedule from separate early push and web answers', :aggregate_failures do
+    messages = []
+    allow(WebPushConfig).to receive(:vapid).and_return({})
+    allow(WebPush).to receive(:payload_send) { |message:, **| messages << JSON.parse(message, symbolize_names: true) }
+
+    travel_to(Time.utc(2026, 7, 22, 12)) do
+      host! 'api.example.test'
+      https!
+      post '/api/v1/sessions', params: { session: { email: owner.email, password: owner.password } }, as: :json
+      expect(response).to have_http_status(:ok)
+      subscription
+      term = source.terms.create!(phrase: 'bank', meaning: 'банк', learning_score: 2, success_count: 2,
+                                  next_review_at: 1.minute.ago)
+      practice_path = "/api/v1/sources/#{source.id}/practice"
+      recall_path = "/api/v1/sources/#{source.id}/terms/#{term.id}/recall"
+
+      post practice_path, as: :json
+      post recall_path, params: { snapshot: json_response.fetch(:snapshot), answer: 'remember' }, as: :json
+      expect(response).to have_http_status(:ok)
+      learnt_at = Time.current.as_json
+      expect(json_response[:card]).to include(learnt_at: learnt_at, next_review_at: 1.day.from_now.as_json)
+
+      travel 1.hour
+      deliver_scheduled_review(0.0)
+      push = open_review(messages.sole, term)
+      post practice_path, as: :json
+      web_snapshot = json_response.fetch(:snapshot)
+
+      travel 1.minute
+      answer_review(push, 'remember')
+      expect(response).to have_http_status(:ok)
+      expect(json_response[:card]).to include(learning_score: 3, success_count: 4, learnt_at: learnt_at,
+                                             next_review_at: 3.days.from_now.as_json)
+
+      travel 1.minute
+      post recall_path, params: { snapshot: web_snapshot, answer: 'remember' }, as: :json
+      expect(response).to have_http_status(:ok)
+      expect(json_response[:card]).to include(learning_score: 3, success_count: 5, learnt_at: learnt_at,
+                                             next_review_at: 7.days.from_now.as_json)
+    end
+  end
+
+  context 'when a card is below the learning threshold' do
+    let(:messages) { [] }
+
+    around do |example|
+      travel_to(Time.utc(2026, 7, 22, 12)) { example.run }
+    end
+
+    before do
+      allow(WebPushConfig).to receive(:vapid).and_return({})
+      allow(WebPush).to receive(:payload_send) { |message:, **| messages << JSON.parse(message, symbolize_names: true) }
+      host! 'api.example.test'
+      https!
+      post '/api/v1/sessions', params: { session: { email: owner.email, password: owner.password } }, as: :json
+      subscription
+    end
+
+    it 'presents a card as new in push and practice after its translation is cleared', :aggregate_failures do
+      progress = { learning_score: 3, success_count: 4, learnt_at: 1.day.ago, next_review_at: 1.day.from_now }
+      term = source.terms.create!(phrase: 'bank', meaning: 'берег', **progress)
+      sibling = source.terms.create!(phrase: 'bank', meaning: 'банк', **progress)
+
+      expect do
+        patch "/api/v1/terms/#{term.id}", params: { term: { meaning: nil }, expected_content_version: 0 }, as: :json
+        expect(response).to have_http_status(:accepted)
+        expect(json_response).to include(id: term.id, content_version: 1, meaning: nil, learning_score: 0,
+                                         success_count: 0, learnt_at: nil, next_review_at: nil)
+
+        travel 1.minute
+        perform_enqueued_jobs { HourlyTermPushJob.perform_now(owner.id) }
+        open_review(messages.sole, term)
+        expect(json_response).to include(content_version: 1, meaning: nil, learning_score: 0, success_count: 0,
+                                         learnt_at: nil, next_review_at: nil)
+
+        lesson = present_in_practice
+        expect(lesson.fetch(:snapshot)).to be_present
+        expect(lesson.fetch(:card)).to include(id: term.id, content_version: 1, meaning: nil, learning_score: 0,
+                                               success_count: 0, learnt_at: nil, next_review_at: 5.minutes.from_now.as_json)
+      end.not_to change { sibling.reload.attributes }
+    end
+
+    it 'learns the same card with one success each from dictionary, web and push', :aggregate_failures do
+      term = source.terms.create!(phrase: 'bank')
+      get "/api/v1/sources/#{source.id}/terms", params: { learnt: false }
+      expect(response).to have_http_status(:ok)
+      card = json_response.fetch(:data).sole
+      expect(card).to include(id: term.id, learning_score: 0, success_count: 0, learnt_at: nil)
+      dictionary_snapshot = card.fetch(:learning_snapshot)
+      dictionary_action = SecureRandom.uuid
+
+      dictionary_receipt = remember_card(term, dictionary_snapshot, action_id: dictionary_action)
+      expect(dictionary_receipt.fetch(:card)).to include(
+        id: term.id, learning_score: 1, success_count: 1, learnt_at: nil
+      )
+
+      travel 5.minutes
+      web = present_in_practice
+      expect(web.fetch(:card)).to include(id: term.id, learning_score: 1, success_count: 1, learnt_at: nil)
+      web_snapshot = web.fetch(:snapshot)
+      web_receipt = remember_card(term, web_snapshot)
+      expect(web_receipt.fetch(:card)).to include(id: term.id, learning_score: 2, success_count: 2, learnt_at: nil)
+
+      travel 55.minutes
+      perform_enqueued_jobs { HourlyTermPushJob.perform_now(owner.id) }
+      push = open_review(messages.sole, term)
+      expect(json_response).to include(learning_score: 2, success_count: 2, learnt_at: nil)
+      answer_review(push, 'remember')
+      expect(response).to have_http_status(:ok)
+      push_receipt = json_response
+      expect(push_receipt).to include(newly_learnt: true)
+      expect(push_receipt.fetch(:card)).to include(
+        id: term.id, learning_score: 3, success_count: 3,
+        learnt_at: Time.current.as_json, next_review_at: 1.day.from_now.as_json
+      )
+      expect(term.reload).to have_attributes(learning_score: 3, success_count: 3, learnt_at: Time.current,
+                                             next_review_at: 1.day.from_now)
+
+      travel 1.minute
+      expect_replay(term, dictionary_receipt) do
+        remember_card(term, dictionary_snapshot, action_id: dictionary_action)
+      end
+      expect_replay(term, web_receipt) { remember_card(term, web_snapshot) }
+      expect_replay(term, push_receipt) { answer_review(push, 'remember') }
+      expect(source.learning_actions.order(:id).pluck(:term_id, :action_id)).to eq([
+        [term.id, dictionary_action], [term.id, RecallSnapshot.read(web_snapshot).presentation_id],
+        [term.id, push.fetch('push_review')]
+      ])
+    end
+
+    it 'scores separate web and push presentations opened before either answer', :aggregate_failures do
+      term = source.terms.create!(phrase: 'bank', learning_score: 1, success_count: 1,
+                                  next_review_at: 1.minute.from_now)
+      travel 1.minute
+      perform_enqueued_jobs { HourlyTermPushJob.perform_now(owner.id) }
+      push = open_review(messages.sole, term)
+      expect(json_response).to include(learning_score: 1, success_count: 1, learnt_at: nil)
+      web = present_in_practice
+      expect(web.fetch(:card)).to include(id: term.id, learning_score: 1, success_count: 1, learnt_at: nil)
+      web_snapshot = web.fetch(:snapshot)
+      web_id = RecallSnapshot.read(web_snapshot).presentation_id
+      push_id = push.fetch('push_review')
+      expect(web_id).not_to eq(push_id)
+      expect(source.learning_actions).to be_empty
+
+      answer_review(push, 'remember')
+      expect(response).to have_http_status(:ok)
+      push_receipt = json_response
+      expect(push_receipt.fetch(:card)).to include(id: term.id, learning_score: 2, success_count: 2, learnt_at: nil)
+
+      travel 1.minute
+      web_receipt = remember_card(term, web_snapshot)
+      expect(web_receipt).to include(newly_learnt: true)
+      expect(web_receipt.fetch(:card)).to include(
+        id: term.id, learning_score: 3, success_count: 3,
+        learnt_at: Time.current.as_json, next_review_at: 1.day.from_now.as_json
+      )
+      expect(term.reload).to have_attributes(learning_score: 3, success_count: 3, learnt_at: Time.current,
+                                             next_review_at: 1.day.from_now)
+
+      travel 1.minute
+      expect_replay(term, push_receipt) { answer_review(push, 'remember') }
+      expect_replay(term, web_receipt) { remember_card(term, web_snapshot) }
+      expect(source.learning_actions.order(:id).pluck(:term_id, :action_id)).to eq(
+        [[term.id, push_id], [term.id, web_id]]
+      )
+    end
+
+    def present_in_practice
+      post "/api/v1/sources/#{source.id}/practice", as: :json
+      expect(response).to have_http_status(:ok)
+      json_response
+    end
+
+    def remember_card(term, snapshot, **options)
+      post "/api/v1/sources/#{source.id}/terms/#{term.id}/recall",
+           params: { snapshot: snapshot, answer: 'remember', **options }, as: :json
+      expect(response).to have_http_status(:ok)
+      json_response
+    end
+
+    def expect_replay(term, receipt, &action)
+      expect(&action).not_to change { [term.reload.attributes, source.learning_actions.count] }
+      expect(response).to have_http_status(:ok)
+      expect(json_response).to eq(receipt)
+    end
+  end
+
+  def deliver_scheduled_review(*draws)
+    job = HourlyTermPushJob.new
+    allow(job).to receive(:rand).and_return(*draws)
+    # NOTE: Keep the draw order stable when delivery updates a candidate.
+    allow(job).to receive(:weighted_term_id).and_wrap_original do |sample, candidates|
+      sample.call(candidates.order(:id))
+    end
+    perform_enqueued_jobs { job.perform_now }
+  end
+
+  def open_review(payload, term)
+    expect(payload).to include(term_id: term.id, body: 'bank', actions: [
+      { action: 'remember', title: 'Remember' }, { action: 'forgot', title: 'Forgot' }
+    ])
+
+    url = URI.parse(payload.fetch(:url))
+    expect(url.path).to eq('/terms')
+    query = Rack::Utils.parse_query(url.query)
+    expect(query.fetch('term_id')).to eq(term.id.to_s)
+    expect do
+      get "/api/v1/terms/#{query.fetch('term_id')}", params: query
+    end.not_to change { term.reload.attributes }
+    expect(response).to have_http_status(:ok)
+    expect(json_response).to include(id: term.id, phrase: 'bank', meaning: term.meaning)
+    query
+  end
+
+  def answer_review(query, answer, term_id = query.fetch('term_id'))
+    proof = { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } }
+    post "/api/v1/push_reviews/#{query.fetch('push_review')}/answer",
+         params: { term_id: term_id, answer: answer, subscription: proof }, as: :json
+  end
+
+  def learning_state(*terms)
+    terms.map { |term| term.reload.attributes.except('updated_at', 'last_notified_at') }
+  end
+end

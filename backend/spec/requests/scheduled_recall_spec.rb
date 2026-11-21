@@ -1,0 +1,559 @@
+# frozen_string_literal: true
+
+RSpec.describe 'Scheduled recall', type: :request do
+  include ActiveSupport::Testing::TimeHelpers
+
+  let(:owner) { create(:user) }
+  let(:source) { owner.sources.create!(title: 'My dictionary') }
+  let(:practice_path) { "/api/v1/sources/#{source.id}/practice" }
+
+  before do
+    host! 'api.example.test'
+    https!
+    post '/api/v1/sessions', params: { session: { email: owner.email, password: owner.password } }, as: :json
+  end
+
+  it 'introduces cards without scoring and preserves the short due date on an early success', :aggregate_failures do
+    freeze_time do
+      term = source.terms.create!(phrase: 'bank')
+      presentation = present_card
+      expect(presentation[:card]).to include(learning_score: 0, next_review_at: 5.minutes.from_now.as_json)
+      expect(presentation[:progress]).to include(learning_count: 1, new_count: 0)
+
+      travel 1.minute
+      answer(term, presentation[:snapshot], 'remember')
+      expect(response).to have_http_status(:ok)
+      receipt = json_response
+      expect(receipt[:card]).to include(learning_score: 1, success_count: 1,
+                                       next_review_at: presentation.dig(:card, :next_review_at))
+
+      answer(term, presentation[:snapshot], 'remember')
+      expect(json_response).to eq(receipt)
+      expect(term.reload).to have_attributes(learning_score: 1, success_count: 1)
+      expect(source.learning_actions.first).to have_attributes(learning_threshold: 3, rules_version: 1)
+      post practice_path, params: { answered_snapshot: presentation[:snapshot] }, as: :json
+      expect(json_response[:answered_snapshot_current]).to be(true)
+
+      answer(term, presentation[:snapshot], 'forgot')
+      expect(response).to have_http_status(:conflict)
+      expect(term.reload.success_count).to eq(1)
+    end
+  end
+
+  it 'reschedules on-time and late successes below the configured threshold', :aggregate_failures do
+    allow(ENV).to receive(:fetch).and_call_original
+    allow(ENV).to receive(:fetch).with('RECALL_SCORE_THRESHOLD').and_return('4')
+
+    freeze_time do
+      term = source.terms.create!(phrase: 'bank')
+      expect(present_card[:card]).to include(learning_threshold: 4)
+
+      [5.minutes, 6.minutes, 5.minutes].each_with_index do |elapsed, score|
+        travel elapsed
+        presentation = present_card
+        expect(presentation[:card]).to include(learning_score: score, success_count: score)
+
+        answer(term, presentation.fetch(:snapshot), 'remember')
+        expect(response).to have_http_status(:ok)
+        expect(json_response[:card]).to include(learning_score: score + 1, success_count: score + 1, learnt_at: nil,
+                                                next_review_at: 5.minutes.from_now.as_json)
+      end
+
+      travel 5.minutes
+      answer(term, present_card.fetch(:snapshot), 'remember')
+      expect(response).to have_http_status(:ok)
+      expect(json_response[:card]).to include(learning_score: 4, learnt_at: Time.current.as_json)
+    end
+  end
+
+  it 'presents and scores each meaning of the same prompt independently', :aggregate_failures do
+    freeze_time do
+      financial = source.terms.create!(phrase: 'bank', meaning: 'банк')
+      riverside = source.terms.create!(phrase: 'bank', meaning: 'берег')
+
+      first = present_card
+      expect(first[:card]).to include(id: financial.id, phrase: 'bank', meaning: 'банк',
+                                     learning_score: 0, success_count: 0, learnt_at: nil)
+      expect(source.learning_actions).to be_empty
+
+      expect { answer(riverside, first.fetch(:snapshot), 'remember') }.not_to change { riverside.reload.attributes }
+      expect(response).to have_http_status(:bad_request)
+      expect { answer(financial, first.fetch(:snapshot), 'remember') }.not_to change { riverside.reload.attributes }
+      expect(response).to have_http_status(:ok)
+      expect(json_response[:card]).to include(id: financial.id, learning_score: 1, success_count: 1)
+
+      second = present_card(answered_snapshot: first.fetch(:snapshot))
+      expect(second[:card]).to include(id: riverside.id, phrase: 'bank', meaning: 'берег',
+                                      learning_score: 0, success_count: 0, learnt_at: nil)
+      expect(second[:snapshot]).not_to eq(first[:snapshot])
+      expect(second[:answered_snapshot_current]).to be(true)
+      expect(source.learning_actions.pluck(:term_id)).to eq([financial.id])
+
+      travel 1.minute
+      expect { answer(riverside, second.fetch(:snapshot), 'forgot') }.not_to change { financial.reload.attributes }
+      expect(response).to have_http_status(:ok)
+      expect(json_response[:card]).to include(id: riverside.id, learning_score: 0, success_count: 0)
+      expect(riverside.reload).to have_attributes(learnt_at: nil, next_review_at: 5.minutes.from_now)
+      expect(source.learning_actions.order(:id).pluck(:term_id)).to eq([financial.id, riverside.id])
+    end
+  end
+
+  it 'takes due learnt cards before unseen cards and uses stable frequency ordering for new cards', :aggregate_failures do
+    freeze_time do
+      due = source.terms.create!(phrase: 'Due', learnt_at: 2.days.ago, learning_score: 3, next_review_at: 1.day.ago)
+      SourceProcessor.new(text: 'bank bank amber amber zebra', source_id: source.id).call
+      owner.sources.create!(title: 'Other source').terms.create!(phrase: 'Elsewhere', next_review_at: 2.days.ago)
+
+      expect(present_card.dig(:card, :id)).to eq(due.id)
+      due_answer = json_response.fetch(:snapshot)
+      answer(due, due_answer, 'remember')
+      expect(present_card.dig(:card, :phrase)).to eq('Amber')
+      expect(present_card.dig(:card, :phrase)).to eq('Bank')
+      expect(present_card.dig(:card, :phrase)).to eq('Zebra')
+    end
+  end
+
+  it 'returns a learnt card to short practice after an early Forgot answer', :aggregate_failures do
+    freeze_time do
+      due_at = 1.day.from_now
+      term = source.terms.create!(phrase: 'Bank', learnt_at: Time.current, learning_score: 3,
+                                  success_count: 3, spacing_step: 0, next_review_at: due_at)
+      presentation = present_card
+      expect(presentation[:card]).to include(id: term.id, learning_score: 3, next_review_at: due_at.as_json)
+
+      travel 1.hour
+      answer(term, presentation.fetch(:snapshot), 'forgot')
+
+      expect(response).to have_http_status(:ok)
+      expect(json_response.fetch(:card)).to include(learning_score: 2, learnt_at: nil, next_review_kind: 'short',
+                                                    next_review_at: 5.minutes.from_now.as_json)
+      expect(term.reload).to have_attributes(learning_score: 2, learnt_at: nil, last_reviewed_at: Time.current,
+                                             next_review_at: 5.minutes.from_now)
+    end
+  end
+
+  it 'preserves short and long review state after missed days without an answer', :aggregate_failures do
+    freeze_time do
+      learnt = source.terms.create!(phrase: 'Bank', learning_score: 3, success_count: 4, learnt_at: 3.days.ago,
+                                    last_reviewed_at: Time.current, last_notified_at: Time.current,
+                                    spacing_step: 1, next_review_at: 3.days.from_now)
+      learnt_presentation = present_card
+      started = source.terms.create!(phrase: 'Work', learning_score: 2, success_count: 2,
+                                     last_reviewed_at: Time.current, next_review_at: 5.minutes.from_now)
+      saved_states = [started, learnt].map { |card| card.reload.attributes }
+
+      travel 4.days
+      expect(present_card.fetch(:card)).to include(
+        id: started.id, learning_score: 2, success_count: 2, learnt_at: nil,
+        next_review_at: started.next_review_at.as_json, next_review_kind: 'short'
+      )
+      expect(present_card(previous_snapshot: learnt_presentation.fetch(:snapshot)).fetch(:card)).to include(
+        id: learnt.id, learning_score: 3, success_count: 4, learnt_at: learnt.learnt_at.as_json,
+        next_review_at: learnt.next_review_at.as_json, next_review_kind: 'long'
+      )
+      expect([started, learnt].map { |card| card.reload.attributes }).to eq(saved_states)
+    end
+  end
+
+  it 'keeps a persistent working set and practice continues past it when a word is learnt', :aggregate_failures do
+    freeze_time do
+      cards = Array.new(21) { |index| source.terms.create!(phrase: format('Card %02d', index)) }
+      introduced = Array.new(20) { present_card.dig(:card, :id) }
+      expect(introduced).to eq(cards.first(20).map(&:id))
+
+      early = present_card
+      expect(early.dig(:card, :id)).to eq(cards.first.id)
+      travel 1.second
+      answer(cards.first, early[:snapshot], 'remember')
+      expect(present_card.dig(:card, :id)).to eq(cards.second.id)
+
+      snapshot = RecallSnapshot.issue(source: source, term: cards.first, channel: 'dictionary')
+      2.times { answer(cards.first, snapshot, 'remember', action_id: SecureRandom.uuid) }
+      expect(present_card.dig(:card, :id)).to eq(cards.last.id)
+      expect(source.terms.where.not(next_review_at: nil).with_learnt_status(false).count).to eq(20)
+    end
+  end
+
+  it 'orders early practice by first exposure or the latest answer', :aggregate_failures do
+    freeze_time do
+      earlier = source.terms.create!(phrase: 'Answered earlier')
+      first = present_card
+      answer(earlier, first[:snapshot], 'remember')
+
+      travel 1.minute
+      new_card = source.terms.create!(phrase: 'First shown recently')
+      shown = present_card
+      expect(shown.dig(:card, :id)).to eq(new_card.id)
+      introduced_at = Time.current
+      expect(new_card.reload).to have_attributes(last_reviewed_at: introduced_at,
+                                                 next_review_at: 5.minutes.from_now,
+                                                 learning_score: 0, success_count: 0)
+
+      travel 1.minute
+      post practice_path, params: { previous_snapshot: shown[:snapshot] }, as: :json
+      expect(json_response.dig(:card, :id)).to eq(new_card.id)
+      expect(new_card.reload.last_reviewed_at).to eq(introduced_at)
+      expect(present_card.dig(:card, :id)).to eq(earlier.id)
+    end
+  end
+
+  it 'resumes an unfinished card with its current content and issues a fresh presentation', :aggregate_failures do
+    term = source.terms.create!(phrase: 'Bank')
+    source.terms.create!(phrase: 'Zoo')
+    first = present_card
+    expect(first.dig(:card, :id)).to eq(term.id)
+    term.update!(meaning: 'берег')
+
+    post practice_path, params: { previous_snapshot: first[:snapshot] }, as: :json
+    expect(response).to have_http_status(:ok)
+    resumed = json_response
+    expect(resumed[:card]).to include(id: term.id, meaning: 'берег', content_version: 1, learning_score: 0)
+    expect(resumed[:snapshot]).not_to eq(first[:snapshot])
+    answer(term, first[:snapshot], 'remember')
+    expect(response).to have_http_status(:conflict)
+    answer(term, resumed[:snapshot], 'remember')
+    expect(response).to have_http_status(:ok)
+
+    post practice_path, params: { previous_snapshot: resumed[:snapshot] }, as: :json
+    expect(json_response.dig(:card, :phrase)).to eq('Zoo')
+    post practice_path, params: { previous_snapshot: 'not signed' }, as: :json
+    expect(response).to have_http_status(:bad_request)
+  end
+
+  it 'binds responses to the owner, source, card and both reset cycles', :aggregate_failures do
+    term = source.terms.create!(phrase: 'tree', learnt_at: Time.current, learning_score: 3)
+    other_term = source.terms.create!(phrase: 'branch', next_review_at: 1.day.from_now, learning_score: 1)
+    other_source = owner.sources.create!(title: 'Other dictionary')
+    other_owner_source = create(:user).sources.create!(title: 'Public', is_public: true)
+    dictionary = RecallSnapshot.issue(source: source, term: term, channel: 'dictionary')
+    web = RecallSnapshot.issue(source: source, term: term, channel: 'web')
+
+    answer(other_term, web, 'remember')
+    expect(response).to have_http_status(:bad_request)
+    post "/api/v1/sources/#{other_source.id}/terms/#{term.id}/recall",
+         params: { snapshot: web, answer: 'remember' }, as: :json
+    expect(response).to have_http_status(:bad_request)
+    post "/api/v1/sources/#{other_owner_source.id}/practice", params: {}, as: :json
+    expect(response).to have_http_status(:not_found)
+
+    action_id = SecureRandom.uuid
+    answer(term, dictionary, 'learn_again', action_id: action_id)
+    expect(response).to have_http_status(:ok)
+    answer(term, dictionary, 'learn_again', action_id: action_id)
+    expect(response).to have_http_status(:ok)
+    answer(term, web, 'remember')
+    expect(response).to have_http_status(:conflict)
+    expect(term.reload.learning_epoch).to eq(1)
+    expect(other_term.reload.learning_score).to eq(1)
+
+    snapshot = RecallSnapshot.issue(source: source, channel: 'source_reset')
+    old_web = RecallSnapshot.issue(source: source, term: term, channel: 'web')
+    reset = { snapshot: snapshot, action_id: SecureRandom.uuid }
+    2.times do
+      post "/api/v1/sources/#{source.id}/reset_progress", params: reset, as: :json
+      expect(json_response).to eq(learning_epoch: 1)
+    end
+    answer(term, old_web, 'remember')
+    expect(response).to have_http_status(:conflict)
+    expect(source.reload.learning_epoch).to eq(1)
+    expect(other_term.reload).to have_attributes(learning_score: 0, next_review_at: nil)
+  end
+
+  it 'keeps the remaining score when a stale Learn again follows an independent Forgot', :aggregate_failures do
+    term = source.terms.create!(phrase: 'Bank', learnt_at: Time.current, learning_score: 3, success_count: 4)
+    get "/api/v1/sources/#{source.id}/terms", params: { learnt: true }
+    snapshot = json_response.fetch(:data).first.fetch(:learning_snapshot)
+
+    push = RecallSnapshot.issue(source: source, term: term, channel: 'push')
+    RecordRecall.new(user: owner, source: source, term_id: term.id, snapshot: push, action_id: nil,
+                     answer: 'forgot').call
+    expect(term.reload).to have_attributes(learnt_at: nil, content_version: 0, learning_epoch: 0,
+                                           learning_score: 2, success_count: 4)
+
+    action_id = SecureRandom.uuid
+    expect { answer(term, snapshot, 'learn_again', action_id: action_id) }
+      .not_to change { [term.reload.attributes, source.learning_actions.count] }
+    expect(response).to have_http_status(:conflict)
+
+    get "/api/v1/sources/#{source.id}/terms", params: { learnt: false }
+    current_snapshot = json_response.fetch(:data).first.fetch(:learning_snapshot)
+    answer(term, current_snapshot, 'remember', action_id: SecureRandom.uuid)
+    expect(json_response[:card]).to include(learnt: true, learning_score: 3, success_count: 5)
+  end
+
+  it 'binds Learn again to the shown learnt transition while earlier web and push answers stay valid', :aggregate_failures do
+    freeze_time do
+      learnt_at = Time.current
+      term = source.terms.create!(phrase: 'Bank', learnt_at: learnt_at, learning_score: 3,
+                                  success_count: 3, next_review_at: 1.day.from_now)
+      stale_reset = learnt_dictionary_snapshot
+      earlier_web = present_card.fetch(:snapshot)
+      earlier_push = RecallSnapshot.issue(source: source, term: term, channel: 'push')
+
+      forget_in_push(term)
+      expect(term.reload).to have_attributes(learning_score: 2, learnt_at: nil)
+      answer(term, earlier_web, 'remember')
+      expect(response).to have_http_status(:ok)
+      expect(term.reload).to have_attributes(learning_score: 3, learnt_at: learnt_at, content_version: 0, learning_epoch: 0)
+
+      expect { answer(term, stale_reset, 'learn_again', action_id: SecureRandom.uuid) }
+        .not_to change { [term.reload.attributes, source.learning_actions.count] }
+      expect(response).to have_http_status(:conflict)
+
+      fresh_reset = learnt_dictionary_snapshot
+      RecordRecall.new(user: owner, source: source, term_id: term.id, snapshot: earlier_push, action_id: nil,
+                       answer: 'remember').call
+      expect(term.reload).to have_attributes(learning_score: 3, success_count: 5, learnt_at: learnt_at, spacing_step: 1)
+
+      action_id = SecureRandom.uuid
+      answer(term, fresh_reset, 'learn_again', action_id: action_id)
+      expect(response).to have_http_status(:ok)
+      receipt = json_response
+      expect(term.reload).to have_attributes(learning_score: 0, success_count: 0, learnt_at: nil, learning_epoch: 1)
+      expect_receipt_replay(term, fresh_reset, 'learn_again', receipt, action_id: action_id)
+    end
+  end
+
+  it 'expires an old Learn again when a matching card propagates a new learnt state', :aggregate_failures do
+    freeze_time do
+      learnt_at = Time.current
+      term = source.terms.create!(phrase: 'Bank', meaning: 'берег', learnt_at: learnt_at,
+                                  learning_score: 3, success_count: 3)
+      other_source = owner.sources.create!(title: 'Matching source')
+      match = other_source.terms.create!(phrase: 'BANK', meaning: 'берег', learning_score: 2)
+      stale_reset = learnt_dictionary_snapshot
+
+      forget_in_push(term)
+      snapshot = RecallSnapshot.issue(source: other_source, term: match, channel: 'dictionary')
+      post "/api/v1/sources/#{other_source.id}/terms/#{match.id}/recall",
+           params: { snapshot: snapshot, answer: 'remember', action_id: SecureRandom.uuid }, as: :json
+      expect(response).to have_http_status(:ok)
+      expect(term.reload).to have_attributes(learning_score: 3, success_count: 3, learnt_at: learnt_at)
+
+      expect { answer(term, stale_reset, 'learn_again', action_id: SecureRandom.uuid) }
+        .not_to change { term.reload.attributes }
+      expect(response).to have_http_status(:conflict)
+    end
+  end
+
+  it 'rejects forged snapshots, malformed action IDs and unsupported answers', :aggregate_failures do
+    term = source.terms.create!(phrase: 'tree')
+    dictionary = RecallSnapshot.issue(source: source, term: term, channel: 'dictionary')
+    answer(term, 'not signed', 'remember')
+    expect(response).to have_http_status(:bad_request)
+    answer(term, dictionary, 'remember', action_id: ['not-a-uuid'])
+    expect(response).to have_http_status(:bad_request)
+    answer(term, dictionary, 'forgot', action_id: SecureRandom.uuid)
+    expect(response).to have_http_status(:bad_request)
+    expect(source.learning_actions).to be_empty
+  end
+
+  it 'returns the original receipt after a content edit but rejects an unanswered old presentation', :aggregate_failures do
+    term = source.terms.create!(phrase: 'Bank', meaning: 'shore')
+    completed = present_card[:snapshot]
+    outstanding = present_card[:snapshot]
+    answer(term, completed, 'remember')
+    receipt = json_response
+
+    patch "/api/v1/terms/#{term.id}", params: { term: { meaning: 'institution' } }, as: :json
+    expect(response).to have_http_status(:accepted)
+    expect_receipt_replay(term, completed, 'remember', receipt)
+    answer(term, outstanding, 'remember')
+    expect(response).to have_http_status(:conflict)
+    expect(term.reload).to have_attributes(content_version: 1, learning_score: 0, success_count: 0)
+
+    post practice_path, params: { answered_snapshot: completed }, as: :json
+    expect(json_response).to include(answered_snapshot_current: false)
+    expect(json_response[:card]).to include(meaning: 'institution', learning_score: 0)
+  end
+
+  it 'keeps a web receipt unchanged when a later push changes the score in the same learning context', :aggregate_failures do
+    term = source.terms.create!(phrase: 'Bank', learning_score: 2, success_count: 2)
+    web = present_card[:snapshot]
+    answer(term, web, 'remember')
+    receipt = json_response
+    expect(receipt).to include(newly_learnt: true, card: a_hash_including(learning_score: 3))
+
+    push = RecallSnapshot.issue(source: source, term: term.reload, channel: 'push')
+    RecordRecall.new(user: owner, source: source, term_id: term.id, snapshot: push, action_id: nil,
+                     answer: 'forgot').call
+    expect_receipt_replay(term, web, 'remember', receipt)
+    expect(term.reload).to have_attributes(content_version: 0, learning_epoch: 0, learning_score: 2,
+                                           success_count: 3, learnt_at: nil)
+
+    post practice_path, params: { answered_snapshot: web }, as: :json
+    expect(json_response).to include(learning_epoch: 0, answered_snapshot_current: true, answered_card_learnt: false)
+    expect(json_response[:card]).to include(learning_score: 2)
+  end
+
+  { 'card' => 'remember', 'source' => 'forgot' }.each do |scope, review|
+    it "keeps confirmed #{review} receipts and rejects unapplied answers after a #{scope} reset", :aggregate_failures do
+      term = source.terms.create!(phrase: 'Bank', learning_score: 2)
+      completed = RecallSnapshot.issue(source: source, term: term, channel: 'web')
+      outstanding = RecallSnapshot.issue(source: source, term: term, channel: 'web')
+      answer(term, completed, review)
+      receipt = json_response
+      expect(receipt[:card]).to include(learning_score: scope == 'card' ? 3 : 1)
+
+      reset_progress(term, scope)
+      expect(response).to have_http_status(:ok)
+      expect_receipt_replay(term, completed, review, receipt)
+
+      answer(term, completed, review == 'remember' ? 'forgot' : 'remember')
+      expect(response).to have_http_status(:conflict)
+      answer(term, outstanding, 'forgot')
+      expect(response).to have_http_status(:conflict)
+      expect(term.reload).to have_attributes(learning_score: 0, success_count: 0,
+                                             next_review_at: nil, last_reviewed_at: nil)
+
+      post practice_path, params: { answered_snapshot: completed }, as: :json
+      expect(json_response).to include(answered_snapshot_current: false)
+    end
+  end
+
+  it 'keeps confirmed receipts private and unavailable after card deletion', :aggregate_failures do
+    term = source.terms.create!(phrase: 'Private review')
+    completed = present_card[:snapshot]
+    answer(term, completed, 'remember')
+    expect(response).to have_http_status(:ok)
+
+    reader = create(:user)
+    open_session do |session|
+      session.host! 'api.example.test'
+      session.https!
+      session.post '/api/v1/sessions', params: { session: { email: reader.email, password: reader.password } },
+                                       as: :json
+      session.post "/api/v1/sources/#{source.id}/terms/#{term.id}/recall",
+                   params: { snapshot: completed, answer: 'remember' }, as: :json
+      expect(session.response).to have_http_status(:not_found)
+    end
+
+    delete "/api/v1/terms/#{term.id}"
+    expect(response).to have_http_status(:ok)
+    answer(term, completed, 'remember')
+    expect(response).to have_http_status(:not_found)
+  end
+
+  it 'learns an untranslated card on its third consecutive dictionary action', :aggregate_failures do
+    freeze_time do
+      term = source.terms.create!(phrase: 'King')
+      dictionary_path = "/api/v1/sources/#{source.id}/terms"
+
+      [1, 2, 3].each do |score|
+        get dictionary_path, params: { learnt: false }
+        expect(response).to have_http_status(:ok)
+        card = json_response.fetch(:data).sole
+        expect(card).to include(id: term.id, meaning: nil, learning_score: score - 1, learnt_at: nil)
+
+        snapshot = card.fetch(:learning_snapshot)
+        action_id = SecureRandom.uuid
+        answer(term, snapshot, 'remember', action_id: action_id)
+
+        expect(response).to have_http_status(:ok)
+        receipt = json_response
+        learnt = score == 3
+        expect(receipt).to include(newly_learnt: learnt)
+        expect(receipt.fetch(:card)).to include(
+          id: term.id, meaning: nil, learning_score: score, success_count: score, learnt: learnt,
+          learnt_at: learnt ? Time.current.as_json : nil,
+          next_review_at: (learnt ? 1.day : 5.minutes).from_now.as_json
+        )
+        expect_receipt_replay(term, snapshot, 'remember', receipt, action_id: action_id)
+      end
+
+      get dictionary_path, params: { learnt: true }
+      expect(response).to have_http_status(:ok)
+      expect(json_response.fetch(:data).sole).to include(id: term.id, meaning: nil, learning_score: 3,
+                                                        learnt_at: Time.current.as_json, next_review_at: 1.day.from_now.as_json)
+      expect(source.learning_actions.count).to eq(3)
+    end
+  end
+
+  it 'scores distinct dictionary clicks and inherits exact nonblank learnt pairs', :aggregate_failures do
+    term = source.terms.create!(phrase: 'Bank', meaning: 'берег')
+    second = owner.sources.create!(title: 'Other dictionary')
+    match = second.terms.create!(phrase: 'BANK', meaning: 'берег', success_count: 1)
+    already = second.terms.create!(phrase: 'Bank', meaning: 'берег', learnt_at: 4.days.ago, next_review_at: 3.days.from_now)
+    variant = second.terms.create!(phrase: 'Banks', meaning: 'берег')
+    foreign = create(:user).sources.create!(title: 'Foreign').terms.create!(phrase: 'BANK', meaning: 'берег')
+    snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'dictionary')
+
+    [1, 2, 3].each do |score|
+      action_id = SecureRandom.uuid
+      answer(term, snapshot, 'remember', action_id: action_id)
+      expect(json_response[:card]).to include(learning_score: score, success_count: score)
+      answer(term, snapshot, 'remember', action_id: action_id)
+      expect(term.reload.learning_score).to eq(score)
+    end
+    expect(match.reload).to have_attributes(learnt: true, learning_score: 3, success_count: 1, spacing_step: 0)
+    expect(already.reload.next_review_at).to be > 2.days.from_now
+    expect([variant.reload, foreign.reload]).to all(have_attributes(learnt: false, learning_score: 0))
+
+    third = owner.sources.create!(title: 'Later dictionary')
+    post '/api/v1/terms', params: { term: { source_id: third.id, phrase: 'bank', meaning: 'берег' } }, as: :json
+    expect(json_response.first).to include(learnt: true, learning_score: 3, success_count: 0)
+    fourth = owner.sources.create!(title: 'Imported dictionary')
+    post '/api/v1/terms', params: { terms: [{ source_id: fourth.id, phrase: 'BANK', meaning: 'берег' }] }, as: :json
+    expect(json_response.first).to include(learnt: true, learning_score: 3, success_count: 0)
+  end
+
+  it 'starts a re-added card with fresh scheduling for the matching learnt pair', :aggregate_failures do
+    freeze_time do
+      original = source.terms.create!(phrase: 'Don’t', meaning: 'не треба', learnt_at: 8.days.ago,
+                                      learning_score: 3, success_count: 7, last_reviewed_at: 1.day.ago,
+                                      last_notified_at: 1.day.ago, spacing_step: 2, next_review_at: 6.days.from_now)
+      other = owner.sources.create!(title: 'Matching dictionary')
+      other.terms.create!(phrase: "DON'T", meaning: 'не треба', learnt_at: 4.days.ago, next_review_at: 3.days.from_now)
+
+      delete "/api/v1/terms/#{original.id}", as: :json
+      expect(response).to have_http_status(:ok)
+
+      post '/api/v1/terms', params: { term: { source_id: source.id, phrase: "don't", meaning: 'не треба' } }, as: :json
+      expect(response).to have_http_status(:created)
+      replacement = source.terms.sole
+      expect(replacement.id).not_to eq(original.id)
+      expect(replacement).to have_attributes(learnt: true, learnt_at: Time.current, learning_score: 3, success_count: 0,
+                                            spacing_step: 0, next_review_at: 1.day.from_now, last_reviewed_at: nil,
+                                            last_notified_at: nil)
+    end
+  end
+
+  def present_card(**context)
+    post practice_path, params: context, as: :json
+    expect(response).to have_http_status(:ok)
+    json_response
+  end
+
+  def answer(term, snapshot, result, **arguments)
+    post "/api/v1/sources/#{source.id}/terms/#{term.id}/recall",
+         params: { snapshot: snapshot, answer: result, **arguments }, as: :json
+  end
+
+  def reset_progress(term, scope)
+    action_id = SecureRandom.uuid
+    if scope == 'source'
+      snapshot = RecallSnapshot.issue(source: source, channel: 'source_reset')
+      post "/api/v1/sources/#{source.id}/reset_progress", params: { snapshot: snapshot, action_id: action_id }, as: :json
+    else
+      answer(term, learnt_dictionary_snapshot, 'learn_again', action_id: action_id)
+    end
+  end
+
+  def expect_receipt_replay(term, snapshot, result, receipt, **arguments)
+    expect { answer(term, snapshot, result, **arguments) }
+      .not_to change { [source.reload.attributes, term.reload.attributes, source.learning_actions.count] }
+    expect(response).to have_http_status(:ok)
+    expect(json_response).to eq(receipt)
+  end
+
+  def learnt_dictionary_snapshot
+    get "/api/v1/sources/#{source.id}/terms", params: { learnt: true }
+    json_response.fetch(:data).first.fetch(:learning_snapshot)
+  end
+
+  def forget_in_push(term)
+    snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'push')
+    RecordRecall.new(user: owner, source: source, term_id: term.id, snapshot: snapshot, action_id: nil,
+                     answer: 'forgot').call
+  end
+end

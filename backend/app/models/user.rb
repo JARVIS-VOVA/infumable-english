@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
 class User < ApplicationRecord
-  devise :database_authenticatable, :registerable, :recoverable, :rememberable, :validatable,
+  devise :database_authenticatable, :registerable, :rememberable, :validatable,
          :trackable
 
-  has_many :terms, dependent: :destroy
   has_many :sources, dependent: :destroy
+  has_many :text_import_previews
+  has_many :terms, through: :sources
   has_many :push_subscriptions, dependent: :destroy
   has_many :push_notification_deliveries, dependent: :destroy
 
@@ -19,6 +20,11 @@ class User < ApplicationRecord
   validates :notification_time_zone, presence: true
   validates :notifications_enabled, inclusion: { in: [true, false] }
   validate :notification_time_zone_exists
+
+  def with_learning_lock
+    # NOTE: Serialize learning writes while allowing foreign-key checks on the account.
+    with_lock('FOR NO KEY UPDATE') { yield }
+  end
 
   def notifications_allowed_now?(time = Time.current)
     return false unless notifications_enabled?

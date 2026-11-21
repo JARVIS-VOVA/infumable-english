@@ -1,6 +1,10 @@
 # frozen_string_literal: true
 
 class Api::V1::SourcesController < ApplicationController
+  TERMS_PAGE_SIZE = 10
+
+  around_action :read_source, only: %i[show terms]
+
   def index
     sources_scope = current_user.sources.with_terms_count.includes(:user).order(created_at: :desc, id: :desc)
     sources, pagination_meta = paginate(sources_scope)
@@ -12,29 +16,37 @@ class Api::V1::SourcesController < ApplicationController
   end
 
   def create
-    @source = current_user.sources.new(source_params)
-    text = source_text_param
-
-    Source.transaction do
-      @source.save!
-      SourceProcessor.new(text: text, source_id: @source.id).call if text.present?
+    attributes = params.expect(source: [:title, :is_public])
+    if params[:source].key?(:text) || params[:source].key?(:files)
+      return render json: { errors: ['Preview and confirm text imports before saving.'] }, status: :unprocessable_content
     end
-    render json: SourceBlueprint.render_as_hash(@source.reload, view: :with_terms), status: :created
+
+    @source = current_user.sources.create!(attributes)
+    render json: SourceBlueprint.render_as_hash(@source, view: :with_terms), status: :created
   rescue ActiveRecord::RecordInvalid => e
     render json: { errors: e.record.errors.full_messages }, status: :unprocessable_content
   end
 
   def show
-    source = Source.includes(:terms, :user).find(params[:id])
-    return head :forbidden unless source.user_id == current_user.id || source.is_public?
+    details = source_owner? ? owner_source_details : SourceBlueprint.render_as_hash(@source)
+    render json: details, status: :ok
+  end
 
-    render json: SourceBlueprint.render_as_hash(source, view: :with_terms), status: :ok
+  def terms
+    scope = @source.terms.in_source_order.with_observed_frequency
+    learnt = params[:learnt]
+    scope = scope.with_learnt_status(learnt == 'true') if source_owner? && %w[true false].include?(learnt)
+
+    cards, metadata = paginate(scope, default_per_page: TERMS_PAGE_SIZE, max_per_page: nil)
+    blueprint = source_owner? ? TermBlueprint : PublicTermBlueprint
+    options = source_owner? ? { view: :dictionary, source: @source } : {}
+    render json: { data: blueprint.render_as_hash(cards, **options), meta: metadata }, status: :ok
   end
 
   def update
     source = current_user.sources.find(params[:id])
 
-    if source.update(update_params)
+    if source.with_lock { source.update(update_params) }
       return render json: SourceBlueprint.render_as_hash(source), status: :accepted
     end
 
@@ -44,7 +56,7 @@ class Api::V1::SourcesController < ApplicationController
   def destroy
     source = current_user.sources.find(params[:id])
 
-    if source.destroy
+    if source.with_learning_lock { source.destroy }
       return head :no_content
     end
 
@@ -62,33 +74,34 @@ class Api::V1::SourcesController < ApplicationController
   end
 
   def clone
-    source = Source.find(params[:id])
-    return head :forbidden unless source.user_id == current_user.id || source.is_public?
+    copied_source = Source.find(params[:id]).copy_to_user(current_user)
+    return head :forbidden unless copied_source
 
-    copied_source = source.copy_to_user(current_user)
     render json: SourceBlueprint.render_as_hash(copied_source, view: :with_terms), status: :created
-  end
-
-  def analyze
-    source = current_user.sources.find(params[:id])
-    text = params.require(:source).permit(:text)[:text].to_s
-
-    SourceProcessor.new(text: text, source_id: source.id).call
-    source.reload
-
-    render json: SourceBlueprint.render_as_hash(source, view: :with_terms), status: :ok
-  rescue ActiveRecord::RecordInvalid => e
-    render json: { errors: e.record.errors.full_messages }, status: :unprocessable_content
   end
 
   private
 
-  def source_params
-    params.require(:source).permit(:title, :is_public)
+  def read_source
+    no_store
+    @source = Source.find(params[:id])
+    return yield if source_owner?
+
+    @source.with_lock('FOR SHARE') do
+      @source.is_public? ? yield : head(:forbidden)
+    end
   end
 
-  def source_text_param
-    params.require(:source).permit(:text)[:text].to_s
+  def source_owner?
+    @source.user_id == current_user.id
+  end
+
+  def owner_source_details
+    progress = SourceLearningProgress.for(@source, current_user)
+    SourceBlueprint.render_as_hash(@source, terms_count: progress.fetch(:terms_count)).merge(
+      progress,
+      reset_progress_snapshot: RecallSnapshot.issue(source: @source, channel: 'source_reset')
+    )
   end
 
   def update_params

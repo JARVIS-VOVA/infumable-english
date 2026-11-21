@@ -16,7 +16,7 @@ class PushNotificationSender
     error = nil
     subscription.with_lock do
       return unless subscription.enabled?
-      return if term && term.user_id != subscription.user_id
+      return if term && term.source&.user_id != subscription.user_id
 
       begin
         deliver(title: title, body: body, url: url, tag: tag, term: term, actions: actions)
@@ -27,6 +27,8 @@ class PushNotificationSender
     end
 
     raise DeliveryError, error.message if error
+
+    true
   end
 
   private

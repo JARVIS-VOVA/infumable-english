@@ -3,28 +3,66 @@
 require 'rails_helper'
 
 RSpec.describe HourlyTermPushJob, type: :job do
+  include ActiveJob::TestHelper
   include ActiveSupport::Testing::TimeHelpers
 
   describe '#perform' do
     let(:user) { create(:user, notification_allowed_start_hour: 0, notification_allowed_end_hour: 0) }
     let(:source) { Source.create!(user: user, title: 'Words') }
-    let(:term) { Term.create!(user: user, source: source, phrase: 'hello') }
+    let(:term) { source.terms.create!(phrase: 'hello', meaning: 'привіт') }
 
-    it 'continues sending after a network failure on one device' do
+    around do |example|
+      original_adapter = ActiveJob::Base.queue_adapter
+      ActiveJob::Base.queue_adapter = :test
+      example.run
+    ensure
+      ActiveJob::Base.queue_adapter = original_adapter
+    end
+
+    before do
+      allow(WebPushConfig).to receive(:vapid).and_return({})
+      allow(WebPush).to receive(:payload_send)
+    end
+
+    it 'retries only the failed device with the original snapshot in the next hour', :aggregate_failures do
       first_subscription = create(:push_subscription, user: user)
       second_subscription = create(:push_subscription, user: user)
       term
-      allow(WebPushConfig).to receive(:vapid).and_return({})
-      calls = 0
-      allow(WebPush).to receive(:payload_send) do
-        calls += 1
-        raise Net::ReadTimeout, 'timeout' if calls == 1
+      allow(TermNotificationPayload).to receive(:for).and_call_original
+      fail_first = true
+      allow(WebPush).to receive(:payload_send) do |endpoint:, **|
+        next unless endpoint == first_subscription.endpoint && fail_first
+
+        fail_first = false
+        raise Net::ReadTimeout, 'timeout'
       end
 
-      described_class.perform_now
+      start = Time.utc(2026, 7, 22, 12, 59, 25)
+      travel_to(start)
+      perform_enqueued_jobs(at: Time.current) { described_class.perform_now }
+      slot = ScheduledTermPush.find_by!(user: user)
 
       expect(first_subscription.reload.last_delivery_status).to eq('failed')
       expect(second_subscription.reload.last_delivery_status).to eq('sent')
+      expect(slot.devices.find_by!(push_subscription: first_subscription).sent_at).to be_nil
+      expect(slot.devices.find_by!(push_subscription: second_subscription).sent_at).to eq(start)
+      expect(term.reload.last_notified_at).to eq(start)
+      expect(enqueued_jobs.size).to eq(1)
+
+      travel 2.minutes
+      perform_enqueued_jobs(at: Time.current)
+
+      expect(first_subscription.reload.last_delivery_status).to eq('sent')
+      expect(first_subscription.push_notification_deliveries.order(:id).pluck(:status)).to eq(%w[failed sent])
+      expect(second_subscription.push_notification_deliveries.pluck(:status)).to eq(['sent'])
+      expect(TermNotificationPayload).to have_received(:for).with(
+        term, snapshot: slot.snapshot, subscription: first_subscription
+      ).twice
+      expect(TermNotificationPayload).to have_received(:for).with(
+        term, snapshot: slot.snapshot, subscription: second_subscription
+      ).once
+      expect(ScheduledTermPush.where(user: user).pluck(:slot_at)).to eq([start.beginning_of_hour])
+      expect(term.reload.last_notified_at).to eq(Time.current)
     end
 
     it 'continues after a real encryption failure on a legacy subscription' do
@@ -32,12 +70,11 @@ RSpec.describe HourlyTermPushJob, type: :job do
       broken.update_column(:p256dh, 'invalid*base64')
       healthy = create(:push_subscription, user: user)
       term
-      allow(WebPushConfig).to receive(:vapid).and_return({})
       allow(WebPush).to receive(:payload_send).and_wrap_original do |original, **options|
         original.call(**options) if options[:endpoint] == broken.endpoint
       end
 
-      described_class.perform_now(user.id)
+      perform_enqueued_jobs(at: Time.current) { described_class.perform_now(user.id) }
 
       expect(broken.reload.last_delivery_status).to eq('failed')
       expect(healthy.reload.last_delivery_status).to eq('sent')
@@ -49,57 +86,336 @@ RSpec.describe HourlyTermPushJob, type: :job do
       create(:push_subscription, user: disabled_user)
       quiet_user = create(:user, notification_allowed_start_hour: 9, notification_allowed_end_hour: 10)
       create(:push_subscription, user: quiet_user)
-      allow(PushNotificationSender).to receive(:new)
 
-      travel_to(Time.utc(2026, 1, 15, 12)) { described_class.perform_now }
+      travel_to(Time.utc(2026, 1, 15, 12)) do
+        described_class.perform_now
+        described_class.perform_now(user.id)
+      end
 
-      expect(PushNotificationSender).not_to have_received(:new)
+      expect(enqueued_jobs).to be_empty
+      expect(ScheduledTermPush).not_to exist
     end
 
     it 'does not send for a user without terms' do
       create(:push_subscription, user: user)
-      allow(PushNotificationSender).to receive(:new)
 
       described_class.perform_now(user.id)
 
-      expect(PushNotificationSender).not_to have_received(:new)
+      expect(enqueued_jobs).to be_empty
+      expect(ScheduledTermPush).not_to exist
     end
 
-    it 'sends a random term notification to each subscribed device' do
-      user = create(:user)
-      source = Source.create!(user: user, title: 'Source')
-      first_term = Term.create!(user: user, source: source, phrase: 'hello', meaning: 'привіт')
-      second_term = Term.create!(user: user, source: source, phrase: 'bye', meaning: 'бувай')
-      first_subscription = user.push_subscriptions.create!(
-        endpoint: 'https://fcm.googleapis.com/fcm/send/first-subscription',
-        p256dh: attributes_for(:push_subscription)[:p256dh],
-        auth: attributes_for(:push_subscription)[:auth],
-        enabled: true,
-        last_seen_at: Time.current
-      )
-      second_subscription = user.push_subscriptions.create!(
-        endpoint: 'https://fcm.googleapis.com/fcm/send/second-subscription',
-        p256dh: attributes_for(:push_subscription)[:p256dh],
-        auth: attributes_for(:push_subscription)[:auth],
-        enabled: true,
-        last_seen_at: Time.current
-      )
-      first_sender = instance_double(PushNotificationSender)
-      second_sender = instance_double(PushNotificationSender)
-      job = described_class.new
+    it 'chooses one term per slot and does not resend on duplicate dispatch or delivery', :aggregate_failures do
+      first_subscription = create(:push_subscription, user: user)
+      second_subscription = create(:push_subscription, user: user)
+      second_term = source.terms.create!(phrase: 'bye', meaning: 'бувай')
+      job = described_class.new(user.id)
+      allow(job).to receive(:random_term_for).with(user).and_return(term, second_term)
 
-      allow(job).to receive(:random_term_for).with(user).and_return(first_term, second_term)
-      allow(PushNotificationSender).to receive(:new).with(first_subscription).and_return(first_sender)
-      allow(PushNotificationSender).to receive(:new).with(second_subscription).and_return(second_sender)
-      allow(first_sender).to receive(:call)
-      allow(second_sender).to receive(:call)
+      job.perform_now
+      slot = ScheduledTermPush.find_by!(user: user)
+      job.perform_now
+      perform_enqueued_jobs
+      job.perform_now
 
-      travel_to(Time.zone.parse('2026-07-22 12:00:00 UTC')) do
-        job.perform(user.id)
+      expect(job).to have_received(:random_term_for).once
+      expect(slot).to have_attributes(term: term, presentation_id: RecallSnapshot.read(slot.snapshot).presentation_id)
+      expect(first_subscription.push_notification_deliveries.pluck(:term_id)).to eq([term.id])
+      expect(second_subscription.push_notification_deliveries.pluck(:term_id)).to eq([term.id])
+      expect(enqueued_jobs).to be_empty
+
+      travel 1.hour
+      perform_enqueued_jobs { job.perform_now }
+
+      expect(ScheduledTermPush.where(user: user).order(:slot_at).pluck(:term_id)).to eq([term.id, second_term.id])
+      expect(WebPush).to have_received(:payload_send).exactly(4).times
+    end
+
+    it 'skips dispatch jobs queued for a past hour' do
+      create(:push_subscription, user: user)
+      term
+      job = described_class.new(user.id)
+      job.enqueued_at = 1.hour.ago
+
+      job.perform_now
+
+      expect(enqueued_jobs).to be_empty
+      expect(ScheduledTermPush).not_to exist
+    end
+
+    it 'uses the recurring run time to skip an undecided old slot and select independently for the current slot',
+       :aggregate_failures do
+      subscription = create(:push_subscription, user: user)
+      term
+      current_hour = Time.utc(2026, 7, 22, 19)
+      travel_to(current_hour)
+      missed_job = enqueue_hourly_slot(current_hour - 1.hour)
+      current_job = enqueue_hourly_slot(current_hour)
+
+      expect(missed_job.scheduled_at).to eq(current_job.scheduled_at)
+      perform_queued_slot(missed_job)
+      expect(ScheduledTermPush.where(user: user)).to be_empty
+      expect(enqueued_jobs).to be_empty
+
+      perform_queued_slot(current_job)
+      perform_enqueued_jobs
+
+      expect(ScheduledTermPush.where(user: user).sole).to have_attributes(slot_at: current_hour, term: term)
+      expect(subscription.push_notification_deliveries.pluck(:term_id)).to eq([term.id])
+    end
+
+    it 'recovers pending devices for a decided recurring slot without resampling during quiet hours',
+       :aggregate_failures do
+      user.update!(notification_allowed_start_hour: 18, notification_allowed_end_hour: 20)
+      first_subscription = create(:push_subscription, user: user)
+      second_subscription = create(:push_subscription, user: user)
+      term
+      start = Time.utc(2026, 7, 22, 18)
+      travel_to(start)
+      dispatch = enqueue_hourly_slot(start)
+      perform_queued_slot(dispatch)
+      slot = ScheduledTermPush.where(user: user).sole
+      ScheduledTermPushDeliveryJob.perform_now(slot.devices.find_by!(push_subscription: first_subscription).id)
+      clear_enqueued_jobs
+
+      replacement = source.terms.create!(phrase: 'bye')
+      term.update!(learnt_at: start)
+      travel 1.hour
+      perform_queued_slot(enqueue_hourly_slot(Time.current))
+      perform_enqueued_jobs
+
+      travel 1.hour
+      perform_queued_slot(dispatch)
+      perform_enqueued_jobs
+
+      expect(first_subscription.push_notification_deliveries.order(:id).pluck(:term_id)).to eq([term.id, replacement.id])
+      expect(second_subscription.push_notification_deliveries.order(:id).pluck(:term_id)).to eq([replacement.id, term.id])
+      expect(ScheduledTermPush.where(user: user).order(:slot_at).pluck(:slot_at, :term_id)).to eq(
+        [[start, term.id], [start + 1.hour, replacement.id]]
+      )
+    end
+
+    it 'completes an already-selected first delivery during quiet hours in the account time zone' do
+      user.update!(notification_time_zone: 'Asia/Tokyo', notification_allowed_start_hour: 21,
+                   notification_allowed_end_hour: 22)
+      create(:push_subscription, user: user)
+      term
+      travel_to(Time.utc(2026, 7, 22, 12, 59, 25))
+      described_class.perform_now(user.id)
+
+      travel 2.minutes
+      perform_enqueued_jobs(at: Time.current)
+
+      expect(user.notifications_allowed_now?).to be(false)
+      expect(ScheduledTermPush.where(user: user).sole.devices.sole.sent_at).to eq(Time.current)
+      expect(term.reload.last_notified_at).to eq(Time.current)
+    end
+
+    it 'honors the saved cooldown and retry budget after a long queue delay', :aggregate_failures do
+      user.update!(notification_allowed_start_hour: 12, notification_allowed_end_hour: 13)
+      subscription = create(:push_subscription, user: user)
+      term
+      allow(WebPush).to receive(:payload_send).and_raise(Net::ReadTimeout)
+      travel_to(Time.utc(2026, 7, 22, 12, 1))
+      perform_enqueued_jobs(at: Time.current) { described_class.perform_now(user.id) }
+      device = ScheduledTermPush.where(user: user).sole.devices.sole
+
+      travel 5.hours
+      perform_enqueued_jobs(at: Time.current)
+      ScheduledTermPushDeliveryJob.perform_now(device.id)
+
+      expect(WebPush).to have_received(:payload_send).twice
+      expect(device.reload).to have_attributes(attempts_count: 2, next_attempt_at: 1.minute.from_now, sent_at: nil)
+
+      allow(WebPush).to receive(:payload_send).and_return(nil)
+      travel 1.minute
+      perform_enqueued_jobs(at: Time.current)
+
+      expect(subscription.push_notification_deliveries.order(:id).pluck(:status)).to eq(%w[failed failed sent])
+      expect(device.reload).to have_attributes(attempts_count: 3, next_attempt_at: nil, sent_at: Time.current)
+      expect(term.reload.last_notified_at).to eq(Time.current)
+    end
+
+    it 'keeps the device cooldown through a same-slot dispatch replay' do
+      create(:push_subscription, user: user)
+      term
+      allow(WebPush).to receive(:payload_send).and_raise(Net::ReadTimeout)
+      travel_to(Time.utc(2026, 7, 22, 12, 1))
+      perform_enqueued_jobs(at: Time.current) { described_class.perform_now(user.id) }
+      device = ScheduledTermPush.where(user: user).sole.devices.sole
+
+      described_class.perform_now(user.id)
+      ScheduledTermPushDeliveryJob.perform_now(device.id)
+      perform_enqueued_jobs(at: Time.current)
+
+      expect(WebPush).to have_received(:payload_send).once
+      expect(device.reload).to have_attributes(attempts_count: 1, next_attempt_at: 1.minute.from_now, sent_at: nil)
+
+      travel 1.minute
+      perform_enqueued_jobs(at: Time.current)
+
+      expect(WebPush).to have_received(:payload_send).twice
+    end
+
+    it 'caps persisted delivery attempts across multiple overlapping dispatches', :aggregate_failures do
+      subscription = create(:push_subscription, user: user)
+      term
+      allow(WebPush).to receive(:payload_send).and_raise(Net::ReadTimeout)
+      travel_to(Time.utc(2026, 7, 22, 12, 1))
+      perform_enqueued_jobs(at: Time.current) { described_class.perform_now(user.id) }
+      device = ScheduledTermPush.where(user: user).sole.devices.sole
+
+      2.times do
+        2.times { described_class.perform_now(user.id) }
+        travel 1.minute
+        perform_enqueued_jobs(at: Time.current)
       end
+      described_class.perform_now(user.id)
+      travel 1.minute
+      expect { perform_enqueued_jobs(at: Time.current) }.to raise_error(PushNotificationSender::DeliveryError)
+      perform_enqueued_jobs(at: Time.current)
+      described_class.perform_now(user.id)
+      ScheduledTermPushDeliveryJob.perform_now(device.id)
 
-      expect(first_sender).to have_received(:call).with(**TermNotificationPayload.for(first_term))
-      expect(second_sender).to have_received(:call).with(**TermNotificationPayload.for(second_term))
+      expect(WebPush).to have_received(:payload_send).exactly(4).times
+      expect(subscription.push_notification_deliveries.pluck(:status)).to eq(['failed'] * 4)
+      expect(device.reload).to have_attributes(attempts_count: 4, next_attempt_at: nil, sent_at: nil)
+      expect(enqueued_jobs).to be_empty
+    end
+
+    it 'handles a user deleted after the dispatch batch was loaded' do
+      users = User.where(id: user.id)
+      loaded_user = users.sole
+      job = described_class.new(user.id)
+      allow(job).to receive(:users_scope).with(user.id, kind_of(Time)).and_return(users)
+      allow(users).to receive(:find_each).and_yield(loaded_user)
+      user.destroy!
+
+      job.perform_now
+
+      expect(enqueued_jobs).to be_empty
+    end
+
+    it 'skips edited cards without choosing a replacement for the slot' do
+      create(:push_subscription, user: user)
+      term
+      source.terms.create!(phrase: 'bye')
+      job = described_class.new(user.id)
+      allow(job).to receive(:random_term_for).with(user).and_return(term)
+      job.perform_now
+
+      term.update_card({ phrase: 'hello there' })
+      perform_enqueued_jobs
+      perform_enqueued_jobs { job.perform_now }
+
+      expect(job).to have_received(:random_term_for).once
+      expect(WebPush).not_to have_received(:payload_send)
+      expect(term.reload.last_notified_at).to be_nil
+    end
+
+    it 'preserves the slot after a card is deleted' do
+      create(:push_subscription, user: user)
+      term
+      described_class.perform_now(user.id)
+      slot = ScheduledTermPush.find_by!(user: user)
+      source.terms.create!(phrase: 'bye')
+
+      term.destroy!
+      perform_enqueued_jobs
+      perform_enqueued_jobs { described_class.perform_now(user.id) }
+
+      expect(slot.reload.term_id).to be_nil
+      expect(ScheduledTermPush.where(user: user).sole).to eq(slot)
+      expect(WebPush).not_to have_received(:payload_send)
+    end
+
+    it 'skips devices whose subscription disappeared, was disabled, changed revision or moved', :aggregate_failures do
+      removed = create(:push_subscription, user: user)
+      disabled = create(:push_subscription, user: user)
+      changed = create(:push_subscription, user: user)
+      moved = create(:push_subscription, user: user)
+      unchanged = create(:push_subscription, user: user)
+      term
+      described_class.perform_now(user.id)
+
+      removed.destroy!
+      disabled.update!(enabled: false)
+      changed.update!(review_revision: changed.review_revision + 1)
+      moved.update!(user: create(:user))
+      create(:push_subscription, user: user)
+      perform_enqueued_jobs
+      perform_enqueued_jobs { described_class.perform_now(user.id) }
+
+      expect(WebPush).to have_received(:payload_send).once.with(hash_including(endpoint: unchanged.endpoint))
+      expect(PushNotificationDelivery.where(user: user).pluck(:push_subscription_id)).to eq([unchanged.id])
+    end
+
+    it 'stops a decided delivery if account notifications were switched off' do
+      create(:push_subscription, user: user)
+      term
+      described_class.perform_now(user.id)
+
+      user.update!(notifications_enabled: false)
+      perform_enqueued_jobs
+
+      expect(WebPush).not_to have_received(:payload_send)
+      expect(term.reload.last_notified_at).to be_nil
+    end
+
+    it 'does not mark a card as shown when no device accepts the message' do
+      subscription = create(:push_subscription, user: user)
+      term
+      allow(WebPush).to receive(:payload_send).and_raise(Net::ReadTimeout)
+
+      perform_enqueued_jobs(at: Time.current) { described_class.perform_now(user.id) }
+
+      expect(term.reload).to have_attributes(last_notified_at: nil, last_reviewed_at: nil, learning_score: 0)
+      expect(subscription.push_notification_deliveries.pluck(:status)).to eq(['failed'])
+    end
+
+    def enqueue_hourly_slot(slot_at)
+      allow(described_class).to receive(:queue_adapter_name).and_return('solid_queue')
+      task = SolidQueue::RecurringTask.from_configuration(
+        'send_hourly_term_notifications', class: described_class.name, schedule: 'every hour'
+      )
+      job = task.enqueue(at: slot_at)
+      SolidQueue::Job.find(job.provider_job_id)
+    end
+
+    def perform_queued_slot(job)
+      ActiveJob::Base.execute(job.arguments.merge('provider_job_id' => job.id))
+    end
+  end
+
+  context 'with overlapping dispatch jobs' do
+    self.use_transactional_tests = false
+
+    it 'persists one selection and identical jobs for the same account and slot' do
+      user = create(:user, notification_allowed_start_hour: 0, notification_allowed_end_hour: 0)
+      source = user.sources.create!(title: 'Words')
+      source.terms.create!(phrase: 'hello')
+      source.terms.create!(phrase: 'bye')
+      create(:push_subscription, user: user)
+      allow(ScheduledTermPushDeliveryJob).to receive(:enqueue_device)
+      travel_to(Time.utc(2026, 7, 22, 12))
+
+      ready = Queue.new
+      start = Queue.new
+      workers = Array.new(2) do
+        Thread.new do
+          ready << true
+          start.pop
+          ScheduledTermPush.connection_pool.with_connection { described_class.perform_now(user.id) }
+        end
+      end
+      2.times { ready.pop }
+      2.times { start << true }
+      workers.each(&:value)
+
+      slot = ScheduledTermPush.where(user: user).sole
+      expect(ScheduledTermPushDeliveryJob).to have_received(:enqueue_device).with(slot.devices.sole).twice
+    ensure
+      user&.destroy!
     end
   end
 
@@ -109,24 +425,35 @@ RSpec.describe HourlyTermPushJob, type: :job do
     let(:job) { described_class.new }
 
     it 'prefers unlearnt terms even when learnt terms have higher priority' do
-      unlearnt = Term.create!(user: user, source: source, phrase: 'new', priority: 1)
-      Term.create!(user: user, source: source, phrase: 'known', priority: 100, learnt: true)
+      unlearnt = source.terms.create!(phrase: 'new', priority: 1)
+      source.terms.create!(phrase: 'known', priority: 100, learnt_at: 1.day.ago)
 
       expect(job.send(:random_term_for, user)).to eq(unlearnt)
     end
 
     it 'falls back to learnt terms if all terms are learnt' do
-      learnt = Term.create!(user: user, source: source, phrase: 'known', learnt: true)
+      learnt = source.terms.create!(phrase: 'known', learnt_at: 1.day.ago)
 
       expect(job.send(:random_term_for, user)).to eq(learnt)
     end
 
     it 'weights high-priority terms without allocating an array for each priority point' do
-      Term.create!(user: user, source: source, phrase: 'low', priority: 1)
-      high = Term.create!(user: user, source: source, phrase: 'high', priority: 2_000_000_000)
+      source.terms.create!(phrase: 'low', priority: 1)
+      high = source.terms.create!(phrase: 'high', priority: 2_000_000_000)
       allow(job).to receive(:rand).and_return(0.5)
 
       expect(job.send(:random_term_for, user)).to eq(high)
+    end
+
+    it 'uses text observations as the weight for an observed term' do
+      legacy = source.terms.create!(phrase: 'legacy', priority: 2)
+      observed = source.terms.create!(phrase: 'often')
+      allow(job).to receive(:rand).and_return(0.5)
+      expect(job.send(:random_term_for, user)).to eq(legacy)
+
+      SourceProcessor.new(text: 'Often often OFTEN', source_id: source.id).call
+
+      expect(job.send(:random_term_for, user)).to eq(observed)
     end
   end
 end

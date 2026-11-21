@@ -22,24 +22,39 @@ RSpec.describe 'api/v1/users', type: :request do
       consumes 'application/json'
       parameter name: :user, in: :body, schema: { '$ref' => '#/components/schemas/new_user' }
 
-      response 201, 'successful user created' do
+      response 201, 'account created and session started' do
         let(:email) { "email_#{SecureRandom.hex(4)}@example.com" }
         let(:username) { "username_#{SecureRandom.hex(4)}" }
+        let(:password) { 'password' }
         let(:user) do
           {
             user: {
-              email: email,
-              password: 'password',
+              email: " #{email.upcase} ",
+              password: password,
+              password_confirmation: password,
               username: username
             }
           }
         end
 
-        run_test! do |response|
-          expect(response.status).to eq(201)
-          created_user = User.find_by(email: email)
-          expect(created_user).to be_present
-          expect(created_user.username).to eq(username)
+        run_test!(aggregate_failures: true) do
+          created_user = User.find_by!(email: email)
+          expect(created_user).to be_active_for_authentication
+
+          get '/api/v1/current_user', as: :json
+          expect(response).to have_http_status(:ok)
+          expect(json_response).to include(id: created_user.id, email: email, username: username)
+
+          delete '/api/v1/sessions', as: :json
+          expect(response).to have_http_status(:ok)
+          get '/api/v1/current_user', as: :json
+          expect(response).to have_http_status(:unauthorized)
+
+          post '/api/v1/sessions', params: { session: { email: email, password: password } }, as: :json
+          expect(response).to have_http_status(:ok)
+          get '/api/v1/current_user', as: :json
+          expect(response).to have_http_status(:ok)
+          expect(json_response[:id]).to eq(created_user.id)
         end
       end
 

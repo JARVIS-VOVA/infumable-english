@@ -1,0 +1,231 @@
+# frozen_string_literal: true
+
+RSpec.describe 'Published dictionaries', type: :request do
+  let(:author) { create(:user, password: 'password123') }
+  let(:reader) { create(:user, password: 'password123') }
+  let(:source) { Source.create!(user: author, title: 'Shared dictionary', is_public: true, target_language: 'uk') }
+  let(:source_path) { "/api/v1/sources/#{source.id}" }
+
+  it 'returns the same cards to both accounts with learning fields only for the author', :aggregate_failures do
+    learnt_at = Time.utc(2026, 11, 18, 10)
+    learnt = source.terms.create!(phrase: 'bank', meaning: 'банк', priority: 7,
+                                 learnt_at: learnt_at)
+    unlearnt = source.terms.create!(phrase: 'bank', meaning: 'берег', priority: 7)
+    SourceProcessor.new(text: 'bank BANK', source_id: source.id).call
+
+    author_session = signed_in_session(author)
+    author_session.get source_path
+
+    expect(author_session.response).to have_http_status(:ok)
+    expect(author_session.response.headers['Cache-Control']).to include('no-store')
+    author_details = json_response(author_session.response)
+    expect(author_details).to include(terms_count: 2, learnt_count: 1, unlearnt_count: 1)
+    expect(author_details).not_to have_key(:terms)
+
+    author_session.get "#{source_path}/terms"
+    expect(author_session.response.headers['Cache-Control']).to include('no-store')
+    expect(json_response(author_session.response)[:data]).to match([
+      a_hash_including(id: learnt.id, learnt: true, learnt_at: learnt_at.as_json, content_version: 0, observed_frequency: 2),
+      a_hash_including(id: unlearnt.id, learnt: false, learnt_at: nil, content_version: 0, observed_frequency: 2)
+    ])
+
+    reader_session = signed_in_session(reader)
+    reader_session.get source_path
+    response = reader_session.response
+
+    expect(response).to have_http_status(:ok)
+    expect(response.headers['Cache-Control']).to include('no-store')
+    expect(json_response(response)).to include(terms_count: 2)
+    expect(json_response(response).keys & %i[terms learnt_count unlearnt_count]).to be_empty
+
+    reader_session.get "#{source_path}/terms"
+    expect(reader_session.response).to have_http_status(:ok)
+    expect(reader_session.response.headers['Cache-Control']).to include('no-store')
+    public_page = json_response(reader_session.response)
+    expect(public_page).to include(
+      data: [
+        { id: learnt.id, phrase: 'bank', meaning: 'банк', priority: 7, source_id: source.id, observed_frequency: 2 },
+        { id: unlearnt.id, phrase: 'bank', meaning: 'берег', priority: 7, source_id: source.id, observed_frequency: 2 }
+      ],
+      meta: { current_page: 1, next_page: nil, prev_page: nil, total_pages: 1, total_count: 2, per_page: 10 }
+    )
+
+    %w[true false].each do |learnt_filter|
+      reader_session.get "#{source_path}/terms", params: { learnt: learnt_filter }
+      expect(json_response(reader_session.response)).to eq(public_page)
+    end
+  end
+
+  it 'paginates a published dictionary on the server for a reader', :aggregate_failures do
+    cards = Array.new(23) { |index| source.terms.create!(phrase: format('word %02d', index)) }
+    reader_session = signed_in_session(reader)
+
+    cards.each_slice(10).with_index(1) do |page_cards, page|
+      reader_session.get "#{source_path}/terms", params: { page:, per_page: 100, limit: 100 }
+
+      expect(reader_session.response).to have_http_status(:ok)
+      result = json_response(reader_session.response)
+      expect(result[:data].pluck(:id)).to eq(page_cards.map(&:id))
+      expect(result[:meta]).to include(current_page: page, total_pages: 3, total_count: 23, per_page: 10)
+    end
+  end
+
+  it 'allows the author to view a private dictionary and denies the reader access and copies', :aggregate_failures do
+    source.update!(is_public: false)
+    author_session = signed_in_session(author)
+    author_session.get source_path
+    expect(author_session.response).to have_http_status(:ok)
+    author_session.get "#{source_path}/terms"
+    expect(author_session.response).to have_http_status(:ok)
+    author_session.post "#{source_path}/clone", as: :json
+    expect(author_session.response).to have_http_status(:created)
+    expect(json_response(author_session.response)).to include(user_id: author.id, is_public: false)
+
+    reader_session = signed_in_session(reader)
+    reader_session.get source_path
+    expect(reader_session.response).to have_http_status(:forbidden)
+    reader_session.get "#{source_path}/terms"
+    expect(reader_session.response).to have_http_status(:forbidden)
+
+    reader_session.post "#{source_path}/clone", as: :json
+    expect(reader_session.response).to have_http_status(:forbidden)
+  end
+
+  { details: '', terms: '/terms', copy: '/clone' }.each do |operation, suffix|
+    it "denies #{operation} when access is withdrawn after the first source read" do
+      author_session = signed_in_session(author)
+      reader_session = signed_in_session(reader)
+      path = source_path
+
+      make_private_after_first_source_read(author_session, path) do
+        if operation == :copy
+          reader_session.post "#{path}#{suffix}", as: :json
+        else
+          reader_session.get "#{path}#{suffix}"
+        end
+      end
+
+      expect(reader_session.response).to have_http_status(:forbidden)
+      expect(reader_session.response.body).to be_empty
+      expect(reader.sources).to be_empty
+    end
+  end
+
+  it 'keeps direct access, editing, and practice restricted to the author' do
+    term = source.terms.create!(phrase: 'bank', meaning: 'банк', learnt_at: 1.day.ago)
+    term_path = "/api/v1/terms/#{term.id}"
+    reader_session = signed_in_session(reader)
+
+    aggregate_failures do
+      reader_session.get term_path
+      expect(reader_session.response).to have_http_status(:not_found)
+
+      reader_session.patch term_path, params: { term: { learnt: false } }, as: :json
+      expect(reader_session.response).to have_http_status(:not_found)
+
+      reader_session.delete term_path
+      expect(reader_session.response).to have_http_status(:not_found)
+
+      reader_session.post '/api/v1/terms', params: { term: { source_id: source.id, phrase: 'new card' } }, as: :json
+      expect(reader_session.response).to have_http_status(:forbidden)
+
+      reader_session.get '/api/v1/terms', params: { source_id: source.id }
+      expect(json_response(reader_session.response)[:data]).to be_empty
+
+      reader_session.get '/api/v1/terms/practice', params: { source_id: source.id }
+      expect(reader_session.response).to have_http_status(:not_found)
+
+      reader_session.patch source_path, params: { source: { title: 'Changed' } }, as: :json
+      expect(reader_session.response).to have_http_status(:not_found)
+
+      reader_session.post '/api/v1/text_imports',
+                          params: { source_id: source.id, frequencies: [{ key: 'new', occurrences: 1 }] }, as: :json
+      expect(reader_session.response).to have_http_status(:not_found)
+
+      reader_session.delete source_path
+      expect(reader_session.response).to have_http_status(:not_found)
+    end
+  end
+
+  it 'gives the reader an independent private copy with their own initial learning status', :aggregate_failures do
+    original = source.terms.create!(phrase: 'Don’t', meaning: 'не роби', priority: 8)
+    source.terms.create!(phrase: 'bank', meaning: 'банк', priority: 3,
+                         learnt_at: Time.utc(2026, 11, 18))
+    SourceProcessor.new(text: "DON’T don't hidden", source_id: source.id).call
+    source.terms.find_by!(phrase: 'Hidden').destroy!
+    known_source = Source.create!(user: reader, title: 'Existing dictionary')
+    known_source.terms.create!(phrase: "don't", meaning: 'не роби', learnt_at: 1.day.ago)
+    reader_session = signed_in_session(reader)
+
+    reader_session.post "#{source_path}/clone", as: :json
+
+    expect(reader_session.response).to have_http_status(:created)
+    copy = json_response(reader_session.response)
+    expect(copy).to include(user_id: reader.id, is_public: false, target_language: 'uk')
+    expect(copy[:terms]).to match([
+      a_hash_including(phrase: 'Don’t', meaning: 'не роби', observed_frequency: 2, learnt: true,
+                       learnt_at: be_present, learning_score: 3, success_count: 0),
+      a_hash_including(phrase: 'bank', meaning: 'банк', observed_frequency: nil, learnt: false, learnt_at: nil)
+    ])
+
+    copied_id = copy[:terms].first.fetch(:id)
+    reader_session.patch "/api/v1/terms/#{copied_id}", params: { term: { meaning: 'заборона' } }, as: :json
+    expect(reader_session.response).to have_http_status(:accepted)
+    expect(original.reload).to have_attributes(meaning: 'не роби', learnt: false)
+
+    author_session = signed_in_session(author)
+    import_counts(author_session, source.id, { "don't" => 1 })
+    author_session.get "#{source_path}/terms"
+    expect(json_response(author_session.response)[:data].find { |term| term[:id] == original.id })
+      .to include(observed_frequency: 3)
+    reader_session.get "/api/v1/terms/#{copied_id}"
+    expect(json_response(reader_session.response)).to include(observed_frequency: 2)
+
+    copied_source_id = copy.fetch(:id)
+    import_counts(reader_session, copied_source_id, { "don't" => 1 })
+    reader_session.get "/api/v1/terms/#{copied_id}"
+    expect(json_response(reader_session.response)).to include(id: copied_id, observed_frequency: 3)
+    expect(original.reload.observed_frequency).to eq(3)
+
+    reader_session.post '/api/v1/terms', params: { term: { phrase: 'Hidden', source_id: copied_source_id } }, as: :json
+    expect(json_response(reader_session.response).first).to include(observed_frequency: nil)
+
+    author_session.get "/api/v1/sources/#{copy.fetch(:id)}"
+    expect(author_session.response).to have_http_status(:forbidden)
+  end
+
+  def signed_in_session(user)
+    open_session do |session|
+      session.host! 'api.example.test'
+      session.https!
+      session.post '/api/v1/sessions', params: { session: { email: user.email, password: user.password } }, as: :json
+    end
+  end
+
+  def import_counts(session, source_id, counts)
+    frequencies = counts.map { |key, occurrences| { key:, occurrences: } }
+    session.post '/api/v1/text_imports', params: { source_id:, frequencies: }, as: :json
+    path = "/api/v1/text_imports/#{json_response(session.response).fetch(:id)}/confirm"
+    session.post path, params: { selected_keys: counts.keys }, as: :json
+    expect(session.response).to have_http_status(:ok)
+  end
+
+  def make_private_after_first_source_read(author_session, path)
+    withdrawn = false
+    subscriber = lambda do |*_args, payload|
+      next if withdrawn || !payload[:sql].start_with?('SELECT "sources".* FROM "sources" WHERE "sources"."id" =')
+
+      withdrawn = true
+      author_session.patch path, params: { source: { is_public: false } }, as: :json
+      expect(author_session.response).to have_http_status(:accepted)
+      import_counts(author_session, source.id, { 'confidential' => 2 })
+      author_session.get "#{path}/terms"
+      expect(json_response(author_session.response)[:data]).to match([
+        a_hash_including(phrase: 'Confidential', observed_frequency: 2)
+      ])
+    end
+
+    ActiveSupport::Notifications.subscribed(subscriber, 'sql.active_record') { yield }
+    expect(withdrawn).to be(true)
+  end
+end

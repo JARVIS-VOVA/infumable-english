@@ -1,58 +1,108 @@
 import { StrictMode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, useLocation } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, expect, it, vi } from 'vitest'
 import api from 'src/lib/axios'
+import { getCurrentPushSubscription } from 'src/features/notifications/api/pushNotifications'
 import { TermsList } from './TermsList'
 
-vi.mock('src/lib/axios', () => ({ default: { get: vi.fn(), patch: vi.fn(), delete: vi.fn() } }))
+vi.mock('src/lib/axios', () => ({ default: { get: vi.fn(), patch: vi.fn(), post: vi.fn(), delete: vi.fn() } }))
+vi.mock('src/features/notifications/api/pushNotifications', () => ({ getCurrentPushSubscription: vi.fn() }))
 
-const term = { id: 7, phrase: 'hello', meaning: 'привіт', priority: 1, learnt: false }
-const LocationProbe = () => <output data-testid="location">{useLocation().search}</output>
+const term = { id: 7, phrase: 'hello', meaning: 'привіт', learnt: false, learningScore: 0, learningThreshold: 3 }
+const presentationId = 'b3d292cd-79fe-422f-9300-46bc5131ec4d'
+const reviewPath = `/terms?term_id=7&push_review=${presentationId}`
+const subscription = { endpoint: 'https://fcm.example/device', keys: { p256dh: 'public-key', auth: 'secret' } }
 
-const renderTerms = () => {
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.mocked(api.get).mockResolvedValue({ data: term })
+  vi.mocked(getCurrentPushSubscription).mockResolvedValue({
+    endpoint: subscription.endpoint,
+    expirationTime: null,
+    options: { userVisibleOnly: true, applicationServerKey: null },
+    getKey: vi.fn(),
+    unsubscribe: vi.fn(),
+    toJSON: () => subscription,
+  })
+})
+
+function renderTerms(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   return render(
     <StrictMode>
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={['/terms?mark_learnt_term_id=7']}>
+        <MemoryRouter initialEntries={[path]}>
           <TermsList />
-          <LocationProbe />
         </MemoryRouter>
       </QueryClientProvider>
-    </StrictMode>
+    </StrictMode>,
   )
 }
 
-beforeEach(() => {
-  vi.clearAllMocks()
-  vi.mocked(api.get).mockImplementation(async (url) => ({
-    data: url === '/api/v1/terms/7' ? term : { data: [term], meta: { totalPages: 1, totalCount: 1, currentPage: 1 } },
-  }))
+it.each(['/terms?mark_learnt_term_id=7', '/terms?term_id=7'])('opens and reloads %s without recording a review', async (path) => {
+  const page = renderTerms(path)
+
+  await screen.findByRole('heading', { name: 'hello' })
+  page.unmount()
+  renderTerms(path)
+  await screen.findByRole('heading', { name: 'hello' })
+  expect(api.get).toHaveBeenCalledWith('/api/v1/terms/7', expect.anything())
+  expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
+  expect(api.patch).not.toHaveBeenCalled()
+  expect(api.post).not.toHaveBeenCalled()
 })
 
-describe('notification Know it action', () => {
-  it('stops after a failed request and retries only when asked', async () => {
-    vi.mocked(api.patch).mockRejectedValue(new Error('offline'))
-    renderTerms()
+it('waits for an explicit choice and disables both answers while saving', async () => {
+  let confirmAnswer: () => void = () => undefined
+  vi.mocked(api.post).mockImplementation(() => new Promise((resolve) => {
+    confirmAnswer = () => resolve({ data: { card: { ...term, learningScore: 1 } } })
+  }))
+  renderTerms(reviewPath)
+  const remember = await screen.findByRole<HTMLButtonElement>('button', { name: 'Remember' })
+  const forgot = screen.getByRole<HTMLButtonElement>('button', { name: 'Forgot' })
+  expect(screen.queryByText('привіт')).toBeNull()
+  expect(api.post).not.toHaveBeenCalled()
 
-    const retry = await screen.findByRole('button', { name: 'Retry marking as learnt' })
-    expect(api.patch).toHaveBeenCalledTimes(1)
-    await userEvent.setup().click(retry)
-    await screen.findByRole('button', { name: 'Retry marking as learnt' })
-    expect(api.patch).toHaveBeenCalledTimes(2)
-  })
+  await userEvent.click(remember)
 
-  it('marks the term once and removes the action parameter after success', async () => {
-    vi.mocked(api.patch).mockResolvedValue({ data: { ...term, learnt: true } })
-    renderTerms()
+  expect(remember.disabled).toBe(true)
+  expect(forgot.disabled).toBe(true)
+  await userEvent.click(forgot)
+  expect(api.post).toHaveBeenCalledTimes(1)
+  expect(api.post).toHaveBeenCalledWith(
+    `/api/v1/push_reviews/${presentationId}/answer`, { termId: 7, subscription, answer: 'remember' },
+    expect.objectContaining({ timeout: 8000 }),
+  )
+  act(confirmAnswer)
+  expect((await screen.findByRole('status')).textContent).toBe('Answer saved.')
+  expect(screen.getByText('привіт')).toBeTruthy()
+})
 
-    await screen.findByText('hello')
-    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/api/v1/terms/7', { term: { learnt: true } }))
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('?term_id=7'))
-    expect(api.patch).toHaveBeenCalledTimes(1)
-    expect(screen.queryByRole('button', { name: 'Retry marking as learnt' })).toBeNull()
-  })
+it('shows the review prompt from a legacy definition-only card', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: { ...term, phrase: '' } })
+  renderTerms(reviewPath)
+
+  expect(await screen.findByRole('heading', { name: 'привіт' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Remember' })).toBeTruthy()
+  expect(api.post).not.toHaveBeenCalled()
+})
+
+it.each(['connection lost', 'unexpected response'])('keeps the answer unconfirmed after %s', async (failure) => {
+  if (failure === 'connection lost') {
+    vi.mocked(api.post).mockRejectedValueOnce(new Error(failure))
+  } else {
+    vi.mocked(api.post).mockResolvedValueOnce({ data: '<html>App</html>' })
+  }
+  renderTerms(`${reviewPath}&push_answer=unconfirmed`)
+  const forgot = await screen.findByRole('button', { name: 'Forgot' })
+  expect(screen.getByRole('alert').textContent).toContain('Could not confirm')
+  expect(api.post).not.toHaveBeenCalled()
+
+  await userEvent.click(forgot)
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not confirm')
+  expect(api.post).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('Answer saved.')).toBeNull()
 })
