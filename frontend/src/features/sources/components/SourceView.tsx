@@ -53,7 +53,9 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
   const [termsPage, setTermsPage] = React.useState(1)
   const [termsAccessBlocked, setTermsAccessBlocked] = React.useState(false)
   const isLoading = !isFetchedAfterMount && !error
-  const isOwner = source?.userId === viewerId && source.learntCount !== undefined
+  const learntCount = source?.learntCount
+  const isOwner = source?.userId === viewerId && learntCount !== undefined
+  const learntPercent = isOwner && source.termsCount > 0 ? Math.floor((learntCount * 100) / source.termsCount) : 0
   const isTextImportOpen = activeAddTab === 'analyze'
   const isEditingSource = isOwner && isEditSourceOpen
   const sourceAccessLost = isApiAccessError(error)
@@ -337,12 +339,19 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
               </span>
             </div>
             {isOwner && (
-              <p className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums text-slate-600 dark:text-slate-300">
-                <span>{source.learntCount} / {source.termsCount} learnt</span>
-                {source.learningCount !== undefined && <span>{source.learningCount} learning</span>}
-                {source.newCount !== undefined && <span>{source.newCount} new</span>}
-                {source.reviewTodayCount !== undefined && <span>{source.reviewTodayCount} due by today</span>}
-              </p>
+              <div className="mt-4 space-y-1 text-sm tabular-nums text-slate-600 dark:text-slate-300">
+                <p className="flex flex-wrap gap-x-4 gap-y-1">
+                  <span>{learntCount} / {source.termsCount} learnt</span>
+                  {source.learningCount !== undefined && <span>{source.learningCount} learning</span>}
+                  {source.newCount !== undefined && <span>{source.newCount} not started</span>}
+                  {source.unlearntCount !== undefined && <span>{source.unlearntCount} remaining</span>}
+                  <span>{learntPercent}%</span>
+                </p>
+                <p className="flex flex-wrap gap-x-4 gap-y-1">
+                  {source.reviewTodayCount !== undefined && <span>{source.reviewTodayCount} due by today</span>}
+                  {source.untranslatedCount !== undefined && <span>{source.untranslatedCount} without translation</span>}
+                </p>
+              </div>
             )}
             {isOwner && (
               <div className="flex flex-wrap gap-2 mt-5">
@@ -538,7 +547,7 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
                   aria-pressed={activeTermsTab === 'learnt'}
                   onClick={() => selectTermsTab('learnt')}
                 >
-                  Learnt ({source.learntCount})
+                  Learnt ({learntCount})
                 </Button>
                 <Button
                   size="sm"

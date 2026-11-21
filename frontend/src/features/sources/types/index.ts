@@ -23,13 +23,8 @@ export type Source = {
   terms?: SourceTerm[];
 };
 
-export type SourceDetails = Source & {
+export type SourceDetails = Source & Partial<SourceProgress> & {
   termsCount: number;
-  learntCount?: number;
-  unlearntCount?: number;
-  learningCount?: number;
-  newCount?: number;
-  reviewTodayCount?: number;
   resetProgressSnapshot?: string;
 };
 
@@ -40,6 +35,7 @@ export type SourceProgress = {
   learningCount: number;
   newCount: number;
   reviewTodayCount: number;
+  untranslatedCount: number;
 };
 
 export type CreateSourceDTO = {

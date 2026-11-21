@@ -36,7 +36,9 @@ RSpec.describe 'Published dictionaries', type: :request do
     expect(response).to have_http_status(:ok)
     expect(response.headers['Cache-Control']).to include('no-store')
     expect(json_response(response)).to include(terms_count: 2)
-    expect(json_response(response).keys & %i[terms learnt_count unlearnt_count]).to be_empty
+    private_fields = %i[terms learnt_count unlearnt_count learning_count new_count review_today_count
+                        untranslated_count reset_progress_snapshot]
+    expect(json_response(response).keys & private_fields).to be_empty
 
     reader_session.get "#{source_path}/terms"
     expect(reader_session.response).to have_http_status(:ok)

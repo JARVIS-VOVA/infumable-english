@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 RSpec.describe 'Source terms pagination', type: :request do
+  include ActiveSupport::Testing::TimeHelpers
+
   let(:owner) { create(:user) }
   let(:source) { owner.sources.create!(title: 'My dictionary') }
   let(:source_path) { "/api/v1/sources/#{source.id}" }
@@ -81,7 +83,7 @@ RSpec.describe 'Source terms pagination', type: :request do
 
     get source_path
 
-    expect(json_response).to include(terms_count: 11, learnt_count: 1, unlearnt_count: 10)
+    expect(json_response).to include(terms_count: 11, learnt_count: 1, unlearnt_count: 10, untranslated_count: 11)
 
     get "#{source_path}/terms", params: { page: 2, learnt: false }
 
@@ -99,6 +101,34 @@ RSpec.describe 'Source terms pagination', type: :request do
 
     expect(json_response[:meta]).to include(current_page: 1, total_pages: 1, total_count: 0)
     expect(json_response[:data]).to be_empty
+  end
+
+  it 'reports learning, review and translation counts independently', :aggregate_failures do
+    owner.update!(notification_time_zone: 'America/Los_Angeles')
+    travel_to Time.utc(2026, 11, 18, 23) do
+      learnt = create_term(phrase: 'known', learnt_at: 1.day.ago, next_review_at: 1.hour.ago)
+      learnt.update_columns(learnt: false)
+      create_term(phrase: 'future', meaning: "\u00A0translation\u202F", learnt_at: 1.day.ago,
+                  next_review_at: Time.utc(2026, 11, 19, 8))
+      create_term(phrase: 'started', meaning: 'translation', next_review_at: Time.utc(2026, 11, 19, 7, 59))
+      untouched = create_term(phrase: 'untouched')
+      legacy_meaning = "\u00A0\u202F\t"
+      Term.where(id: untouched.id).update_all(['learnt = TRUE, meaning = ?', legacy_meaning])
+      expect(untouched.reload.meaning).to eq(legacy_meaning)
+
+      get source_path
+
+      expect(response).to have_http_status(:ok)
+      expect(json_response).to include(terms_count: 4, learnt_count: 2, unlearnt_count: 2, learning_count: 1,
+                                       new_count: 1, review_today_count: 2, untranslated_count: 2)
+    end
+  end
+
+  it 'returns zero for all counts in an empty source' do
+    get source_path
+
+    expect(json_response).to include(terms_count: 0, learnt_count: 0, unlearnt_count: 0, learning_count: 0,
+                                     new_count: 0, review_today_count: 0, untranslated_count: 0)
   end
 
   it 'uses the first page for malformed pagination parameters', :aggregate_failures do

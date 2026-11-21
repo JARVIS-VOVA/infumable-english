@@ -184,9 +184,22 @@ beforeEach(() => {
       case '/api/v1/sources': return { data: { data: [source] } }
       case '/api/v1/sources/public': return { data: { data: [source] } }
       case `/api/v1${sourcePath}`: {
+        if (!isOwner) return { data: { ...source, termsCount: terms.length } }
+
         const learntCount = terms.filter((term) => term.learnt).length
-        const progressCounts = isOwner ? { learntCount, unlearntCount: terms.length - learntCount, resetProgressSnapshot: 'reset-snapshot' } : {}
-        return { data: { ...source, termsCount: terms.length, ...progressCounts } }
+        const learningCount = terms.filter((term) => !term.learnt && term.nextReviewAt).length
+        const endOfToday = new Date().setHours(23, 59, 59, 999)
+        return { data: {
+          ...source,
+          termsCount: terms.length,
+          learntCount,
+          unlearntCount: terms.length - learntCount,
+          learningCount,
+          newCount: terms.length - learntCount - learningCount,
+          reviewTodayCount: terms.filter((term) => term.nextReviewAt && Date.parse(term.nextReviewAt) <= endOfToday).length,
+          untranslatedCount: terms.filter((term) => !term.meaning?.trim()).length,
+          resetProgressSnapshot: 'reset-snapshot',
+        } }
       }
       case sourceTermsPath: {
         const { page, learnt } = config?.params ?? {}
@@ -273,13 +286,21 @@ describe('published dictionary', () => {
   it('keeps the learning tabs for the owner and hides progress and edit state from a reader', async () => {
     currentUser = author
     terms = [
-      { id: 1, phrase: 'first card', meaning: 'first definition', sourceId: source.id, learnt: true, contentVersion: 0 },
-      { id: 2, phrase: 'second card', meaning: null, sourceId: source.id, learnt: false, contentVersion: 0 },
+      { id: 1, phrase: 'first card', meaning: null, sourceId: source.id, learnt: true, contentVersion: 0, nextReviewAt: '2020-01-01T12:00:00Z' },
+      { id: 2, phrase: 'second card', meaning: 'second definition', sourceId: source.id, learnt: false, contentVersion: 0, nextReviewAt: '2020-01-01T12:00:00Z' },
+      { id: 3, phrase: 'third card', meaning: 'third definition', sourceId: source.id, learnt: false, contentVersion: 0 },
     ]
     const client = renderSources()
     const actions = userEvent.setup()
 
-    await screen.findByRole('button', { name: 'Unlearned (1)' })
+    await screen.findByRole('button', { name: 'Unlearned (2)' })
+    expect(screen.getByText('1 / 3 learnt')).toBeTruthy()
+    expect(screen.getByText('1 learning')).toBeTruthy()
+    expect(screen.getByText('1 not started')).toBeTruthy()
+    expect(screen.getByText('2 remaining')).toBeTruthy()
+    expect(screen.getByText('33%')).toBeTruthy()
+    expect(screen.getByText('2 due by today')).toBeTruthy()
+    expect(screen.getByText('1 without translation')).toBeTruthy()
     expect(await screen.findByText('second card')).toBeTruthy()
     expect(screen.queryByText('first card')).toBeNull()
     await actions.click(screen.getByRole('button', { name: 'Learnt (1)' }))
@@ -295,7 +316,32 @@ describe('published dictionary', () => {
     expect(screen.getByText('first card')).toBeTruthy()
     expect(screen.queryByLabelText('Phrase')).toBeNull()
     expect(screen.queryByRole('button', { name: /learnt|learn again/i })).toBeNull()
+    expect(screen.queryByText('33%')).toBeNull()
+    expect(screen.queryByText('2 due by today')).toBeNull()
+    expect(screen.queryByText('1 without translation')).toBeNull()
     expect(api.get).toHaveBeenLastCalledWith(sourceTermsPath, expect.objectContaining({ params: { page: 1 } }))
+  })
+
+  it('shows zero progress for an empty source owned by the viewer', async () => {
+    currentUser = author
+    renderSources()
+
+    expect(await screen.findByText('0 / 0 learnt')).toBeTruthy()
+    expect(screen.getByText('0 remaining')).toBeTruthy()
+    expect(screen.getByText('0%')).toBeTruthy()
+  })
+
+  it.each([
+    { total: 200, learnt: 199, percent: 99 },
+    { total: 100, learnt: 29, percent: 29 },
+  ])('shows $percent% for $learnt of $total learnt cards', async ({ total, learnt, percent }) => {
+    currentUser = author
+    terms = numberedTerms(total).map((term, index) => ({ ...term, learnt: index < learnt }))
+    renderSources()
+
+    expect(await screen.findByText(`${learnt} / ${total} learnt`)).toBeTruthy()
+    expect(screen.getByText(`${total - learnt} remaining`)).toBeTruthy()
+    expect(screen.getByText(`${percent}%`)).toBeTruthy()
   })
 
   it('keeps an untranslated card available for three separate Already know actions', async () => {
@@ -319,6 +365,10 @@ describe('published dictionary', () => {
     }
 
     await screen.findByText('No unlearned terms.')
+    expect(await screen.findByText('1 / 1 learnt')).toBeTruthy()
+    expect(screen.getByText('0 remaining')).toBeTruthy()
+    expect(screen.getByText('100%')).toBeTruthy()
+    expect(screen.getByText('1 without translation')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Already know' })).toBeNull()
     await actions.click(await screen.findByRole('button', { name: 'Learnt (1)' }))
     expect(await screen.findByText('Score 3 / 3')).toBeTruthy()
