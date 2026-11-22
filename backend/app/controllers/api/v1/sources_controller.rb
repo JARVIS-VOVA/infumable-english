@@ -79,6 +79,7 @@ class Api::V1::SourcesController < ApplicationController
   end
 
   def public_index
+    no_store
     sources_scope = Source.publicly_available.with_terms_count.includes(:user).order(created_at: :desc, id: :desc)
     sources, pagination_meta = paginate(sources_scope)
 

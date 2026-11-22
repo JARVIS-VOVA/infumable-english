@@ -31,13 +31,13 @@ it('opens an editable private copy from Public Sources and leaves the original r
   const reader = { id: 2, username: 'Reader' }
   const original = {
     id: 10, title: 'Published dictionary', isPublic: true, userId: 1, authorUsername: 'Author',
-    targetLanguage: 'uk', settingsRevision: 0, termsCount: 2,
+    targetLanguage: 'uk', termsCount: 2,
   }
   const originalCards = [
     { id: 11, sourceId: original.id, phrase: 'harbor', meaning: 'гавань', observedFrequency: 6 },
     { id: 12, sourceId: original.id, phrase: 'shore', meaning: 'берег', observedFrequency: 2 },
   ]
-  const copy = { ...original, id: 20, isPublic: false, userId: reader.id, authorUsername: reader.username }
+  const copy = { ...original, id: 20, isPublic: false, userId: reader.id, authorUsername: reader.username, settingsRevision: 0 }
   let unlearned: Term = {
     ...originalCards[0], id: 21, sourceId: copy.id, learnt: false, learningScore: 0,
     learningThreshold: 3, contentVersion: 0,

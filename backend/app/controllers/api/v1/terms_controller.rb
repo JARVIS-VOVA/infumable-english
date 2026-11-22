@@ -4,6 +4,7 @@ class Api::V1::TermsController < ApplicationController
   PRACTICE_BATCH_SIZE = 20
 
   def index
+    no_store
     terms_scope = TermsQuery.new(current_user: current_user, options: query_options).call
     terms, pagination_meta = paginate(terms_scope.with_observed_frequency)
 

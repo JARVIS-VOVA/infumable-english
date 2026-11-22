@@ -13,20 +13,26 @@ export type SourceTerm = {
   learningSnapshot?: string;
 };
 
-export type Source = {
+export type PublicSource = {
   id: number;
   title: string;
   isPublic: boolean;
   userId: number;
   targetLanguage: string | null;
-  pushEnabled?: boolean;
-  settingsRevision: number;
   authorUsername?: string;
   termsCount?: number;
+};
+
+type SourceSettings = {
+  pushEnabled?: boolean;
+  settingsRevision: number;
+};
+
+export type Source = PublicSource & SourceSettings & {
   terms?: SourceTerm[];
 };
 
-export type SourceDetails = Source & Partial<SourceProgress> & {
+export type SourceDetails = PublicSource & Partial<SourceProgress & SourceSettings> & {
   termsCount: number;
   resetProgressSnapshot?: string;
 };

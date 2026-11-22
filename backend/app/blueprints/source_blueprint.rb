@@ -3,7 +3,7 @@
 class SourceBlueprint < Blueprinter::Base
   identifier :id
 
-  fields :title, :is_public, :user_id, :target_language, :settings_revision, :created_at, :updated_at
+  fields :title, :is_public, :user_id, :target_language, :created_at
 
   field :author_username do |source, _options|
     source.user.username
@@ -16,7 +16,7 @@ class SourceBlueprint < Blueprinter::Base
   end
 
   view :owner do
-    field :push_enabled
+    fields :push_enabled, :settings_revision, :updated_at
   end
 
   view :with_terms do

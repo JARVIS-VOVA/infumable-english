@@ -14,7 +14,7 @@ const PAGE_SIZE = 8
 const PublicSourcesPage: React.FC = () => {
   const navigate = useNavigate()
   const [page, setPage] = React.useState(1)
-  const { data: publicSourcesResponse, isLoading: isPublicLoading, error, refetch, isFetching } = usePublicSources({ page, perPage: PAGE_SIZE })
+  const { data, fetchStatus, isError, isSuccess, refetch } = usePublicSources({ page, perPage: PAGE_SIZE })
   const cloneMutation = useCloneSource()
 
   const handleClone = async (sourceId: number) => {
@@ -28,17 +28,19 @@ const PublicSourcesPage: React.FC = () => {
     }
   }
 
-  const publicSources = publicSourcesResponse?.data || []
-  const totalPages = publicSourcesResponse?.meta?.totalPages || 1
-  const currentPage = publicSourcesResponse?.meta?.currentPage || page
+  const verifiedPage = isSuccess && fetchStatus === 'idle' ? data : undefined
+  const showError = isError || fetchStatus === 'paused'
+  const publicSources = verifiedPage?.data ?? []
+  const totalPages = verifiedPage?.meta?.totalPages ?? 1
+  const currentPage = verifiedPage?.meta?.currentPage ?? page
 
   return (
     <BaseLayout title="Public Sources">
       <Card padding="lg">
         <h3 className="text-2xl font-black italic uppercase tracking-tighter mb-4">Public Sources</h3>
-        {isPublicLoading && <p role="status" className="text-slate-600 dark:text-slate-400">Loading sources…</p>}
-        {error && <RequestState isError title="Could not load public sources" message="Check your connection and try again." action="Try again" onAction={() => { void refetch() }} isLoading={isFetching} />}
-        {!isPublicLoading && !error && publicSources.length === 0 && (
+        {!showError && !verifiedPage && <p role="status" className="text-slate-600 dark:text-slate-400">Loading sources…</p>}
+        {showError && <RequestState isError title="Could not load public sources" message="Check your connection and try again." action="Try again" onAction={() => { void refetch() }} isLoading={fetchStatus === 'fetching'} />}
+        {verifiedPage && publicSources.length === 0 && (
           <p className="text-slate-500">No public sources yet.</p>
         )}
         <div className="space-y-3">
@@ -66,7 +68,7 @@ const PublicSourcesPage: React.FC = () => {
             </div>
           ))}
         </div>
-        {!isPublicLoading && publicSources.length > 0 && (
+        {publicSources.length > 0 && (
           <PaginationControls currentPage={currentPage} totalPages={totalPages} onPageChange={setPage} className="mt-6" />
         )}
       </Card>

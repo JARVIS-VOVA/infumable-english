@@ -38,13 +38,16 @@ RSpec.describe 'Published dictionaries', type: :request do
 
     expect(response).to have_http_status(:ok)
     expect(response.headers['Cache-Control']).to include('no-store')
-    expect(json_response(response)).to include(terms_count: 2)
-    private_fields = %i[terms learnt_count unlearnt_count learning_count new_count review_today_count
-                        untranslated_count reset_progress_snapshot push_enabled]
-    expect(json_response(response).keys & private_fields).to be_empty
+    public_details = {
+      id: source.id, title: source.title, is_public: true, user_id: author.id, target_language: 'uk',
+      created_at: source.created_at.as_json, author_username: author.username, terms_count: 2
+    }
+    expect(json_response(response)).to eq(public_details)
 
     reader_session.get '/api/v1/sources/public'
-    expect(json_response(reader_session.response).fetch(:data).sole).not_to have_key(:push_enabled)
+    expect(reader_session.response).to have_http_status(:ok)
+    expect(reader_session.response.headers['Cache-Control']).to include('no-store')
+    expect(json_response(reader_session.response).fetch(:data)).to eq([public_details])
 
     reader_session.patch source_path, params: { source: { push_enabled: false } }, as: :json
     expect(reader_session.response).to have_http_status(:not_found)
@@ -59,6 +62,57 @@ RSpec.describe 'Published dictionaries', type: :request do
         { id: unlearnt.id, phrase: 'bank', meaning: 'берег', priority: 7, source_id: source.id, observed_frequency: 2 }
       ],
       meta: { current_page: 1, next_page: nil, prev_page: nil, total_pages: 1, total_count: 2, per_page: 10 }
+    )
+  end
+
+  it 'keeps private changes and provider connections scoped to their accounts', :aggregate_failures do
+    card = source.terms.create!(phrase: 'bank', meaning: 'банк', learnt_at: 1.day.ago, learning_score: 3)
+    author_session = signed_in_session(author)
+    reader_session = signed_in_session(reader)
+    reader_session.get source_path
+    expect(reader_session.response).to have_http_status(:ok)
+    before_changes = json_response(reader_session.response)
+
+    author.translation_provider_keys.create!(provider: 'groq', api_key: 'fake-author-key-for-testing')
+    reader.translation_provider_keys.create!(provider: 'openrouter', api_key: 'fake-reader-key-for-testing')
+    author_session.patch source_path, params: { source: { push_enabled: true } }, as: :json
+    expect(author_session.response).to have_http_status(:accepted)
+    expect(json_response(author_session.response)).to include(push_enabled: true, settings_revision: 1)
+
+    reader_session.get source_path
+    expect(reader_session.response).to have_http_status(:ok)
+    expect(json_response(reader_session.response)).to eq(before_changes)
+
+    reader_session.get '/api/v1/sources/public'
+    expect(json_response(reader_session.response).fetch(:data)).to eq([before_changes])
+
+    reader_session.get "#{source_path}/terms", params: { learnt: false }
+    expect(reader_session.response).to have_http_status(:ok)
+    expect(json_response(reader_session.response).fetch(:data)).to eq([
+      { id: card.id, phrase: 'bank', meaning: 'банк', priority: card.priority, source_id: source.id, observed_frequency: nil }
+    ])
+
+    reader_session.post "#{source_path}/clone", as: :json
+    expect(reader_session.response).to have_http_status(:created)
+    copy = json_response(reader_session.response)
+    expect(copy.keys).to match_array(before_changes.keys + %i[push_enabled settings_revision updated_at terms])
+    expect(copy).to include(user_id: reader.id, is_public: false, push_enabled: false, settings_revision: 0)
+    expect(copy.fetch(:terms).sole).to include(phrase: 'bank', meaning: 'банк', learnt: false, learning_score: 0)
+
+    provider_path = '/api/v1/translation_provider_keys'
+    reader_session.get provider_path, params: { expected_user_id: author.id }
+    expect(reader_session.response).to have_http_status(:conflict)
+
+    reader_session.get provider_path, params: { expected_user_id: reader.id }
+    expect(reader_session.response).to have_http_status(:ok)
+    expect(json_response(reader_session.response)).to contain_exactly(
+      { provider: 'groq', connected: false }, { provider: 'openrouter', connected: true }
+    )
+
+    author_session.get provider_path, params: { expected_user_id: author.id }
+    expect(author_session.response).to have_http_status(:ok)
+    expect(json_response(author_session.response)).to contain_exactly(
+      { provider: 'groq', connected: true }, { provider: 'openrouter', connected: false }
     )
   end
 
@@ -99,24 +153,36 @@ RSpec.describe 'Published dictionaries', type: :request do
   end
 
   it 'allows the author to view a private dictionary and denies the reader access and copies', :aggregate_failures do
-    source.update!(is_public: false, push_enabled: true)
+    path = source_path
     author_session = signed_in_session(author)
-    author_session.get source_path
+    reader_session = signed_in_session(reader)
+    reader_session.get '/api/v1/sources/public'
+    expect(json_response(reader_session.response).fetch(:data).sole).to include(id: source.id)
+
+    author_session.patch path, params: { source: { is_public: false, push_enabled: true } }, as: :json
+    expect(author_session.response).to have_http_status(:accepted)
+    author_session.get path
     expect(author_session.response).to have_http_status(:ok)
-    author_session.get "#{source_path}/terms"
+    author_session.get "#{path}/terms"
     expect(author_session.response).to have_http_status(:ok)
-    author_session.post "#{source_path}/clone", as: :json
+    author_session.post "#{path}/clone", as: :json
     expect(author_session.response).to have_http_status(:created)
     expect(json_response(author_session.response)).to include(user_id: author.id, is_public: false, push_enabled: false)
 
-    reader_session = signed_in_session(reader)
-    reader_session.get source_path
+    reader_session.get '/api/v1/sources/public'
+    expect(json_response(reader_session.response).fetch(:data)).to be_empty
+    reader_session.get path
     expect(reader_session.response).to have_http_status(:forbidden)
-    reader_session.get "#{source_path}/terms"
+    reader_session.get "#{path}/terms"
     expect(reader_session.response).to have_http_status(:forbidden)
 
-    reader_session.post "#{source_path}/clone", as: :json
+    reader_session.post "#{path}/clone", as: :json
     expect(reader_session.response).to have_http_status(:forbidden)
+
+    author_session.patch path, params: { source: { is_public: true } }, as: :json
+    expect(author_session.response).to have_http_status(:accepted)
+    reader_session.get '/api/v1/sources/public'
+    expect(json_response(reader_session.response).fetch(:data).sole).to include(id: source.id)
   end
 
   it 'orders settings updates even when their timestamps are the same', :aggregate_failures do
@@ -166,6 +232,12 @@ RSpec.describe 'Published dictionaries', type: :request do
     reader_session = signed_in_session(reader)
 
     aggregate_failures do
+      author_session = signed_in_session(author)
+      author_session.get '/api/v1/terms', params: { source_id: source.id }
+      expect(author_session.response).to have_http_status(:ok)
+      expect(author_session.response.headers['Cache-Control']).to include('no-store')
+      expect(json_response(author_session.response).fetch(:data).sole).to include(id: term.id, learnt: true)
+
       reader_session.get term_path
       expect(reader_session.response).to have_http_status(:not_found)
 
@@ -182,6 +254,9 @@ RSpec.describe 'Published dictionaries', type: :request do
       expect(json_response(reader_session.response)[:data]).to be_empty
 
       reader_session.get '/api/v1/terms/practice', params: { source_id: source.id }
+      expect(reader_session.response).to have_http_status(:not_found)
+
+      reader_session.post "#{source_path}/practice", as: :json
       expect(reader_session.response).to have_http_status(:not_found)
 
       reader_session.patch source_path, params: { source: { title: 'Changed' } }, as: :json

@@ -12,8 +12,8 @@ export const sourceSettings = ({ title, isPublic, targetLanguage, pushEnabled, s
 
 export type SourceSettings = ReturnType<typeof sourceSettings>
 
-export const isOwnedSourceDetails = (details: SourceDetails | undefined, viewerId: number): details is SourceDetails =>
-  details?.userId === viewerId && details.learntCount !== undefined
+export const isOwnedSourceDetails = (details: SourceDetails | undefined, viewerId: number): details is SourceDetails & Source =>
+  details?.userId === viewerId && details.learntCount !== undefined && details.settingsRevision !== undefined
 
 export const getSource = (id: number, signal?: AbortSignal): Promise<SourceDetails> => {
   return api.get(`/api/v1/sources/${id}`, { signal }).then((res) => res.data)

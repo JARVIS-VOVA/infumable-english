@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { utils, write } from 'xlsx'
 import api from 'src/lib/axios'
 import { AppProviders } from 'src/providers/AppProviders'
-import type { Source, SourceDetails, SourceTerm } from '../types'
+import type { PublicSource, Source, SourceDetails, SourceTerm } from '../types'
 import { sourceKey, sourceSettingsKey } from '../api/getSource'
 import { sourceDuplicatesKey, type SourceDuplicateGroup } from '../api/sourceDuplicates'
 import { prepareTextImport } from '../textImport'
@@ -24,6 +24,7 @@ vi.mock('src/features/shared/components/BaseLayout', () => ({ BaseLayout: ({ chi
 const author = { id: 1, username: 'author' }
 const reader = { id: 2, username: 'reader' }
 const sourcePath = '/sources/10'
+const publicSourcesPath = '/api/v1/sources/public'
 const sourceTermsPath = `/api/v1${sourcePath}/terms`
 const recallPath = (termId: number) => `${sourceTermsPath}/${termId}/recall`
 const duplicatesPath = `/api/v1${sourcePath}/duplicates`
@@ -37,6 +38,16 @@ let terms: SourceTerm[]
 let duplicateGroups: SourceDuplicateGroup[]
 let currentUser: typeof reader
 let importWorkers: TestTextImportWorker[]
+
+const sourceSummary = (): PublicSource => ({
+  id: source.id,
+  title: source.title,
+  isPublic: source.isPublic,
+  userId: source.userId,
+  targetLanguage: source.targetLanguage,
+  authorUsername: source.authorUsername,
+  termsCount: terms.length,
+})
 
 const saveSourceSettings = (changes: Partial<Source>) => {
   source = { ...source, ...changes, settingsRevision: source.settingsRevision + 1 }
@@ -197,10 +208,10 @@ beforeEach(() => {
     const isOwner = currentUser.id === source.userId
     switch (url) {
       case '/api/v1/current_user': return { data: currentUser }
-      case '/api/v1/sources':
-      case '/api/v1/sources/public': return { data: { data: [{ ...source, termsCount: terms.length }] } }
+      case '/api/v1/sources': return { data: { data: [{ ...source, termsCount: terms.length }] } }
+      case publicSourcesPath: return { data: { data: source.isPublic ? [sourceSummary()] : [] } }
       case `/api/v1${sourcePath}`: {
-        if (!isOwner) return { data: { ...source, termsCount: terms.length } }
+        if (!isOwner) return { data: sourceSummary() }
 
         const learntCount = terms.filter((term) => term.learnt).length
         const learningCount = terms.filter((term) => !term.learnt && term.nextReviewAt).length
@@ -256,6 +267,77 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('published dictionary', () => {
+  it('checks publication again when the reader returns to the catalogue', async () => {
+    const refresh = deferredRead()
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let reads = 0
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === publicSourcesPath && ++reads === 2) await refresh.promise
+      return respond(url, config)
+    })
+    renderProductionSource(undefined, '/sources/public')
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('link', { name: source.title }))
+    await screen.findByRole('heading', { name: source.title })
+    saveSourceSettings({ isPublic: false })
+
+    await actions.click(screen.getByRole('link', { name: 'Open Public Sources' }))
+    expect(await screen.findByText('Loading sources…')).toBeTruthy()
+    expect(reads).toBe(2)
+    expect(screen.queryByRole('link', { name: source.title })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add to my list' })).toBeNull()
+
+    await act(async () => { refresh.release() })
+    expect(await screen.findByText('No public sources yet.')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: source.title })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add to my list' })).toBeNull()
+  })
+
+  it('hides a cached page during revalidation and after a failed read', async () => {
+    const refresh = deferredRead()
+    const firstPage = { ...sourceSummary(), id: 30, title: 'Page one dictionary' }
+    const replacement = { ...sourceSummary(), id: 31, title: 'Newly published dictionary' }
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let secondPageReads = 0
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url !== publicSourcesPath) return respond(url, config)
+
+      const page = config?.params?.page
+      if (page === 2 && ++secondPageReads === 2) {
+        await refresh.promise
+        throw new Error('Connection lost')
+      }
+      const item = page === 1 ? firstPage : source.isPublic ? sourceSummary() : replacement
+      return { data: { data: [item], meta: { currentPage: page, totalPages: 2 } } }
+    })
+    renderProductionSource(undefined, '/sources/public')
+    const actions = userEvent.setup()
+
+    await screen.findByRole('link', { name: firstPage.title })
+    await actions.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByRole('link', { name: source.title })
+    await actions.click(screen.getByRole('button', { name: 'Previous' }))
+    await screen.findByRole('link', { name: firstPage.title })
+    saveSourceSettings({ isPublic: false })
+
+    await actions.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByText('Loading sources…')).toBeTruthy()
+    expect(secondPageReads).toBe(2)
+    expect(screen.queryByRole('link', { name: source.title })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add to my list' })).toBeNull()
+
+    await act(async () => { refresh.release() })
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not load public sources')
+    expect(screen.queryByRole('link', { name: source.title })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add to my list' })).toBeNull()
+
+    await actions.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('link', { name: replacement.title })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: source.title })).toBeNull()
+    expect(secondPageReads).toBe(3)
+  })
+
   it('shows the reader every published card in order across pages regardless of the author’s progress', async () => {
     const publishedTerms = numberedTerms(12).map((term, index) => ({
       ...term,
@@ -502,14 +584,13 @@ describe('published dictionary', () => {
     currentUser = author
     const title = source.title
     const stillPublic = { ...otherSource, isPublic: true }
-    const publicEndpoint = '/api/v1/sources/public'
     const ownerEndpoint = '/api/v1/sources'
     const pendingSave = deferredRead()
     const preWriteRead = deferredRead()
     const publicReads: Array<{ aborted: boolean } | undefined> = []
     const respond = vi.mocked(api.get).getMockImplementation()!
     vi.mocked(api.get).mockImplementation(async (url, config) => {
-      if (url !== publicEndpoint) return respond(url, config)
+      if (url !== publicSourcesPath) return respond(url, config)
 
       const data = source.isPublic ? [source, stillPublic] : [stillPublic]
       publicReads.push(config?.signal)
