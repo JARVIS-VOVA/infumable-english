@@ -172,6 +172,47 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       subscription
     end
 
+    it 'rejects an old push answer and skips an old queued delivery after a source reset', :aggregate_failures do
+      source.update!(learning_epoch: 4)
+      term = source.terms.create!(phrase: 'bank', meaning: 'берег', learning_score: 1, success_count: 1)
+      slots = ScheduledTermPush.where(user: owner)
+
+      travel 1.minute
+      perform_enqueued_jobs { HourlyTermPushJob.perform_now(owner.id) }
+      push = open_review(messages.sole, term)
+      delivered_slot = slots.find_by!(presentation_id: push.fetch('push_review'))
+      expect(term.reload.last_notified_at).to eq(Time.current)
+
+      travel 1.hour
+      HourlyTermPushJob.perform_now(owner.id)
+      queued_slot = slots.find_by!(slot_at: Time.current.beginning_of_hour)
+      queued_device = queued_slot.devices.sole
+      expect(ScheduledTermPushDeliveryJob).to have_been_enqueued.with(queued_device.id).once
+
+      source_path = "/api/v1/sources/#{source.id}"
+      get source_path
+      action_id = SecureRandom.uuid
+      reset = { snapshot: json_response.fetch(:reset_progress_snapshot), action_id: action_id }
+      2.times do
+        post "#{source_path}/reset_progress", params: reset, as: :json
+        expect(response).to have_http_status(:ok)
+        expect(json_response).to eq(learning_epoch: 5)
+      end
+      expect(term.reload).to have_attributes(learning_score: 0, success_count: 0, last_notified_at: nil)
+
+      expect do
+        answer_review(push, 'remember')
+        expect(response).to have_http_status(:conflict)
+        perform_enqueued_jobs
+      end.not_to change { term.reload.attributes }
+      expect(ScheduledTermPushDeliveryJob).to have_been_performed.with(queued_device.id).once
+      expect(source.reload.learning_epoch).to eq(5)
+      expect(source.learning_actions.pluck(:action_id)).to eq([action_id])
+      expect(slots.pluck(:id)).to contain_exactly(delivered_slot.id, queued_slot.id)
+      expect(queued_device.reload).to have_attributes(attempts_count: 0, sent_at: nil)
+      expect(messages.size).to eq(1)
+    end
+
     it 'presents a card as new in push and practice after its translation is cleared', :aggregate_failures do
       progress = { learning_score: 3, success_count: 4, learnt_at: 1.day.ago, next_review_at: 1.day.from_now }
       term = source.terms.create!(phrase: 'bank', meaning: 'берег', **progress)
