@@ -947,6 +947,75 @@ describe('published dictionary', () => {
     expect(await screen.findByText('another card')).toBeTruthy()
   })
 
+  it('edits matching phrases independently in two dictionaries without offering to move either card', async () => {
+    currentUser = author
+    source.targetLanguage = 'uk'
+    const polishSource = { ...otherSource, title: 'Polish dictionary', targetLanguage: 'pl' }
+    const originalCard = { ...numberedTerms(1)[0], phrase: 'bank', meaning: 'берег' }
+    const originalPolishCard = { ...originalCard, id: 999, sourceId: polishSource.id, meaning: 'brzeg', contentVersion: 4 }
+    const editedCard = { ...originalCard, phrase: 'river bank', meaning: 'берег річки', contentVersion: 2 }
+    const editedPolishCard = { ...originalPolishCard, phrase: 'river bank', meaning: 'brzeg rzeki', contentVersion: 5 }
+    let polishCard = originalPolishCard
+    terms = [originalCard]
+
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === `/api/v1${otherSourcePath}`) {
+        return { data: { ...polishSource, termsCount: 1, learntCount: 0, unlearntCount: 1 } }
+      }
+      if (url === `/api/v1${otherSourcePath}/terms`) {
+        return { data: { data: [polishCard], meta: { currentPage: 1, totalPages: 1 } } }
+      }
+      return respond(url, config)
+    })
+    vi.mocked(api.patch)
+      .mockImplementationOnce(async () => {
+        terms = [editedCard]
+        return { data: editedCard }
+      })
+      .mockImplementationOnce(async () => {
+        polishCard = editedPolishCard
+        return { data: editedPolishCard }
+      })
+
+    const actions = userEvent.setup()
+    const editCard = async (original: typeof originalCard, edited: typeof editedCard) => {
+      await screen.findByText(original.meaning)
+      await actions.click(screen.getByRole('button', { name: 'Edit' }))
+      const phrase = screen.getByLabelText<HTMLInputElement>('Phrase')
+      const definition = screen.getByLabelText<HTMLInputElement>('Definition')
+      expect(phrase.value).toBe(original.phrase)
+      expect(definition.value).toBe(original.meaning)
+      expect(screen.queryByRole('combobox', { name: 'Source' })).toBeNull()
+
+      await actions.clear(phrase)
+      await actions.type(phrase, edited.phrase)
+      await actions.clear(definition)
+      await actions.type(definition, edited.meaning)
+      await actions.click(screen.getByRole('button', { name: 'Save changes' }))
+      await screen.findByText(edited.meaning)
+    }
+
+    renderSources()
+    await editCard(originalCard, editedCard)
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith(`/api/v1/terms/${originalCard.id}`, {
+      term: { phrase: editedCard.phrase, meaning: editedCard.meaning }, expectedContentVersion: originalCard.contentVersion,
+    })
+
+    await actions.click(screen.getByRole('link', { name: 'Open another source' }))
+    await screen.findByRole('heading', { name: polishSource.title })
+    await editCard(originalPolishCard, editedPolishCard)
+    expect(api.patch).toHaveBeenNthCalledWith(2, `/api/v1/terms/${originalPolishCard.id}`, {
+      term: { phrase: editedPolishCard.phrase, meaning: editedPolishCard.meaning },
+      expectedContentVersion: originalPolishCard.contentVersion,
+    })
+
+    await actions.click(screen.getByRole('link', { name: 'Open original source' }))
+    await screen.findByText(editedCard.meaning)
+    expect(screen.queryByText(editedPolishCard.meaning)).toBeNull()
+    expect(api.patch).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps an untranslated card available for three separate Already know actions', async () => {
     currentUser = author
     terms = [{ ...numberedTerms(1)[0], meaning: null, learningScore: 0, learningThreshold: 3 }]

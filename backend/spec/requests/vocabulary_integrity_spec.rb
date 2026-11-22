@@ -43,27 +43,56 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
     expect(json_response[:data]).to be_empty
   end
 
-  it 'rejects moving a card to a source with a different language without saving any other edits' do
+  it 'rejects moving a card between languages without changing either dictionary', :aggregate_failures do
     source.update!(target_language: 'uk')
-    other_source = Source.create!(user: user, title: 'Polish words', target_language: 'pl')
-    term = source.terms.create!(phrase: 'bank', meaning: 'банк', learnt_at: 1.day.ago, priority: 9)
-    original_attributes = term.reload.attributes
+    other_source = user.sources.create!(title: 'Polish words', target_language: 'pl')
+    term = source.terms.create!(phrase: 'bank', meaning: 'банк', priority: 9, **scheduled_progress)
+    other_term = other_source.terms.create!(phrase: 'bank', meaning: 'brzeg')
+    records = [source, other_source, term, other_term]
 
-    patch "/api/v1/terms/#{term.id}",
-          params: { term: { source_id: other_source.id, phrase: 'shore', meaning: 'brzeg', learnt: false } }, as: :json
+    expect do
+      patch "/api/v1/terms/#{term.id}", params: {
+        term: { source_id: other_source.id, phrase: 'river bank', meaning: 'brzeg rzeki' },
+        expected_content_version: term.content_version
+      }, as: :json
+    end.not_to change { records.map { |record| record.reload.attributes } }
 
     expect(response).to have_http_status(:unprocessable_content)
     expect(json_response[:errors]).to include('Source cannot be changed after creation')
-    expect(term.reload.attributes).to eq(original_attributes)
   end
 
-  it 'updates a card when an older client resends its current source' do
-    term = source.terms.create!(phrase: 'bank')
+  it 'edits matching phrases in place for current and legacy clients', :aggregate_failures do
+    source.update!(target_language: 'uk')
+    other_source = user.sources.create!(title: 'Polish words', target_language: 'pl')
+    term = source.terms.create!(phrase: 'bank', meaning: 'берег')
+    other_term = other_source.terms.create!(phrase: 'bank', meaning: 'brzeg')
+    dictionaries = [source, other_source]
 
-    patch "/api/v1/terms/#{term.id}", params: { term: { source_id: source.id.to_s, meaning: 'банк' } }, as: :json
+    expect do
+      patch "/api/v1/terms/#{term.id}", params: {
+        term: { phrase: 'river bank', meaning: 'берег річки' }, expected_content_version: term.content_version
+      }, as: :json
+    end.not_to change { [*dictionaries, other_term].map { |record| record.reload.attributes } }
 
     expect(response).to have_http_status(:accepted)
-    expect(term.reload).to have_attributes(source_id: source.id, meaning: 'банк')
+    expect(json_response).to include(
+      id: term.id, source_id: source.id, phrase: 'river bank', meaning: 'берег річки'
+    )
+    expect(term.reload).to have_attributes(source_id: source.id, phrase: 'river bank', meaning: 'берег річки')
+
+    expect do
+      patch "/api/v1/terms/#{other_term.id}", params: {
+        term: { source_id: other_source.id.to_s, phrase: 'river bank', meaning: 'brzeg rzeki' }
+      }, as: :json
+    end.not_to change { [*dictionaries, term].map { |record| record.reload.attributes } }
+
+    expect(response).to have_http_status(:accepted)
+    expect(json_response).to include(
+      id: other_term.id, source_id: other_source.id, phrase: 'river bank', meaning: 'brzeg rzeki'
+    )
+    expect(other_term.reload).to have_attributes(
+      source_id: other_source.id, phrase: 'river bank', meaning: 'brzeg rzeki'
+    )
   end
 
   it 'rejects a duplicate normalized phrase and definition without changing either card' do
