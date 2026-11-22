@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { useSearchParams, useNavigate } from 'react-router-dom'
+import { useLocation, useSearchParams, useNavigate } from 'react-router-dom'
 import { useTerm, useTerms } from '../api/getTerms'
 import { useDeleteTerm } from '../api/deleteTerm'
 import { TermForm } from './TermForm'
@@ -14,18 +14,25 @@ import type { Term } from '../types'
 
 const PAGE_SIZE = 10
 const PRESENTATION_ID_FORMAT = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const UNCONFIRMED_ANSWER_TITLE = 'Could not confirm your answer.'
 
 export const TermsList: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const [page, setPage] = useState(1)
   const termId = Number(searchParams.get('term_id') || 0)
   const markLearntTermId = Number(searchParams.get('mark_learnt_term_id') || 0)
   const singleTermId = termId || markLearntTermId || null
   const pushReview = searchParams.get('push_review') ?? ''
+  const pushAnswer = searchParams.get('push_answer')
   const hasPushReview = Number.isSafeInteger(termId) && termId > 0 && PRESENTATION_ID_FORMAT.test(pushReview)
+  const reviewLocation = hasPushReview ? location : null
+  const reviewRoute = hasPushReview ? `${location.key}:${termId}:${pushReview}` : undefined
+  const [reviewAnswer, setReviewAnswer] = useState({ location: reviewLocation, unconfirmed: hasPushReview && pushAnswer === 'unconfirmed' })
+  const answerUnconfirmed = reviewAnswer.unconfirmed
   const termsQuery = useTerms({ page, perPage: PAGE_SIZE }, { enabled: !singleTermId })
-  const singleTermQuery = useTerm(singleTermId, hasPushReview)
+  const singleTermQuery = useTerm(singleTermId, reviewRoute)
   const deleteMutation = useDeleteTerm()
   const [editingTerm, setEditingTerm] = useState<Term | null>(null)
   const highlightedTermId = singleTermId || 0
@@ -39,7 +46,16 @@ export const TermsList: React.FC = () => {
   const currentPage = termsResponse?.meta?.currentPage || page
   const totalTermsCount = singleTermId ? terms.length : (termsResponse?.meta?.totalCount || 0)
 
+  if (reviewAnswer.location !== reviewLocation) {
+    setReviewAnswer({ location: reviewLocation, unconfirmed: hasPushReview && pushAnswer === 'unconfirmed' })
+    setEditingTerm(null)
+  }
+
   if (accessLost && editingTerm) setEditingTerm(null)
+
+  const setAnswerUnconfirmed = (unconfirmed: boolean) => {
+    setReviewAnswer((previous) => previous.location === reviewLocation ? { ...previous, unconfirmed } : previous)
+  }
 
   const handleDelete = (id: number) => {
     if (window.confirm('Are you sure you want to delete this term?')) {
@@ -53,14 +69,22 @@ export const TermsList: React.FC = () => {
     }
   }
 
+  if (hasPushReview && !singleTermQuery.isFetchedAfterMount) {
+    const message = singleTermQuery.isFetching ? 'Loading the current card…' : 'Reconnect to load the current card.'
+    return answerUnconfirmed
+      ? <RequestState isError title={UNCONFIRMED_ANSWER_TITLE} message={message} />
+      : <RequestState title={message} />
+  }
+
   if (isLoading && !editingTerm) return <RequestState title="Loading words…" />
 
   const notFound = getApiErrorStatus(error) === 404
   const backToWords = !!singleTermId && accessLost
+  const loadErrorTitle = answerUnconfirmed && !accessLost ? UNCONFIRMED_ANSWER_TITLE : 'Could not load your words'
   const errorState = error && (
     <RequestState
       isError
-      title={notFound ? 'Word not found' : 'Could not load your words'}
+      title={notFound ? 'Word not found' : loadErrorTitle}
       message={notFound ? 'It may have been deleted or belong to another account.' : 'Check your connection and try again.'}
       action={backToWords ? 'Back to all words' : 'Try again'}
       onAction={() => {
@@ -160,10 +184,11 @@ export const TermsList: React.FC = () => {
                       <div className="mt-auto space-y-6">
                         {hasPushReview && term.id === termId ? (
                           <PushReviewActions
-                            key={`${pushReview}:${searchParams.get('push_answer')}`}
+                            key={reviewRoute}
                             presentationId={pushReview}
                             termId={term.id}
-                            unconfirmed={searchParams.get('push_answer') === 'unconfirmed'}
+                            unconfirmed={answerUnconfirmed}
+                            onUnconfirmedChange={setAnswerUnconfirmed}
                           >
                             <TermDetails term={term} />
                           </PushReviewActions>
