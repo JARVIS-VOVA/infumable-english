@@ -840,6 +840,113 @@ describe('published dictionary', () => {
     expect(screen.getByText(`${percent}%`)).toBeTruthy()
   })
 
+  it('lets a source owner add an untranslated phrase, correct its definition, recall it, and delete it', async () => {
+    currentUser = author
+    const phrase = 'Run out of time'
+    const firstDefinition = 'мати мало часу'
+    const correctedDefinition = 'не мати більше часу'
+    const termId = 42
+    const termsEndpoint = '/api/v1/terms'
+    const termEndpoint = `${termsEndpoint}/${termId}`
+    const keeper = {
+      id: 41, phrase: 'Take a break', meaning: 'зробити перерву', sourceId: source.id,
+      contentVersion: 1, learnt: true, learningScore: 3, learningThreshold: 3,
+    }
+    terms = [keeper]
+    vi.mocked(api.post).mockImplementation(async (url, data) => {
+      if (url === termsEndpoint) {
+        const { term } = data as { term: Pick<SourceTerm, 'phrase' | 'meaning' | 'sourceId'> }
+        const card = { ...term, id: termId, contentVersion: 0, learnt: false, learningScore: 0, learningThreshold: 3 }
+        terms = [...terms, card]
+        return { data: [card] }
+      }
+      if (url === recallPath(termId)) {
+        const currentCard = terms.find((term) => term.id === termId)
+        if (!currentCard) throw new Error('Card not found')
+        const card = { ...currentCard, learningScore: 1, nextReviewAt: new Date(Date.now() + 5 * 60_000).toISOString() }
+        terms = terms.map((term) => term.id === termId ? card : term)
+        return { data: { card, newlyLearnt: false } }
+      }
+      throw new Error(`Unexpected POST to ${url}`)
+    })
+    vi.mocked(api.patch).mockImplementation(async (url, data) => {
+      if (url !== termEndpoint) throw new Error(`Unexpected PATCH to ${url}`)
+      const { term, expectedContentVersion } = data as { term: Pick<SourceTerm, 'phrase' | 'meaning'>; expectedContentVersion: number }
+      const currentCard = terms.find((term) => term.id === termId)
+      if (!currentCard || currentCard.contentVersion !== expectedContentVersion) throw new Error('Unexpected card version')
+      const card = { ...currentCard, ...term, contentVersion: currentCard.contentVersion + 1 }
+      terms = terms.map((term) => term.id === termId ? card : term)
+      return { data: card }
+    })
+    vi.mocked(api.delete).mockImplementation(async (url) => {
+      if (url !== termEndpoint) throw new Error(`Unexpected DELETE to ${url}`)
+      terms = terms.filter((term) => term.id !== termId)
+      return { data: null }
+    })
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal('confirm', confirm)
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Learnt (1)' }))
+    expect(await screen.findByText(keeper.meaning)).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Unlearned (0)' }))
+    await actions.click(await screen.findByRole('button', { name: 'Add Term Manually' }))
+    await actions.type(screen.getByLabelText('Phrase'), phrase)
+    await actions.click(screen.getByRole('button', { name: 'Add term' }))
+    await screen.findByText(phrase)
+    expect(screen.getByText('2 terms')).toBeTruthy()
+    expect(screen.getByText('1 without translation')).toBeTruthy()
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(termsEndpoint, { term: { phrase, meaning: null, sourceId: source.id } })
+    await actions.click(screen.getByRole('button', { name: 'Add Term Manually' }))
+
+    await actions.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText<HTMLInputElement>('Phrase').value).toBe(phrase)
+    const blankDefinition = screen.getByLabelText<HTMLInputElement>('Definition')
+    expect(blankDefinition.value).toBe('')
+    await actions.type(blankDefinition, firstDefinition)
+    await actions.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText(firstDefinition)
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith(termEndpoint, { term: { phrase, meaning: firstDefinition }, expectedContentVersion: 0 })
+
+    await actions.click(screen.getByRole('button', { name: 'Edit' }))
+    const definition = screen.getByLabelText<HTMLInputElement>('Definition')
+    expect(definition.value).toBe(firstDefinition)
+    await actions.clear(definition)
+    await actions.type(definition, correctedDefinition)
+    await actions.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText(correctedDefinition)
+    expect(screen.queryByText(firstDefinition)).toBeNull()
+    expect(api.patch).toHaveBeenNthCalledWith(2, termEndpoint, { term: { phrase, meaning: correctedDefinition }, expectedContentVersion: 1 })
+    expect(screen.getByText('Score 0 / 3')).toBeTruthy()
+    expect(api.post).toHaveBeenCalledTimes(1)
+
+    const alreadyKnow = screen.getByRole<HTMLButtonElement>('button', { name: 'Already know' })
+    await waitFor(() => expect(alreadyKnow.disabled).toBe(false))
+    await actions.click(alreadyKnow)
+    expect(await screen.findByText('Score 1 / 3')).toBeTruthy()
+    expect(api.post).toHaveBeenNthCalledWith(2, recallPath(termId), { answer: 'remember', snapshot: `snapshot-${termId}-2`, actionId: expect.any(String) })
+    expect(api.post).toHaveBeenCalledTimes(2)
+
+    await actions.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(confirm).toHaveBeenCalledWith('Delete this term?')
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(screen.getByText(phrase)).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText('No unlearned terms.')).toBeTruthy()
+    expect(screen.queryByText(phrase)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Unlearned (0)' })).toBeTruthy()
+    expect(screen.getByText('1 terms')).toBeTruthy()
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith(termEndpoint)
+
+    await actions.click(screen.getByRole('button', { name: 'Learnt (1)' }))
+    expect(await screen.findByText(keeper.phrase)).toBeTruthy()
+    expect(screen.getByText(keeper.meaning)).toBeTruthy()
+    expect(screen.getByText('Score 3 / 3')).toBeTruthy()
+    await actions.click(screen.getByRole('link', { name: 'Open another source' }))
+    expect(await screen.findByText('another card')).toBeTruthy()
+  })
+
   it('keeps an untranslated card available for three separate Already know actions', async () => {
     currentUser = author
     terms = [{ ...numberedTerms(1)[0], meaning: null, learningScore: 0, learningThreshold: 3 }]
