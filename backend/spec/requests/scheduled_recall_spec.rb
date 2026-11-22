@@ -140,18 +140,54 @@ RSpec.describe 'Scheduled recall', type: :request do
     end
   end
 
-  it 'takes due learnt cards before unseen cards and uses stable frequency ordering for new cards', :aggregate_failures do
+  it 'introduces cards by observed frequency and continues a small source by oldest answer', :aggregate_failures do
     freeze_time do
-      due = source.terms.create!(phrase: 'Due', learnt_at: 2.days.ago, learning_score: 3, next_review_at: 1.day.ago)
-      SourceProcessor.new(text: 'bank bank amber amber zebra', source_id: source.id).call
+      legacy = source.terms.create!(phrase: 'Aardvark', priority: 99)
+      birch = source.terms.create!(phrase: 'Birch', priority: 50)
+      amber = source.terms.create!(phrase: 'Amber')
+      zebra = source.terms.create!(phrase: 'Zebra')
+      source.terms.create!(phrase: 'Lynx', learnt_at: 1.hour.ago, learning_score: 3, last_reviewed_at: 1.hour.ago,
+                           next_review_at: 23.hours.from_now)
+      import_frequencies(source, { birch: 2, amber: 2, zebra: 3 }, selected_keys: [])
       owner.sources.create!(title: 'Other source').terms.create!(phrase: 'Elsewhere', next_review_at: 2.days.ago)
 
-      expect(present_card.dig(:card, :id)).to eq(due.id)
-      due_answer = json_response.fetch(:snapshot)
-      answer(due, due_answer, 'remember')
-      expect(present_card.dig(:card, :phrase)).to eq('Amber')
-      expect(present_card.dig(:card, :phrase)).to eq('Bank')
-      expect(present_card.dig(:card, :phrase)).to eq('Zebra')
+      first_due_at = 5.minutes.from_now
+      answered_snapshot = nil
+      [[zebra, 3], [amber, 2], [birch, 2], [legacy, nil]].each do |term, frequency|
+        due_at = 5.minutes.from_now.as_json
+        presentation = present_card(answered_snapshot: answered_snapshot)
+        expect(presentation.fetch(:card)).to include(id: term.id, observed_frequency: frequency,
+                                                    learning_score: 0, success_count: 0, learnt_at: nil,
+                                                    next_review_at: due_at)
+
+        answered_snapshot = presentation.fetch(:snapshot)
+        answer(term, answered_snapshot, 'remember')
+        expect(response).to have_http_status(:ok)
+        travel 30.seconds
+      end
+
+      expect(Time.current).to be < first_due_at
+      early = present_card(answered_snapshot: answered_snapshot)
+      expect(early.fetch(:progress)).to include(learning_count: 4, new_count: 0, learnt_count: 1)
+      expect(early.fetch(:card)).to include(id: zebra.id, observed_frequency: 3, learning_score: 1, success_count: 1,
+                                           next_review_at: first_due_at.as_json)
+      answer(zebra, early.fetch(:snapshot), 'remember')
+      expect(response).to have_http_status(:ok)
+      expect(json_response.fetch(:card)).to include(learning_score: 2, next_review_at: first_due_at.as_json)
+      expect(present_card(answered_snapshot: early.fetch(:snapshot)).dig(:card, :id)).to eq(amber.id)
+    end
+  end
+
+  it 'continues an all-learnt source with the oldest answer before any review is due', :aggregate_failures do
+    freeze_time do
+      source.terms.create!(phrase: 'Amber', learnt_at: 4.days.ago, learning_score: 3, success_count: 4,
+                           last_reviewed_at: 1.day.ago, next_review_at: 2.days.from_now, spacing_step: 1)
+      oldest = source.terms.create!(phrase: 'Zebra', learnt_at: 5.days.ago, learning_score: 3, success_count: 5,
+                                    last_reviewed_at: 2.days.ago, next_review_at: 5.days.from_now, spacing_step: 2)
+
+      expect { present_card }.not_to change { oldest.reload.attributes }
+      expect(json_response.fetch(:card)).to include(id: oldest.id, learnt: true, learning_score: 3, success_count: 5,
+                                                    next_review_at: oldest.next_review_at.as_json)
     end
   end
 
