@@ -156,14 +156,40 @@ describe('scheduled practice', () => {
     expect(screen.queryByText(/Returned to learning/) !== null).toBe(!answeredCardLearnt)
   })
 
-  it('allows keyboard activation of reveal without recording an answer', async () => {
+  it('toggles the definition with the keyboard without scoring until Remember is selected', async () => {
+    const almostLearnt = { ...firstCard, learningScore: 2 }
+    cards = [almostLearnt, secondCard]
     renderPractice()
+    const actions = userEvent.setup()
     const reveal = await screen.findByRole('button', { name: 'Reveal definition' })
+    const definition = screen.getByText('first definition')
+    expect(document.getElementById(reveal.getAttribute('aria-controls') ?? '')).toBe(definition)
+    expect(reveal.getAttribute('aria-expanded')).toBe('false')
+    expect(definition.hidden).toBe(true)
     reveal.focus()
-    await userEvent.setup().keyboard('{Enter}')
 
-    expect(screen.getByRole('button', { name: 'Hide definition' })).toBe(reveal)
-    expect(api.post).toHaveBeenCalledTimes(1)
+    for (const [key, expanded] of [['{Enter}', true], [' ', false], ['{Enter}', true]] as const) {
+      await actions.keyboard(key)
+      expect(screen.getByRole('button', { name: expanded ? 'Hide definition' : 'Reveal definition' })).toBe(reveal)
+      expect(reveal.getAttribute('aria-expanded')).toBe(String(expanded))
+      expect(definition.hidden).toBe(!expanded)
+      expect(screen.getByRole('heading', { name: 'word one' })).toBeTruthy()
+      expect(screen.getByText('Score 2 / 3')).toBeTruthy()
+      expect(screen.getByText('0 answered')).toBeTruthy()
+      expect(screen.getByText('0 learnt this session')).toBeTruthy()
+      expect(api.post).toHaveBeenCalledTimes(1)
+    }
+
+    const next = present(secondCard, 'snapshot-2', 0, true)
+    next.data.answeredCardLearnt = true
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: { card: { ...almostLearnt, learningScore: 3, learnt: true }, newlyLearnt: true } })
+      .mockResolvedValueOnce(next)
+
+    await actions.click(screen.getByRole('button', { name: 'Remember' }))
+    expect(api.post).toHaveBeenNthCalledWith(2, answerPath, { snapshot: 'snapshot-1', answer: 'remember' })
+    expect(await screen.findByText('1 learnt this session')).toBeTruthy()
+    expect(screen.getByText('1 answered')).toBeTruthy()
   })
 
   it('disables both answer buttons immediately and synchronously protects against repeated clicks', async () => {

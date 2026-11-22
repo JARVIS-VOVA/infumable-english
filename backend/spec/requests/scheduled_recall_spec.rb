@@ -74,6 +74,34 @@ RSpec.describe 'Scheduled recall', type: :request do
     end
   end
 
+  it 'only learns a card one point below the threshold after an explicit answer', :aggregate_failures do
+    freeze_time do
+      term = source.terms.create!(
+        phrase: 'bank', meaning: 'банк', learning_score: 2, learning_threshold: 3, rules_version: 1,
+        success_count: 2, last_reviewed_at: 5.minutes.ago, next_review_at: Time.current
+      )
+      unlearnt = { id: term.id, meaning: 'банк', learning_score: 2, success_count: 2, learnt: false, learnt_at: nil }
+
+      first = present_card
+      expect(first.fetch(:card)).to include(unlearnt)
+
+      reopened = present_card(previous_snapshot: first.fetch(:snapshot))
+      expect(reopened.fetch(:card)).to include(unlearnt)
+      expect(reopened.fetch(:progress)).to include(learnt_count: 0, unlearnt_count: 1)
+      expect(reopened.fetch(:snapshot)).not_to eq(first.fetch(:snapshot))
+      expect(term.reload).to have_attributes(learning_score: 2, success_count: 2, learnt_at: nil)
+      expect(source.learning_actions).to be_empty
+
+      answer(term, reopened.fetch(:snapshot), 'remember')
+      expect(response).to have_http_status(:ok)
+      expect(json_response).to include(
+        newly_learnt: true, card: a_hash_including(id: term.id, learning_score: 3, success_count: 3, learnt: true)
+      )
+      expect(term.reload).to have_attributes(learning_score: 3, success_count: 3, learnt_at: Time.current)
+      expect(source.learning_actions.sole.term_id).to eq(term.id)
+    end
+  end
+
   it 'reschedules on-time and late successes below the configured threshold', :aggregate_failures do
     allow(ENV).to receive(:fetch).and_call_original
     allow(ENV).to receive(:fetch).with('RECALL_SCORE_THRESHOLD').and_return('4')
