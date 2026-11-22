@@ -143,25 +143,38 @@ RSpec.describe HourlyTermPushJob, type: :job do
       expect(ScheduledTermPush).not_to exist
     end
 
-    it 'uses the recurring run time to skip an undecided old slot and select independently for the current slot',
+    it 'skips missed recurring slots and sends only one current presentation to an account with cards',
        :aggregate_failures do
       subscription = create(:push_subscription, user: user)
+      user_without_terms = create(:user, notification_allowed_start_hour: 0, notification_allowed_end_hour: 0)
+      subscription_without_terms = create(:push_subscription, user: user_without_terms)
       term
       current_hour = Time.utc(2026, 7, 22, 19)
       travel_to(current_hour)
-      missed_job = enqueue_hourly_slot(current_hour - 1.hour)
+      missed_jobs = [3.hours, 2.hours, 1.hour].map { |delay| enqueue_hourly_slot(current_hour - delay) }
       current_job = enqueue_hourly_slot(current_hour)
 
-      expect(missed_job.scheduled_at).to eq(current_job.scheduled_at)
-      perform_queued_slot(missed_job)
-      expect(ScheduledTermPush.where(user: user)).to be_empty
+      expect((missed_jobs + [current_job]).map(&:scheduled_at).uniq).to eq([current_job.scheduled_at])
+      missed_jobs.each { |job| perform_queued_slot(job) }
+      expect(ScheduledTermPush).not_to exist
       expect(enqueued_jobs).to be_empty
 
       perform_queued_slot(current_job)
+      slot = ScheduledTermPush.sole
+      device = slot.devices.find_by!(push_subscription: subscription)
+      expect(slot).to have_attributes(user: user, slot_at: current_hour, term: term)
+      expect(enqueued_jobs).to contain_exactly(hash_including(job: ScheduledTermPushDeliveryJob, args: [device.id]))
       perform_enqueued_jobs
+      perform_queued_slot(current_job)
 
-      expect(ScheduledTermPush.where(user: user).sole).to have_attributes(slot_at: current_hour, term: term)
+      expect(ScheduledTermPush.sole).to have_attributes(id: slot.id, presentation_id: slot.presentation_id)
+      expect(enqueued_jobs).to be_empty
       expect(subscription.push_notification_deliveries.pluck(:term_id)).to eq([term.id])
+      expect(subscription_without_terms.push_notification_deliveries).to be_empty
+      expect(WebPush).to have_received(:payload_send).once do |endpoint:, message:, **|
+        expect(endpoint).to eq(subscription.endpoint)
+        expect(JSON.parse(message)).to include('term_id' => term.id, 'tag' => "review-#{slot.presentation_id}")
+      end
     end
 
     it 'recovers pending devices for a decided recurring slot without resampling during quiet hours',
