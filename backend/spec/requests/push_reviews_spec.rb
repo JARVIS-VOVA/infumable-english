@@ -86,17 +86,51 @@ RSpec.describe 'Push reviews', type: :request do
     expect(term.reload).to have_attributes(learning_score: 0, last_reviewed_at: nil)
   end
 
-  it 'rejects another owner and revokes the old delivery after transfer back', :aggregate_failures do
+  it 'rejects an old push when the same browser signs in to another account', :aggregate_failures do
     other_owner = create(:user)
-    RegisterPushSubscription.call(user: other_owner, attributes: proof_for(subscription), user_agent: nil)
-    other_browser = open_browser(other_owner)
-    answer_review(client: other_browser)
-    expect(other_browser.response).to have_http_status(:not_found)
+    post '/api/v1/push_subscriptions', params: { subscription: proof_for(subscription) }, as: :json
+    expect(response).to have_http_status(:created)
 
-    RegisterPushSubscription.call(user: owner, attributes: proof_for(subscription), user_agent: nil)
-    answer_review
+    login_as_account(other_owner)
+    expect(response).to have_http_status(:ok)
+    get '/api/v1/current_user', as: :json
+    expect(json_response).to include(id: other_owner.id)
+    expect(subscription.reload).to have_attributes(user_id: owner.id, enabled: false)
+
+    expect { answer_review }.not_to change { [term.reload.attributes, source.learning_actions.count] }
     expect(response).to have_http_status(:not_found)
-    expect(term.reload.learning_score).to eq(0)
+  end
+
+  it 'rejects the old push after a device transfer and accepts a new one after transfer back', :aggregate_failures do
+    other_owner = create(:user)
+    other_browser = open_browser(other_owner)
+    expect(other_browser.response).to have_http_status(:ok)
+    other_browser.post '/api/v1/push_subscriptions', params: { subscription: proof_for(subscription) }, as: :json
+    expect(other_browser.response).to have_http_status(:created)
+    expect(subscription.reload).to have_attributes(user_id: other_owner.id, enabled: true)
+
+    expect do
+      answer_review(client: other_browser)
+      expect(other_browser.response).to have_http_status(:not_found)
+      answer_review
+      expect(response).to have_http_status(:not_found)
+    end.not_to change { [term.reload.attributes, source.learning_actions.count] }
+
+    post '/api/v1/push_subscriptions', params: { subscription: proof_for(subscription) }, as: :json
+    expect(response).to have_http_status(:created)
+    expect(subscription.reload).to have_attributes(user_id: owner.id, enabled: true)
+
+    expect { answer_review }.not_to change { [term.reload.attributes, source.learning_actions.count] }
+    expect(response).to have_http_status(:not_found)
+
+    travel 1.hour
+    fresh_review = create_review(Time.current.beginning_of_hour)
+    record_delivery(subscription, scheduled_review: fresh_review)
+    answer_review(scheduled_review: fresh_review)
+    expect(response).to have_http_status(:ok)
+    expect(json_response.fetch(:card)).to include(id: term.id, learning_score: 1, success_count: 1)
+    expect(term.reload).to have_attributes(learning_score: 1, success_count: 1)
+    expect(source.learning_actions.pluck(:action_id)).to eq([fresh_review.presentation_id])
   end
 
   it 'revokes earlier pushes after logout without a known endpoint and leaves other sessions active',

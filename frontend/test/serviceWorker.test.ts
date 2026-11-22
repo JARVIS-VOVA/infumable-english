@@ -139,15 +139,34 @@ describe('notification clicks', () => {
     expect(url.href).toBe(`${apiBase}api/v1/push_reviews/${presentation}/answer`)
     expect(options).toMatchObject({ method: 'POST', credentials: 'include', redirect: 'error' })
     expect(JSON.parse(options.body)).toEqual({ term_id: '7', answer, subscription: proof })
+    expect(worker.matchAll).not.toHaveBeenCalled()
     expect(worker.openWindow).not.toHaveBeenCalled()
   })
 
-  it.each(['config', 'session', 'network', 'subscription', 'response'])('opens an unconfirmed review when %s is unavailable', async (failure) => {
+  it.each([401, 403, 404, 409])('opens the card as unconfirmed when the response status is %i', async (status) => {
+    const worker = loadWorker()
+    worker.fetch.mockResolvedValue({ ok: false, status, json: async () => ({ card: { id: 7 } }) })
+
+    await worker.click('forgot', { url: reviewPath })
+
+    expect(worker.openWindow).toHaveBeenCalledWith(`${origin}${reviewPath}&push_answer=unconfirmed`)
+    expect(worker.fetch).toHaveBeenCalledOnce()
+  })
+
+  it.each([{ status: 'ok' }, { card: { id: 8 } }])('requires a receipt for the requested card when the response is %j', async (receipt) => {
+    const worker = loadWorker()
+    worker.fetch.mockResolvedValue({ ok: true, json: async () => receipt })
+
+    await worker.click('forgot', { url: reviewPath })
+
+    expect(worker.openWindow).toHaveBeenCalledWith(`${origin}${reviewPath}&push_answer=unconfirmed`)
+    expect(worker.fetch).toHaveBeenCalledOnce()
+  })
+
+  it.each(['config', 'network', 'subscription'])('opens an unconfirmed review when %s is unavailable', async (failure) => {
     const worker = loadWorker(failure !== 'config')
-    if (failure === 'session') worker.fetch.mockResolvedValue({ ok: false, status: 401 })
     if (failure === 'network') worker.fetch.mockRejectedValue(new TypeError('network unavailable'))
     if (failure === 'subscription') worker.getSubscription.mockResolvedValue(null)
-    if (failure === 'response') worker.fetch.mockResolvedValue({ ok: true, json: async () => ({ status: 'ok' }) })
 
     await worker.click('forgot', { url: reviewPath })
 
