@@ -5,7 +5,7 @@ RSpec.describe 'Scheduled push reviews', type: :request do
   include ActiveSupport::Testing::TimeHelpers
 
   let(:owner) { create(:user) }
-  let(:source) { owner.sources.create!(title: 'Vocabulary') }
+  let(:source) { owner.sources.create!(title: 'Vocabulary', push_enabled: true) }
   let(:subscription) { create(:push_subscription, user: owner) }
 
   around do |example|
@@ -30,17 +30,17 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       financial = source.terms.create!(phrase: 'bank', meaning: 'банк',
                                        learning_score: 2, success_count: 2, next_review_at: 1.minute.ago)
       riverside = source.terms.create!(phrase: 'bank', meaning: 'берег',
-                                       learning_score: 1, success_count: 1, next_review_at: 1.day.from_now)
+                                       learning_score: 1, success_count: 1, next_review_at: 30.minutes.from_now)
       other_source = owner.sources.create!(title: 'Other dictionary')
       match = other_source.terms.create!(phrase: 'BANK', meaning: 'банк')
 
       travel 1.minute
-      expect { deliver_scheduled_review(0.0, 0.5, 0.5) }.not_to change { learning_state(financial, riverside) }
+      expect { deliver_scheduled_review }.not_to change { learning_state(financial, riverside) }
       first = open_review(messages.sole, financial)
       expect(financial.reload.last_notified_at).to eq(Time.current)
 
       travel 1.hour
-      expect { deliver_scheduled_review(0.5, 0.0, 0.5) }.not_to change { learning_state(financial, riverside) }
+      expect { deliver_scheduled_review }.not_to change { learning_state(financial, riverside) }
       expect(messages.size).to eq(2)
       second = open_review(messages.last, riverside)
       expect(second.fetch('push_review')).not_to eq(first.fetch('push_review'))
@@ -93,7 +93,7 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       expect(json_response[:card]).to include(learnt_at: learnt_at, next_review_at: 1.day.from_now.as_json)
 
       travel 1.hour
-      deliver_scheduled_review(0.0)
+      deliver_scheduled_review
       push = open_review(messages.sole, term)
       post practice_path, as: :json
       web_snapshot = json_response.fetch(:snapshot)
@@ -130,7 +130,7 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       recall_path = "/api/v1/sources/#{source.id}/terms/#{term.id}/recall"
 
       travel 1.second
-      deliver_scheduled_review(0.0)
+      deliver_scheduled_review
       push = open_review(messages.sole, term)
       started = source.terms.create!(phrase: 'tree', meaning: 'дерево', learning_score: 1,
                                      success_count: 1, next_review_at: 5.minutes.from_now)
@@ -170,6 +170,66 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       https!
       post '/api/v1/sessions', params: { session: { email: owner.email, password: owner.password } }, as: :json
       subscription
+    end
+
+    it 'uses each source’s opt-in and suppresses an already queued delivery when switched off', :aggregate_failures do
+      other = owner.sources.create!(title: 'Other dictionary')
+      second = other.terms.create!(phrase: 'second')
+      deliver_scheduled_review
+      expect(ScheduledTermPush.where(user: owner)).not_to exist
+      expect(messages).to be_empty
+
+      first = source.terms.create!(phrase: 'first')
+      owner.sources.create!(title: 'Empty dictionary', push_enabled: true)
+      HourlyTermPushJob.perform_now(owner.id)
+      queued_slot = ScheduledTermPush.where(user: owner).sole
+      expect(queued_slot.term).to eq(first)
+
+      patch "/api/v1/sources/#{other.id}", params: { source: { push_enabled: true } }, as: :json
+      expect(response).to have_http_status(:accepted)
+      expect(json_response).to include(push_enabled: true)
+      get '/api/v1/sources'
+      expect(json_response.fetch(:data)).to include(a_hash_including(id: source.id, push_enabled: true),
+                                                    a_hash_including(id: other.id, push_enabled: true))
+
+      expect do
+        patch "/api/v1/sources/#{source.id}", params: { source: { push_enabled: false } }, as: :json
+      end.not_to change { [source.reload.learning_epoch, first.reload.attributes] }
+      expect(response).to have_http_status(:accepted)
+      expect(json_response).to include(push_enabled: false, settings_revision: 1)
+      perform_enqueued_jobs
+      expect(queued_slot.devices.sole).to have_attributes(sent_at: nil, attempts_count: 0)
+      expect(messages).to be_empty
+      expect(present_in_practice.dig(:card, :id)).to eq(first.id)
+
+      travel 1.hour
+      deliver_scheduled_review
+      expect(messages.sole).to include(term_id: second.id)
+    end
+
+    it 'sends due reviews and then new cards in order of observed text frequency', :aggregate_failures do
+      due_learnt = source.terms.create!(phrase: 'known', learnt_at: 1.day.ago, next_review_at: 1.minute.ago)
+      next_due = source.terms.create!(phrase: 'started', next_review_at: 30.minutes.from_now,
+                                      last_reviewed_at: 1.day.ago, last_notified_at: 15.minutes.ago)
+      source.terms.create!(phrase: 'future', next_review_at: 1.day.from_now)
+      source.terms.create!(phrase: 'sent', last_notified_at: 1.day.ago)
+      source.terms.create!(phrase: 'reviewed', last_reviewed_at: 1.day.ago)
+      source.terms.create!(phrase: 'manual', priority: 1_000)
+      common = source.terms.create!(phrase: 'often')
+      rare = source.terms.create!(phrase: 'scarce', meaning: 'рідко', priority: 500)
+      SourceProcessor.new(text: 'Often often OFTEN scarce sent sent sent sent reviewed reviewed reviewed reviewed',
+                          source_id: source.id).call
+
+      [due_learnt, next_due, common, rare].each do |expected|
+        deliver_scheduled_review
+        expect(messages.last).to include(term_id: expected.id)
+        expect(expected.reload.last_notified_at).to eq(Time.current)
+        travel 1.hour
+      end
+
+      expect(messages.size).to eq(4)
+      expect(due_learnt.reload.next_review_at).to be < Time.current
+      expect(common.reload).to have_attributes(learning_score: 0, last_reviewed_at: nil, next_review_at: nil)
     end
 
     it 'sends an ungraded review with both actions when every card is untranslated', :aggregate_failures do
@@ -444,7 +504,7 @@ RSpec.describe 'Scheduled push reviews', type: :request do
 
       travel 1.minute
       expect do
-        deliver_scheduled_review(*Array.new(roster.size, 0.5), 0.0)
+        deliver_scheduled_review
       end.not_to change { learning_state(push_card) }
       push = open_review(messages.sole, push_card)
       full = present_in_practice
@@ -539,14 +599,8 @@ RSpec.describe 'Scheduled push reviews', type: :request do
     end
   end
 
-  def deliver_scheduled_review(*draws)
-    job = HourlyTermPushJob.new
-    allow(job).to receive(:rand).and_return(*draws)
-    # NOTE: Keep the draw order stable when delivery updates a candidate.
-    allow(job).to receive(:weighted_term_id).and_wrap_original do |sample, candidates|
-      sample.call(candidates.order(:id))
-    end
-    perform_enqueued_jobs { job.perform_now }
+  def deliver_scheduled_review
+    perform_enqueued_jobs { HourlyTermPushJob.perform_now(owner.id) }
   end
 
   def open_review(payload, term)

@@ -19,6 +19,7 @@ export type Source = {
   isPublic: boolean;
   userId: number;
   targetLanguage: string | null;
+  pushEnabled?: boolean;
   settingsRevision: number;
   authorUsername?: string;
   termsCount?: number;

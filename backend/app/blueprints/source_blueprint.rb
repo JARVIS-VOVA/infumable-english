@@ -15,7 +15,13 @@ class SourceBlueprint < Blueprinter::Base
     end
   end
 
+  view :owner do
+    field :push_enabled
+  end
+
   view :with_terms do
+    include_view :owner
+
     association :terms, blueprint: TermBlueprint do |source, _options|
       source.terms.in_source_order.with_observed_frequency
     end

@@ -30,6 +30,9 @@ class Term < ApplicationRecord
   scope :by_frequency, -> { join_phrase_frequencies.order(Arel.sql("#{FREQUENCY_KNOWN} DESC, #{FREQUENCY_RANK} DESC")) }
   scope :in_source_order, -> { by_frequency.order(phrase: :asc, id: :asc) }
   scope :in_review_order, -> { by_frequency.order(created_at: :desc, id: :desc) }
+  scope :in_observed_frequency_order, lambda {
+    join_phrase_frequencies.order(Arel.sql('source_phrase_frequencies.occurrences DESC NULLS LAST'), :phrase, :id)
+  }
   scope :legacy_phrases, -> { where(normalized_phrase: nil).where.not(phrase: nil) }
   scope :matching_phrase_keys, ->(keys) { where(normalized_phrase: keys).or(legacy_phrases) }
   scope :with_learnt_status, ->(learnt) { learnt ? where.not(learnt_at: nil) : where(learnt_at: nil) }

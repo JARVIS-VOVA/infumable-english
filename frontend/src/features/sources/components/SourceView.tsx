@@ -29,7 +29,7 @@ import { useDictionaryLearning } from './useDictionaryLearning'
 import { isOnline } from './recallSession'
 
 type TermsTab = 'unlearned' | 'learnt' | 'duplicates'
-type SourceSettings = { title: string; targetLanguage: string; isPublic: boolean }
+type SourceSettings = { title: string; targetLanguage: string; isPublic: boolean; pushEnabled: boolean }
 
 const isCurrentRead = (queryClient: QueryClient, key: QueryKey, renderedData: unknown) => {
   const read = queryClient.getQueryState(key)
@@ -247,7 +247,12 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
     const latest = read?.data
     if (latest?.userId !== viewerId || latest.learntCount === undefined || isApiAccessError(read?.error)) return
 
-    const settings = { title: latest.title, targetLanguage: latest.targetLanguage ?? '', isPublic: latest.isPublic }
+    const settings = {
+      title: latest.title,
+      targetLanguage: latest.targetLanguage ?? '',
+      isPublic: latest.isPublic,
+      pushEnabled: latest.pushEnabled ?? false,
+    }
     setEditSource({ original: settings, draft: settings })
   }
 
@@ -264,6 +269,7 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
       ...(title !== original.title.trim() && { title }),
       ...(languageChanged && { targetLanguage: targetLanguage || null }),
       ...(draft.isPublic !== original.isPublic && { isPublic: draft.isPublic }),
+      ...(draft.pushEnabled !== original.pushEnabled && { pushEnabled: draft.pushEnabled }),
     }
     if (Object.keys(changes).length === 0) {
       setEditSource(null)
@@ -361,6 +367,15 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
                     disabled={isSavingSource}
                   />
                   Public source
+                </label>
+                <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={sourceEditor.draft.pushEnabled}
+                    onChange={(event) => updateSourceDraft({ pushEnabled: event.target.checked })}
+                    disabled={isSavingSource}
+                  />
+                  Push reminders for this source
                 </label>
               </div>
             ) : (

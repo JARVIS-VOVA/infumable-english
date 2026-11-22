@@ -28,8 +28,7 @@ class PracticeQueue
   def new_card
     return unless working_set_available?
 
-    @cards.with_learnt_status(false).where(next_review_at: nil).join_phrase_frequencies
-          .order(Arel.sql('source_phrase_frequencies.occurrences DESC NULLS LAST'), :phrase, :id).first
+    @cards.with_learnt_status(false).where(next_review_at: nil).in_observed_frequency_order.first
   end
 
   def working_set_available?

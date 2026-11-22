@@ -58,15 +58,13 @@ class HourlyTermPushJob < ApplicationJob
   def create_slot(user, slot_at)
     return unless user.push_subscriptions.enabled.exists?
 
-    term = random_term_for(user)
-    return unless term
-
-    source = user.sources.lock.find_by(id: term.source_id)
+    source = random_source_for(user)
     return unless source
 
-    term = source.terms.lock.find_by(id: term.id)
+    term = ScheduledTermPushQueue.new(source, at: Time.current).next_card
     return unless term
 
+    term.lock!
     subscriptions = user.push_subscriptions.enabled.order(:id).lock.to_a
     return if subscriptions.empty?
 
@@ -81,18 +79,9 @@ class HourlyTermPushJob < ApplicationJob
     slot
   end
 
-  def random_term_for(user)
-    scope = user.terms.with_learnt_status(false)
-    scope = user.terms unless scope.exists?
-
-    term_id = weighted_term_id(scope)
-    term_id && scope.find_by(id: term_id)
-  end
-
-  def weighted_term_id(scope)
-    # NOTE: Exponential sampling keeps memory usage independent of card weights.
-    scope.join_phrase_frequencies.pluck(Term.arel_table[:id], Arel.sql(Term::FREQUENCY_RANK)).min_by do |_id, weight|
-      -Math.log(1.0 - rand) / [weight.to_i, 1].max
-    end&.first
+  def random_source_for(user)
+    sources = user.sources.where(push_enabled: true)
+    source_id = sources.where(id: Term.select(:source_id)).ids.sample
+    sources.lock.find_by(id: source_id) if source_id
   end
 end

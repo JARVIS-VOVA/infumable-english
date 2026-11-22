@@ -6,16 +6,18 @@ class Api::V1::SourcesController < ApplicationController
   around_action :read_source, only: %i[show terms]
 
   def index
+    no_store
     sources_scope = current_user.sources.with_terms_count.includes(:user).order(created_at: :desc, id: :desc)
     sources, pagination_meta = paginate(sources_scope)
 
     render json: {
-      data: SourceBlueprint.render_as_hash(sources),
+      data: SourceBlueprint.render_as_hash(sources, view: :owner),
       meta: pagination_meta
     }, status: :ok
   end
 
   def create
+    no_store
     attributes = params.expect(source: [:title, :is_public])
     if params[:source].key?(:text) || params[:source].key?(:files)
       return render json: { errors: ['Preview and confirm text imports before saving.'] }, status: :unprocessable_content
@@ -44,9 +46,14 @@ class Api::V1::SourcesController < ApplicationController
   end
 
   def update
+    no_store
     source = current_user.sources.find(params[:id])
     attributes = params.require(:source)
     raise ActionController::ParameterMissing, :source unless attributes.is_a?(ActionController::Parameters)
+
+    if attributes.key?(:push_enabled) && ![true, false].include?(attributes[:push_enabled])
+      return render json: { errors: ['Push enabled must be a boolean'] }, status: :unprocessable_content
+    end
 
     target_language = attributes[:target_language]
     unless target_language.nil? || target_language.is_a?(String)
@@ -54,8 +61,8 @@ class Api::V1::SourcesController < ApplicationController
                     status: :unprocessable_content
     end
 
-    if source.with_lock { source.update(attributes.permit(:title, :is_public, :target_language)) }
-      return render json: SourceBlueprint.render_as_hash(source), status: :accepted
+    if source.with_learning_lock { source.update(attributes.permit(:title, :is_public, :target_language, :push_enabled)) }
+      return render json: SourceBlueprint.render_as_hash(source, view: :owner), status: :accepted
     end
 
     render json: { errors: source.errors.full_messages }, status: :unprocessable_content
@@ -82,6 +89,7 @@ class Api::V1::SourcesController < ApplicationController
   end
 
   def clone
+    no_store
     copied_source = Source.find(params[:id]).copy_to_user(current_user)
     return head :forbidden unless copied_source
 
@@ -106,7 +114,7 @@ class Api::V1::SourcesController < ApplicationController
 
   def owner_source_details
     progress = SourceLearningProgress.for(@source, current_user)
-    SourceBlueprint.render_as_hash(@source, terms_count: progress.fetch(:terms_count)).merge(
+    SourceBlueprint.render_as_hash(@source, view: :owner, terms_count: progress.fetch(:terms_count)).merge(
       progress,
       reset_progress_snapshot: RecallSnapshot.issue(source: @source, channel: 'source_reset')
     )

@@ -11,6 +11,7 @@ type UpdateSourceDTO = {
     title?: string;
     targetLanguage?: string | null;
     isPublic?: boolean;
+    pushEnabled?: boolean;
   };
 };
 

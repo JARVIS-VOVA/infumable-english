@@ -8,7 +8,7 @@ RSpec.describe HourlyTermPushJob, type: :job do
 
   describe '#perform' do
     let(:user) { create(:user, notification_allowed_start_hour: 0, notification_allowed_end_hour: 0) }
-    let(:source) { Source.create!(user: user, title: 'Words') }
+    let(:source) { Source.create!(user: user, title: 'Words', push_enabled: true) }
     let(:term) { source.terms.create!(phrase: 'hello', meaning: 'привіт') }
 
     around do |example|
@@ -184,9 +184,9 @@ RSpec.describe HourlyTermPushJob, type: :job do
     it 'chooses one term per slot and does not resend on duplicate dispatch or delivery', :aggregate_failures do
       first_subscription = create(:push_subscription, user: user)
       second_subscription = create(:push_subscription, user: user)
+      term.update!(next_review_at: 1.minute.ago)
       second_term = source.terms.create!(phrase: 'bye', meaning: 'бувай')
       job = described_class.new(user.id)
-      allow(job).to receive(:random_term_for).with(user).and_return(term, second_term)
 
       job.perform_now
       slot = ScheduledTermPush.find_by!(user: user)
@@ -194,7 +194,6 @@ RSpec.describe HourlyTermPushJob, type: :job do
       perform_enqueued_jobs
       job.perform_now
 
-      expect(job).to have_received(:random_term_for).once
       expect(slot).to have_attributes(term: term, presentation_id: RecallSnapshot.read(slot.snapshot).presentation_id)
       expect(first_subscription.push_notification_deliveries.pluck(:term_id)).to eq([term.id])
       expect(second_subscription.push_notification_deliveries.pluck(:term_id)).to eq([term.id])
@@ -387,17 +386,16 @@ RSpec.describe HourlyTermPushJob, type: :job do
 
     it 'skips edited cards without choosing a replacement for the slot' do
       create(:push_subscription, user: user)
-      term
+      term.update!(next_review_at: 1.minute.ago)
       source.terms.create!(phrase: 'bye')
       job = described_class.new(user.id)
-      allow(job).to receive(:random_term_for).with(user).and_return(term)
       job.perform_now
 
       term.update_card({ phrase: 'hello there' })
       perform_enqueued_jobs
       perform_enqueued_jobs { job.perform_now }
 
-      expect(job).to have_received(:random_term_for).once
+      expect(ScheduledTermPush.where(user: user).sole.term).to eq(term)
       expect(WebPush).not_to have_received(:payload_send)
       expect(term.reload.last_notified_at).to be_nil
     end
@@ -481,7 +479,7 @@ RSpec.describe HourlyTermPushJob, type: :job do
 
     it 'persists one selection and identical jobs for the same account and slot' do
       user = create(:user, notification_allowed_start_hour: 0, notification_allowed_end_hour: 0)
-      source = user.sources.create!(title: 'Words')
+      source = user.sources.create!(title: 'Words', push_enabled: true)
       source.terms.create!(phrase: 'hello')
       source.terms.create!(phrase: 'bye')
       create(:push_subscription, user: user)
@@ -505,44 +503,6 @@ RSpec.describe HourlyTermPushJob, type: :job do
       expect(ScheduledTermPushDeliveryJob).to have_received(:enqueue_device).with(slot.devices.sole).twice
     ensure
       user&.destroy!
-    end
-  end
-
-  describe 'term selection' do
-    let(:user) { create(:user) }
-    let(:source) { Source.create!(user: user, title: 'Words') }
-    let(:job) { described_class.new }
-
-    it 'prefers unlearnt terms even when learnt terms have higher priority' do
-      unlearnt = source.terms.create!(phrase: 'new', priority: 1)
-      source.terms.create!(phrase: 'known', priority: 100, learnt_at: 1.day.ago)
-
-      expect(job.send(:random_term_for, user)).to eq(unlearnt)
-    end
-
-    it 'falls back to learnt terms if all terms are learnt' do
-      learnt = source.terms.create!(phrase: 'known', learnt_at: 1.day.ago)
-
-      expect(job.send(:random_term_for, user)).to eq(learnt)
-    end
-
-    it 'weights high-priority terms without allocating an array for each priority point' do
-      source.terms.create!(phrase: 'low', priority: 1)
-      high = source.terms.create!(phrase: 'high', priority: 2_000_000_000)
-      allow(job).to receive(:rand).and_return(0.5)
-
-      expect(job.send(:random_term_for, user)).to eq(high)
-    end
-
-    it 'uses text observations as the weight for an observed term' do
-      legacy = source.terms.create!(phrase: 'legacy', priority: 2)
-      observed = source.terms.create!(phrase: 'often')
-      allow(job).to receive(:rand).and_return(0.5)
-      expect(job.send(:random_term_for, user)).to eq(legacy)
-
-      SourceProcessor.new(text: 'Often often OFTEN', source_id: source.id).call
-
-      expect(job.send(:random_term_for, user)).to eq(observed)
     end
   end
 end

@@ -9,6 +9,7 @@ RSpec.describe 'Published dictionaries', type: :request do
   let(:source_path) { "/api/v1/sources/#{source.id}" }
 
   it 'returns the same cards to both accounts with learning fields only for the author', :aggregate_failures do
+    source.update!(push_enabled: true)
     learnt_at = Time.utc(2026, 11, 18, 10)
     learnt = source.terms.create!(phrase: 'bank', meaning: 'банк', priority: 7,
                                  learnt_at: learnt_at)
@@ -21,7 +22,7 @@ RSpec.describe 'Published dictionaries', type: :request do
     expect(author_session.response).to have_http_status(:ok)
     expect(author_session.response.headers['Cache-Control']).to include('no-store')
     author_details = json_response(author_session.response)
-    expect(author_details).to include(terms_count: 2, learnt_count: 1, unlearnt_count: 1)
+    expect(author_details).to include(terms_count: 2, learnt_count: 1, unlearnt_count: 1, push_enabled: true)
     expect(author_details).not_to have_key(:terms)
 
     author_session.get "#{source_path}/terms"
@@ -39,8 +40,15 @@ RSpec.describe 'Published dictionaries', type: :request do
     expect(response.headers['Cache-Control']).to include('no-store')
     expect(json_response(response)).to include(terms_count: 2)
     private_fields = %i[terms learnt_count unlearnt_count learning_count new_count review_today_count
-                        untranslated_count reset_progress_snapshot]
+                        untranslated_count reset_progress_snapshot push_enabled]
     expect(json_response(response).keys & private_fields).to be_empty
+
+    reader_session.get '/api/v1/sources/public'
+    expect(json_response(reader_session.response).fetch(:data).sole).not_to have_key(:push_enabled)
+
+    reader_session.patch source_path, params: { source: { push_enabled: false } }, as: :json
+    expect(reader_session.response).to have_http_status(:not_found)
+    expect(source.reload).to be_push_enabled
 
     reader_session.get "#{source_path}/terms"
     expect(reader_session.response).to have_http_status(:ok)
@@ -75,7 +83,7 @@ RSpec.describe 'Published dictionaries', type: :request do
   end
 
   it 'allows the author to view a private dictionary and denies the reader access and copies', :aggregate_failures do
-    source.update!(is_public: false)
+    source.update!(is_public: false, push_enabled: true)
     author_session = signed_in_session(author)
     author_session.get source_path
     expect(author_session.response).to have_http_status(:ok)
@@ -83,7 +91,7 @@ RSpec.describe 'Published dictionaries', type: :request do
     expect(author_session.response).to have_http_status(:ok)
     author_session.post "#{source_path}/clone", as: :json
     expect(author_session.response).to have_http_status(:created)
-    expect(json_response(author_session.response)).to include(user_id: author.id, is_public: false)
+    expect(json_response(author_session.response)).to include(user_id: author.id, is_public: false, push_enabled: false)
 
     reader_session = signed_in_session(reader)
     reader_session.get source_path

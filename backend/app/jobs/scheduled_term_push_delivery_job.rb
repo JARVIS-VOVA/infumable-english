@@ -45,7 +45,7 @@ class ScheduledTermPushDeliveryJob < ApplicationJob
     source_id = Term.where(id: slot.term_id).pick(:source_id)
     return unless source_id
 
-    source = user.sources.lock.find_by(id: source_id)
+    source = user.sources.lock.find_by(id: source_id, push_enabled: true)
     return unless source
 
     term = source.terms.lock.find_by(id: slot.term_id)

@@ -146,8 +146,8 @@ paths:
       summary: "#show"
       tags:
       - Sources
-      description: Returns source details and card counts. Learning counts are available
-        to the owner only.
+      description: Returns source details and card counts. Learning counts and the push
+        setting are owner-only.
       responses:
         '200':
           description: source found
@@ -180,6 +180,9 @@ paths:
                       type: string
                     is_public:
                       type: boolean
+                    push_enabled:
+                      type: boolean
+                      description: Allows this source to participate in account push reminders.
                     target_language:
                       type: string
                       nullable: true

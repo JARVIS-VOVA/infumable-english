@@ -6,8 +6,8 @@ import type { Source, SourceDetails } from '../types'
 export const sourceKey = (id: number, viewerId: number) => ['source', id, viewerId] as const
 export const sourceSettingsKey = (id: number, ownerId: number) => [...sourceKey(id, ownerId), 'settings'] as const
 
-export const sourceSettings = ({ title, isPublic, targetLanguage, settingsRevision }: Source) => ({
-  title, isPublic, targetLanguage, settingsRevision,
+export const sourceSettings = ({ title, isPublic, targetLanguage, pushEnabled, settingsRevision }: Source) => ({
+  title, isPublic, targetLanguage, pushEnabled, settingsRevision,
 })
 
 export type SourceSettings = ReturnType<typeof sourceSettings>

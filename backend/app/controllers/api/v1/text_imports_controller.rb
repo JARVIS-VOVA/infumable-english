@@ -24,7 +24,7 @@ class Api::V1::TextImportsController < ApplicationController
 
   def confirm
     source = current_user.text_import_previews.find(params[:id]).confirm!(current_user, selected_keys)
-    render json: SourceBlueprint.render_as_hash(source), status: :ok
+    render json: SourceBlueprint.render_as_hash(source, view: :owner), status: :ok
   end
 
   def destroy

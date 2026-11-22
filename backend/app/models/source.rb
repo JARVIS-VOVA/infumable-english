@@ -9,7 +9,7 @@ class Source < ApplicationRecord
   has_many :learning_actions
 
   validates :title, presence: true
-  validates :is_public, inclusion: { in: [true, false] }
+  validates :is_public, :push_enabled, inclusion: { in: [true, false] }
   validates :target_language, format: { with: /\A[a-z]{2,3}(?:-[a-z]{4})?(?:-[a-z]{2}|-[0-9]{3})?\z/,
                                         message: 'must be a language code such as uk or pt-BR' },
                               allow_nil: true, if: :validate_target_language?
@@ -50,7 +50,8 @@ class Source < ApplicationRecord
   end
 
   def settings_changed?
-    will_save_change_to_title? || will_save_change_to_is_public? || will_save_change_to_target_language?
+    will_save_change_to_title? || will_save_change_to_is_public? || will_save_change_to_target_language? ||
+      will_save_change_to_push_enabled?
   end
 
   def advance_settings_revision

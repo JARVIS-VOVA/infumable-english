@@ -44,6 +44,7 @@ RSpec.describe 'api/v1/sources', type: :request do
         let(:source) { { source: { title: 'Spanish basics', is_public: false } } }
 
         run_test! do
+          expect(json_response).to include(push_enabled: false)
           expect(Source.where(user: current_user, title: 'Spanish basics')).to exist
         end
       end
@@ -81,7 +82,7 @@ RSpec.describe 'api/v1/sources', type: :request do
     get '#show' do
       tags 'Sources'
       produces 'application/json'
-      description 'Returns source details and card counts. Learning counts are available to the owner only.'
+      description 'Returns source details and card counts. Learning counts and the push setting are owner-only.'
 
       response 200, 'source found' do
         let(:existing_source) { Source.create!(user: current_user, title: 'Source to show') }
@@ -110,6 +111,7 @@ RSpec.describe 'api/v1/sources', type: :request do
             properties: {
               title: { type: :string },
               is_public: { type: :boolean },
+              push_enabled: { type: :boolean, description: 'Allows this source to participate in account push reminders.' },
               target_language: { type: :string, nullable: true, example: 'uk',
                                  description: 'Language code with optional script and region. Null clears it.' }
             }
@@ -203,6 +205,15 @@ RSpec.describe 'api/v1/sources', type: :request do
         expect(existing_source.reload).to have_attributes(target_language: 'uk', is_public: false)
       end
     end
+  end
+
+  it 'rejects an invalid source push setting without changing other settings' do
+    source = current_user.sources.create!(title: 'Dictionary')
+
+    patch "/api/v1/sources/#{source.id}", params: { source: { push_enabled: 'on', is_public: true } }, as: :json
+
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(source.reload).to have_attributes(push_enabled: false, is_public: false, settings_revision: 0)
   end
 
   path '/api/v1/sources/{id}/terms' do

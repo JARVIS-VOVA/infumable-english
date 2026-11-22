@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { utils, write } from 'xlsx'
 import api from 'src/lib/axios'
 import { AppProviders } from 'src/providers/AppProviders'
-import type { Source, SourceTerm } from '../types'
+import type { Source, SourceDetails, SourceTerm } from '../types'
 import { sourceKey, sourceSettingsKey } from '../api/getSource'
 import { sourceDuplicatesKey, type SourceDuplicateGroup } from '../api/sourceDuplicates'
 import { prepareTextImport } from '../textImport'
@@ -422,6 +422,38 @@ describe('published dictionary', () => {
     expect(api.patch).toHaveBeenCalledWith(`/api/v1${sourcePath}`, {
       source: { title: 'Renamed source' },
     })
+  })
+
+  it('saves the source push setting and reopens it even after an older detail response', async () => {
+    currentUser = author
+    source.pushEnabled = false
+    const endpoint = `/api/v1${sourcePath}`
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url !== endpoint || source.settingsRevision !== 1) return respond(url, config)
+
+      const { data } = await respond(url, config) as { data: SourceDetails }
+      return { data: { ...data, pushEnabled: false, settingsRevision: 0 } }
+    })
+    vi.mocked(api.patch).mockImplementation(async (_, data) => saveSourceSettings((data as { source: Partial<Source> }).source))
+    renderSources()
+    const actions = userEvent.setup()
+    const name = 'Push reminders for this source'
+
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+    const initial = screen.getByRole<HTMLInputElement>('checkbox', { name })
+    expect(initial.checked).toBe(false)
+    await actions.click(initial)
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+    expect(api.patch).toHaveBeenNthCalledWith(1, endpoint, { source: { pushEnabled: true } })
+
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+    const saved = screen.getByRole<HTMLInputElement>('checkbox', { name })
+    expect(saved.checked).toBe(true)
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Public source' }).checked).toBe(true)
+    await actions.click(saved)
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+    expect(api.patch).toHaveBeenNthCalledWith(2, endpoint, { source: { pushEnabled: false } })
   })
 
   it('preserves a concurrent rename and change to private when saving only the language', async () => {
