@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_22_174319) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_22_204110) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -256,6 +256,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_174319) do
     t.boolean "push_enabled", default: false, null: false
     t.bigint "settings_revision", default: 0, null: false
     t.string "target_language"
+    t.bigint "target_language_revision", default: 0, null: false
     t.string "title", null: false
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false

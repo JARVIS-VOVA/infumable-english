@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Source < ApplicationRecord
+  TARGET_LANGUAGE_FORMAT = /\A[a-z]{2,3}(?:-[a-z]{4})?(?:-[a-z]{2}|-[0-9]{3})?\z/
+
   belongs_to :user
 
   has_many :terms, dependent: :destroy
@@ -10,13 +12,14 @@ class Source < ApplicationRecord
 
   validates :title, presence: true
   validates :is_public, :push_enabled, inclusion: { in: [true, false] }
-  validates :target_language, format: { with: /\A[a-z]{2,3}(?:-[a-z]{4})?(?:-[a-z]{2}|-[0-9]{3})?\z/,
+  validates :target_language, format: { with: TARGET_LANGUAGE_FORMAT,
                                         message: 'must be a language code such as uk or pt-BR' },
                               allow_nil: true, if: :validate_target_language?
 
   normalizes :title, with: ->(title) { title&.strip }
   before_validation :normalize_target_language, if: :validate_target_language?
   before_update :advance_settings_revision, if: :settings_changed?
+  before_update :advance_target_language_revision, if: :will_save_change_to_target_language?
 
   scope :publicly_available, -> { where(is_public: true) }
   scope :with_terms_count, lambda {
@@ -30,6 +33,11 @@ class Source < ApplicationRecord
   def with_learning_lock
     # NOTE: Exact-pair propagation can update cards across sources of one account.
     user.with_learning_lock { with_lock { yield } }
+  end
+
+  def target_language_for_translation
+    language = normalized_target_language
+    language if TARGET_LANGUAGE_FORMAT.match?(language)
   end
 
   def add_card!(attributes, known_pairs: nil)
@@ -46,7 +54,11 @@ class Source < ApplicationRecord
   end
 
   def normalize_target_language
-    self.target_language = target_language&.strip&.downcase.presence
+    self.target_language = normalized_target_language
+  end
+
+  def normalized_target_language
+    target_language&.strip&.downcase.presence
   end
 
   def settings_changed?
@@ -56,6 +68,10 @@ class Source < ApplicationRecord
 
   def advance_settings_revision
     self.settings_revision += 1
+  end
+
+  def advance_target_language_revision
+    self.target_language_revision += 1
   end
 
   def copy_dictionary_to(new_user)
