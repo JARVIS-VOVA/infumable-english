@@ -53,32 +53,48 @@ RSpec.describe 'Published dictionaries', type: :request do
     reader_session.get "#{source_path}/terms"
     expect(reader_session.response).to have_http_status(:ok)
     expect(reader_session.response.headers['Cache-Control']).to include('no-store')
-    public_page = json_response(reader_session.response)
-    expect(public_page).to include(
+    expect(json_response(reader_session.response)).to include(
       data: [
         { id: learnt.id, phrase: 'bank', meaning: 'банк', priority: 7, source_id: source.id, observed_frequency: 2 },
         { id: unlearnt.id, phrase: 'bank', meaning: 'берег', priority: 7, source_id: source.id, observed_frequency: 2 }
       ],
       meta: { current_page: 1, next_page: nil, prev_page: nil, total_pages: 1, total_count: 2, per_page: 10 }
     )
-
-    %w[true false].each do |learnt_filter|
-      reader_session.get "#{source_path}/terms", params: { learnt: learnt_filter }
-      expect(json_response(reader_session.response)).to eq(public_page)
-    end
   end
 
-  it 'paginates a published dictionary on the server for a reader', :aggregate_failures do
-    cards = Array.new(23) { |index| source.terms.create!(phrase: format('word %02d', index)) }
+  it 'paginates all published cards for a reader regardless of the author’s learning progress', :aggregate_failures do
+    learnt_at = Time.utc(2026, 11, 18, 10)
+    cards = Array.new(23) do |index|
+      learnt = index.odd?
+      source.terms.create!(
+        phrase: format('word %02d', index), meaning: "definition #{index}", learnt_at: learnt ? learnt_at : nil,
+        learning_score: learnt ? 3 : 1, next_review_at: learnt_at + 1.day
+      )
+    end
     reader_session = signed_in_session(reader)
 
     cards.each_slice(10).with_index(1) do |page_cards, page|
-      reader_session.get "#{source_path}/terms", params: { page:, per_page: 100, limit: 100 }
+      params = { page:, per_page: 100, limit: 100 }
+      reader_session.get "#{source_path}/terms", params: params
 
       expect(reader_session.response).to have_http_status(:ok)
       result = json_response(reader_session.response)
-      expect(result[:data].pluck(:id)).to eq(page_cards.map(&:id))
-      expect(result[:meta]).to include(current_page: page, total_pages: 3, total_count: 23, per_page: 10)
+      expected_cards = page_cards.map do |card|
+        { id: card.id, phrase: card.phrase, meaning: card.meaning, priority: card.priority, source_id: source.id,
+          observed_frequency: nil }
+      end
+      expect(result).to eq(
+        data: expected_cards,
+        meta: { current_page: page, next_page: page < 3 ? page + 1 : nil, prev_page: page > 1 ? page - 1 : nil,
+                total_pages: 3, total_count: 23, per_page: 10 }
+      )
+
+      %w[true false].each do |learnt_filter|
+        reader_session.get "#{source_path}/terms", params: params.merge(learnt: learnt_filter)
+
+        expect(reader_session.response).to have_http_status(:ok)
+        expect(json_response(reader_session.response)).to eq(result)
+      end
     end
   end
 

@@ -256,27 +256,44 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('published dictionary', () => {
-  it('opens from Public Sources and lets a reader see all cards without learning controls', async () => {
-    terms = numberedTerms(11)
-    terms[0].observedFrequency = 6
+  it('shows the reader every published card in order across pages regardless of the author’s progress', async () => {
+    const publishedTerms = numberedTerms(12).map((term, index) => ({
+      ...term,
+      observedFrequency: index === 0 ? 6 : null,
+      learnt: index % 2 === 1,
+      learningScore: index % 2 === 1 ? 3 : 1,
+      learningThreshold: 3,
+      nextReviewAt: '2026-11-19T10:00:00Z',
+      learningSnapshot: `snapshot-${term.id}`,
+    }))
+    terms = publishedTerms
     renderSources('/sources/public')
     const actions = userEvent.setup()
 
     await actions.click(await screen.findByRole('link', { name: source.title }))
 
-    await screen.findByText('word 1')
-    expect(screen.getByText('definition 1')).toBeTruthy()
+    const expectReaderPage = async (pageTerms: typeof publishedTerms) => {
+      await screen.findByText(pageTerms[0].phrase)
+      expect(screen.getAllByText(/^(word|definition) \d+$/).map((element) => element.textContent))
+        .toEqual(pageTerms.flatMap(({ phrase, meaning }) => [phrase, meaning]))
+      expect(screen.getByText('12 terms')).toBeTruthy()
+      expect(screen.queryByRole('group', { name: 'Term views' })).toBeNull()
+      expect(screen.queryByText(/\blearnt\b|\bunlearned\b|^Score |review scheduled|next review/i)).toBeNull()
+      expect(screen.queryByRole('button', {
+        name: /learnt|unlearned|learn again|already know|edit|delete|practice|reset progress|add term|analyze|import|duplicates/i,
+      })).toBeNull()
+    }
+
+    await expectReaderPage(publishedTerms.slice(0, 10))
     expect(screen.getByText('Observed occurrences: 6')).toBeTruthy()
     expect(screen.getAllByText('Frequency unknown')).toHaveLength(9)
-    expect(screen.getByText('11 terms')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /learnt|learn again|edit|delete|practice/i })).toBeNull()
-    expect(screen.queryByRole('button', { name: /add term|analyze|import/i })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Duplicates' })).toBeNull()
 
     await actions.click(screen.getByRole('button', { name: 'Next' }))
-    expect(await screen.findByText('word 11')).toBeTruthy()
-    expect(api.get).toHaveBeenLastCalledWith(sourceTermsPath, expect.objectContaining({ params: { page: 2 } }))
-    expect(screen.queryByRole('button', { name: /learnt/i })).toBeNull()
+    await expectReaderPage(publishedTerms.slice(10))
+    const requestedPages = vi.mocked(api.get).mock.calls
+      .filter(([url]) => url === sourceTermsPath)
+      .map(([, config]) => config?.params)
+    expect(requestedPages).toEqual([{ page: 1 }, { page: 2 }])
   })
 
   it('gives a reader a neutral empty state', async () => {
