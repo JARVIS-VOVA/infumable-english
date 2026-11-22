@@ -55,6 +55,45 @@ it.each(['/terms?mark_learnt_term_id=7', '/terms?term_id=7'])('opens and reloads
   expect(api.post).not.toHaveBeenCalled()
 })
 
+it('opens the selected push card and reveals its definition before an explicit answer', async () => {
+  const selectedTerm = { ...term, learningScore: 1 }
+  vi.mocked(api.get).mockResolvedValue({ data: selectedTerm })
+  vi.mocked(api.post).mockImplementation(async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: term })
+    return { data: { card: term } }
+  })
+  const user = userEvent.setup()
+  renderTerms(reviewPath)
+
+  expect(await screen.findByRole('heading', { name: selectedTerm.phrase })).toBeTruthy()
+  expect(api.get).toHaveBeenCalledWith(`/api/v1/terms/${selectedTerm.id}`, expect.anything())
+  expect(api.get).not.toHaveBeenCalledWith('/api/v1/terms', expect.anything())
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Remember' }).disabled).toBe(false)
+  const forgot = screen.getByRole<HTMLButtonElement>('button', { name: 'Forgot' })
+  expect(forgot.disabled).toBe(false)
+  expect(screen.queryByText(selectedTerm.meaning)).toBeNull()
+  expect(api.post).not.toHaveBeenCalled()
+  expect(api.patch).not.toHaveBeenCalled()
+
+  await user.click(screen.getByRole('button', { name: 'Show definition' }))
+
+  expect(screen.getByText(selectedTerm.meaning)).toBeTruthy()
+  expect(screen.getByText('Score 1 / 3')).toBeTruthy()
+  expect(getCurrentPushSubscription).not.toHaveBeenCalled()
+  expect(api.post).not.toHaveBeenCalled()
+  expect(api.patch).not.toHaveBeenCalled()
+
+  await user.click(forgot)
+
+  expect((await screen.findByRole('status')).textContent).toBe('Answer saved.')
+  expect(screen.getByText('Score 0 / 3')).toBeTruthy()
+  expect(api.post).toHaveBeenCalledExactlyOnceWith(
+    `/api/v1/push_reviews/${presentationId}/answer`, { termId: selectedTerm.id, subscription, answer: 'forgot' },
+    expect.objectContaining({ timeout: 8000 }),
+  )
+  expect(api.patch).not.toHaveBeenCalled()
+})
+
 it('waits for an explicit choice and disables both answers while saving', async () => {
   let confirmAnswer: () => void = () => undefined
   vi.mocked(api.post).mockImplementation(() => new Promise((resolve) => {

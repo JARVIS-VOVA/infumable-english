@@ -10,7 +10,7 @@ const presentation = 'b3d292cd-79fe-422f-9300-46bc5131ec4d'
 const reviewPath = `/terms?term_id=7&push_review=${presentation}`
 const proof = { endpoint: 'https://push.example/device', keys: { p256dh: 'public-key', auth: 'secret' } }
 
-type ClickEvent = {
+type NotificationEvent = {
   action: string
   notification: { data: object; close: () => void }
   waitUntil: (request: Promise<unknown>) => void
@@ -21,10 +21,13 @@ type PushEvent = {
   waitUntil: (request: Promise<unknown>) => void
 }
 
-type WorkerListener = ['notificationclick', (event: ClickEvent) => void] | ['push', (event: PushEvent) => void]
+type WorkerListener =
+  | ['notificationclick' | 'notificationclose', (event: NotificationEvent) => void]
+  | ['push', (event: PushEvent) => void]
 
 function loadWorker(configured = true) {
-  let onClick: (event: ClickEvent) => void
+  let onClick: (event: NotificationEvent) => void
+  let onClose: ((event: NotificationEvent) => void) | undefined
   let onPush: (event: PushEvent) => void
   const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ card: { id: 7 } }) })
   const openWindow = vi.fn()
@@ -39,6 +42,7 @@ function loadWorker(configured = true) {
       location: { origin, href },
       addEventListener: (...[type, callback]: WorkerListener) => {
         if (type === 'notificationclick') onClick = callback
+        if (type === 'notificationclose') onClose = callback
         if (type === 'push') onPush = callback
       },
       clients: { openWindow, matchAll },
@@ -53,13 +57,19 @@ function loadWorker(configured = true) {
     return completion!
   }
 
+  function dismiss(data: object) {
+    let completion: Promise<unknown> | undefined
+    onClose?.({ action: '', notification: { data, close }, waitUntil: (request) => { completion = request } })
+    return completion
+  }
+
   function receivePush(payload: object) {
     let completion: Promise<unknown>
     onPush({ data: { json: () => payload }, waitUntil: (request) => { completion = request } })
     return completion!
   }
 
-  return { click, receivePush, fetch, close, getSubscription, openWindow, matchAll, showNotification }
+  return { click, dismiss, receivePush, fetch, close, getSubscription, openWindow, matchAll, showNotification }
 }
 
 it('displays the word and passes both review actions to the browser without submitting an answer', async () => {
@@ -74,6 +84,16 @@ it('displays the word and passes both review actions to the browser without subm
   expect(worker.fetch).not.toHaveBeenCalled()
 })
 
+it('leaves the review unanswered and the app closed when the notification is dismissed', async () => {
+  const worker = loadWorker()
+
+  await worker.dismiss({ url: reviewPath })
+
+  expect(worker.matchAll).not.toHaveBeenCalled()
+  expect(worker.openWindow).not.toHaveBeenCalled()
+  expect(worker.fetch).not.toHaveBeenCalled()
+})
+
 describe('notification clicks', () => {
   it.each(['', 'mark-learnt'])('opens an existing card on old notification action "%s"', async (action) => {
     const worker = loadWorker()
@@ -85,7 +105,7 @@ describe('notification clicks', () => {
     expect(worker.fetch).not.toHaveBeenCalled()
   })
 
-  it('opens the new review without submitting when native buttons are unavailable', async () => {
+  it('focuses the matching review window without submitting on a notification body click', async () => {
     const worker = loadWorker()
     const focus = vi.fn()
     worker.matchAll.mockResolvedValue([{ url: origin + reviewPath, focus }])
@@ -93,6 +113,20 @@ describe('notification clicks', () => {
     await worker.click('', { url: reviewPath })
 
     expect(focus).toHaveBeenCalledOnce()
+    expect(worker.openWindow).not.toHaveBeenCalled()
+    expect(worker.fetch).not.toHaveBeenCalled()
+  })
+
+  it('opens the exact review in a new window when native buttons are unavailable', async () => {
+    const worker = loadWorker()
+    const focus = vi.fn()
+    worker.matchAll.mockResolvedValue([{ url: `${origin}/terms?term_id=8`, focus }])
+
+    await worker.click('', { url: reviewPath })
+
+    expect(worker.close).toHaveBeenCalledOnce()
+    expect(worker.openWindow).toHaveBeenCalledExactlyOnceWith(`${origin}${reviewPath}`)
+    expect(focus).not.toHaveBeenCalled()
     expect(worker.fetch).not.toHaveBeenCalled()
   })
 
