@@ -233,6 +233,39 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       expect(common.reload).to have_attributes(learning_score: 0, last_reviewed_at: nil, next_review_at: nil)
     end
 
+    it 'shows a different new card in the next slot and starts learning only after an answer', :aggregate_failures do
+      rare = source.terms.create!(phrase: 'lantern', meaning: 'ліхтар')
+      common = source.terms.create!(phrase: 'bridge', meaning: 'міст')
+      source.phrase_frequencies.create!(phrase_key: 'lantern', occurrences: 1)
+      source.phrase_frequencies.create!(phrase_key: 'bridge', occurrences: 5)
+
+      travel 1.minute
+      first_sent_at = Time.current
+      expect { deliver_scheduled_review }.not_to change { learning_state(common, rare) }
+      push = open_review(messages.sole, common)
+      expect(common.reload).to have_attributes(
+        last_notified_at: first_sent_at, learning_score: 0, success_count: 0,
+        last_reviewed_at: nil, next_review_at: nil, learnt_at: nil
+      )
+      expect(rare.reload.last_notified_at).to be_nil
+
+      travel 1.hour
+      expect { deliver_scheduled_review }.not_to change { learning_state(common, rare) }
+      expect(messages.pluck(:term_id)).to eq([common.id, rare.id])
+      expect(rare.reload.last_notified_at).to eq(Time.current)
+      expect(common.reload.last_notified_at).to eq(first_sent_at)
+      expect(source.learning_actions).to be_empty
+
+      travel 1.minute
+      expect { answer_review(push, 'remember') }.not_to change { rare.reload.attributes }
+      expect(response).to have_http_status(:ok)
+      expect(common.reload).to have_attributes(
+        last_notified_at: first_sent_at, learning_score: 1, success_count: 1,
+        last_reviewed_at: Time.current, next_review_at: 5.minutes.from_now, learnt_at: nil
+      )
+      expect(source.learning_actions.sole).to have_attributes(term_id: common.id, action_id: push.fetch('push_review'))
+    end
+
     it 'rotates extra practice by oldest latest activity across all cards', :aggregate_failures do
       recently_sent = source.terms.create!(phrase: 'recently sent', priority: 1_000,
                                            last_reviewed_at: 8.days.ago, last_notified_at: 1.day.ago)
