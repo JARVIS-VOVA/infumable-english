@@ -10,4 +10,62 @@ RSpec.describe 'Session persistence', type: :request do
     get '/api/v1/current_user'
     expect(response).to have_http_status(:ok)
   end
+
+  it 'rejects a stale tab schedule update after switching accounts in the same browser', :aggregate_failures do
+    first_account = create(:user, password: 'password123', notification_interval_hours: 2)
+    second_account = create(:user, password: 'password123', notification_interval_hours: 4)
+    current_user_path = '/api/v1/current_user'
+
+    post '/api/v1/sessions', params: { session: { email: first_account.email, password: 'password123' } }, as: :json
+    get current_user_path, as: :json
+    stale_user_id = json_response.fetch(:id)
+    expect(stale_user_id).to eq(first_account.id)
+
+    post '/api/v1/sessions', params: { session: { email: second_account.email, password: 'password123' } }, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(response.headers.key?('Set-Cookie')).to be(true)
+    stale_settings = { notification_interval_hours: 8, notifications_paused: true }
+    expect do
+      patch current_user_path, params: { expected_user_id: stale_user_id, user: stale_settings }, as: :json
+    end.not_to change { [first_account.reload.attributes, second_account.reload.attributes] }
+    expect(response).to have_http_status(:conflict)
+    expect(response.headers.key?('Set-Cookie')).to be(false)
+
+    get current_user_path, as: :json
+    expect(json_response).to include(id: second_account.id, notification_interval_hours: 4, notifications_paused: false)
+    patch current_user_path,
+          params: { expected_user_id: second_account.id, user: { notifications_paused: true } }, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(response.headers.key?('Set-Cookie')).to be(false)
+    expect(second_account.reload).to have_attributes(notification_interval_hours: 4, notifications_paused: true)
+
+    get current_user_path, as: :json
+    expect(json_response).to include(id: second_account.id, notifications_paused: true)
+  end
+
+  it 'persists an explicit interval after another write changes it during authentication', :aggregate_failures do
+    account = create(:user, password: 'password123', notification_interval_hours: 1)
+    post '/api/v1/sessions', params: { session: { email: account.email, password: 'password123' } }, as: :json
+    expect(response).to have_http_status(:ok)
+
+    allow(User).to receive(:serialize_from_session).and_wrap_original do |deserialize, *args|
+      deserialize.call(*args).tap do |authenticated_user|
+        expect(authenticated_user.notification_interval_hours).to eq(1)
+        User.find(account.id).update!(notification_interval_hours: 2, notifications_paused: true,
+                                      notification_time_zone: 'Europe/Kyiv')
+      end
+    end
+
+    patch '/api/v1/current_user', params: {
+      expected_user_id: account.id, user: { notification_interval_hours: 1 }
+    }, as: :json
+
+    expect(response).to have_http_status(:ok)
+    expect(response.headers.key?('Set-Cookie')).to be(false)
+    expected_schedule = {
+      notification_interval_hours: 1, notifications_paused: true, notification_time_zone: 'Europe/Kyiv'
+    }
+    expect(json_response).to include(expected_schedule)
+    expect(account.reload).to have_attributes(expected_schedule)
+  end
 end

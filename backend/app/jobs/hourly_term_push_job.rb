@@ -28,7 +28,8 @@ class HourlyTermPushJob < ApplicationJob
   def users_scope(user_id, slot_at)
     return User.where(id: user_id) if user_id.present?
 
-    users = User.where(notifications_enabled: true).joins(:push_subscriptions).merge(PushSubscription.enabled).distinct
+    users = User.where(notifications_enabled: true, notifications_paused: false)
+                .joins(:push_subscriptions).merge(PushSubscription.enabled).distinct
     return users if slot_at == Time.current.utc.beginning_of_hour
 
     users.where(id: ScheduledTermPush.where(slot_at: slot_at).select(:user_id))
@@ -36,14 +37,22 @@ class HourlyTermPushJob < ApplicationJob
 
   def find_or_select_slot(user, slot_at)
     user.with_learning_lock do
-      next unless user.notifications_enabled?
+      next unless user.scheduled_notifications_enabled?
 
       existing_slot = ScheduledTermPush.find_by(user: user, slot_at: slot_at)
       next existing_slot if existing_slot
 
       now = Time.current
-      create_slot(user, slot_at) if slot_at == now.utc.beginning_of_hour && user.notifications_allowed_now?(now)
+      next unless slot_at == now.utc.beginning_of_hour && user.notifications_allowed_now?(now)
+      next unless interval_elapsed?(user, slot_at)
+
+      create_slot(user, slot_at)
     end
+  end
+
+  def interval_elapsed?(user, slot_at)
+    last_slot_at = ScheduledTermPush.where(user: user).order(slot_at: :desc).pick(:slot_at)
+    last_slot_at.nil? || slot_at >= last_slot_at + user.notification_interval_hours.hours
   end
 
   def create_slot(user, slot_at)

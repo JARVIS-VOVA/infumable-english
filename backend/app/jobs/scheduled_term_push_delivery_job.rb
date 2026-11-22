@@ -21,7 +21,7 @@ class ScheduledTermPushDeliveryJob < ApplicationJob
 
     user = User.find(slot.user_id)
     error = user.with_learning_lock do
-      next unless user.notifications_enabled? && attempt_allowed?(device.reload)
+      next unless user.scheduled_notifications_enabled? && attempt_allowed?(device.reload)
 
       deliver_if_current(slot, device, user)
     end

@@ -33,6 +33,10 @@ RSpec.describe User, type: :model do
     it 'rejects blank time zones' do
       expect(build(:user, notification_time_zone: '')).not_to be_valid
     end
+
+    it 'rejects fractional intervals even when they round down to a supported hour' do
+      expect(build(:user, notification_interval_hours: 1.5)).not_to be_valid
+    end
   end
 
   describe '#notifications_allowed_now?' do
@@ -66,6 +70,12 @@ RSpec.describe User, type: :model do
 
     it 'never allows notifications when disabled' do
       user.notifications_enabled = false
+
+      expect(user.notifications_allowed_now?(Time.utc(2026, 1, 15, 12))).to be(false)
+    end
+
+    it 'never allows scheduled notifications while paused' do
+      user.notifications_paused = true
 
       expect(user.notifications_allowed_now?(Time.utc(2026, 1, 15, 12))).to be(false)
     end

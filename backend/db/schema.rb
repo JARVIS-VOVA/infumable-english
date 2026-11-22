@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_22_122154) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_22_142445) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -311,8 +311,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_122154) do
     t.string "last_sign_in_ip"
     t.integer "notification_allowed_end_hour", default: 21, null: false
     t.integer "notification_allowed_start_hour", default: 9, null: false
+    t.integer "notification_interval_hours", default: 1, null: false
     t.string "notification_time_zone", default: "UTC", null: false
     t.boolean "notifications_enabled", default: true, null: false
+    t.boolean "notifications_paused", default: false, null: false
     t.datetime "remember_created_at"
     t.datetime "reset_password_sent_at"
     t.string "reset_password_token"

@@ -113,6 +113,74 @@ RSpec.describe HourlyTermPushJob, type: :job do
       expect(ScheduledTermPush).not_to exist
     end
 
+    it 'spaces selected slots by the account interval and still observes local allowed hours', :aggregate_failures do
+      user.update!(notification_interval_hours: 4, notification_time_zone: 'Asia/Tokyo',
+                   notification_allowed_start_hour: 21, notification_allowed_end_hour: 2)
+      subscription = create(:push_subscription, user: user)
+      term
+      start = Time.utc(2026, 7, 22, 12)
+
+      [0, 1, 3, 4, 8].each do |hours_since_start|
+        travel_to(start + hours_since_start.hours)
+        perform_enqueued_jobs { described_class.perform_now }
+      end
+
+      expect(ScheduledTermPush.where(user: user).order(:slot_at).pluck(:slot_at)).to eq([start, start + 4.hours])
+      expect(subscription.push_notification_deliveries.pluck(:status)).to eq(%w[sent sent])
+    end
+
+    it 'uses the saved interval against the last selection after the interval changes', :aggregate_failures do
+      user.update!(notification_interval_hours: 4)
+      create(:push_subscription, user: user)
+      term
+      start = Time.utc(2026, 7, 22, 12)
+      travel_to(start)
+      perform_enqueued_jobs { described_class.perform_now(user.id) }
+
+      user.update!(notification_interval_hours: 8)
+      travel 4.hours
+      skipped_dispatch = enqueue_hourly_slot(Time.current)
+      perform_enqueued_jobs { perform_queued_slot(skipped_dispatch) }
+
+      user.update!(notification_interval_hours: 2)
+      travel 1.hour
+      perform_enqueued_jobs { perform_queued_slot(skipped_dispatch) }
+      perform_enqueued_jobs { perform_queued_slot(enqueue_hourly_slot(Time.current)) }
+
+      expect(ScheduledTermPush.where(user: user).order(:slot_at).pluck(:slot_at)).to eq([start, start + 5.hours])
+      expect(WebPush).to have_received(:payload_send).twice
+    end
+
+    it 'suppresses queued retries and new slots while paused and resumes without backfilling', :aggregate_failures do
+      user.update!(notification_interval_hours: 2)
+      subscription = create(:push_subscription, user: user)
+      term
+      allow(WebPush).to receive(:payload_send).and_raise(Net::ReadTimeout)
+      start = Time.utc(2026, 7, 22, 12)
+      travel_to(start)
+      perform_enqueued_jobs(at: Time.current) { described_class.perform_now(user.id) }
+      first_slot = ScheduledTermPush.where(user: user).sole
+
+      user.update!(notifications_paused: true)
+      allow(WebPush).to receive(:payload_send).and_return(nil)
+      travel 1.minute
+      perform_enqueued_jobs(at: Time.current)
+      travel_to(start + 2.hours)
+      skipped_dispatch = enqueue_hourly_slot(Time.current)
+      perform_enqueued_jobs { perform_queued_slot(skipped_dispatch) }
+
+      expect(first_slot.devices.sole).to have_attributes(attempts_count: 1, sent_at: nil)
+      expect(ScheduledTermPush.where(user: user).sole).to eq(first_slot)
+
+      user.update!(notifications_paused: false)
+      travel 1.hour
+      perform_enqueued_jobs { perform_queued_slot(skipped_dispatch) }
+      perform_enqueued_jobs { perform_queued_slot(enqueue_hourly_slot(Time.current)) }
+
+      expect(ScheduledTermPush.where(user: user).order(:slot_at).pluck(:slot_at)).to eq([start, start + 3.hours])
+      expect(subscription.push_notification_deliveries.order(:id).pluck(:status)).to eq(%w[failed sent])
+    end
+
     it 'chooses one term per slot and does not resend on duplicate dispatch or delivery', :aggregate_failures do
       first_subscription = create(:push_subscription, user: user)
       second_subscription = create(:push_subscription, user: user)

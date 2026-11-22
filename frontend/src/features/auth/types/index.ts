@@ -3,6 +3,8 @@ export type AuthUser = {
   email: string;
   username: string;
   notificationsEnabled: boolean;
+  notificationsPaused: boolean;
+  notificationIntervalHours: number;
   notificationAllowedStartHour: number;
   notificationAllowedEndHour: number;
   notificationTimeZone: string;

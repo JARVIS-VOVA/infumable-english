@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class User < ApplicationRecord
+  NOTIFICATION_INTERVAL_HOURS = [1, 2, 4, 8, 24].freeze
+
   devise :database_authenticatable, :registerable, :rememberable, :validatable,
          :trackable
 
@@ -18,7 +20,9 @@ class User < ApplicationRecord
   validates :notification_allowed_start_hour, :notification_allowed_end_hour,
             numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 23 }
   validates :notification_time_zone, presence: true
-  validates :notifications_enabled, inclusion: { in: [true, false] }
+  validates :notification_interval_hours, numericality: { only_integer: true },
+            inclusion: { in: NOTIFICATION_INTERVAL_HOURS }
+  validates :notifications_enabled, :notifications_paused, inclusion: { in: [true, false] }
   validate :notification_time_zone_exists
 
   def with_learning_lock
@@ -26,8 +30,12 @@ class User < ApplicationRecord
     with_lock('FOR NO KEY UPDATE') { yield }
   end
 
+  def scheduled_notifications_enabled?
+    notifications_enabled? && !notifications_paused?
+  end
+
   def notifications_allowed_now?(time = Time.current)
-    return false unless notifications_enabled?
+    return false unless scheduled_notifications_enabled?
 
     local_hour = time.in_time_zone(notification_time_zone).hour
 

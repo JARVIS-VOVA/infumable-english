@@ -4,33 +4,28 @@ import { getApiErrorMessage } from 'src/lib/apiError'
 import type { AuthUser } from 'src/features/auth/types'
 import { useUpdateCurrentUser } from 'src/features/auth/api/updateCurrentUser'
 
-type ScheduleDraft = {
-  notificationsEnabled: boolean
-  allowedStartHour: number
-  allowedEndHour: number
-  notificationTimeZone: string
-}
+type ScheduleDraft = Partial<Pick<AuthUser,
+  'notificationsEnabled' | 'notificationsPaused' | 'notificationIntervalHours' |
+  'notificationAllowedStartHour' | 'notificationAllowedEndHour' | 'notificationTimeZone'
+>>
+
+const notificationIntervalHoursOptions = [1, 2, 4, 8, 24]
 
 export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
   const updateCurrentUserMutation = useUpdateCurrentUser()
-  const [draft, setDraft] = React.useState<Partial<ScheduleDraft>>({})
-  const notificationsEnabled = draft.notificationsEnabled ?? user.notificationsEnabled
-  const allowedStartHour = draft.allowedStartHour ?? user.notificationAllowedStartHour
-  const allowedEndHour = draft.allowedEndHour ?? user.notificationAllowedEndHour
-  const notificationTimeZone = draft.notificationTimeZone ?? user.notificationTimeZone
+  const [draft, setDraft] = React.useState<ScheduleDraft>({})
+  const {
+    notificationsEnabled, notificationsPaused, notificationIntervalHours, notificationTimeZone,
+    notificationAllowedStartHour, notificationAllowedEndHour,
+  } = { ...user, ...draft }
+  const canSave = !updateCurrentUserMutation.isPending && Object.keys(draft).length > 0
 
   const handleNotificationSettingsSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (!canSave) return
 
     updateCurrentUserMutation.mutate(
-      {
-        user: {
-          notificationsEnabled,
-          notificationAllowedStartHour: allowedStartHour,
-          notificationAllowedEndHour: allowedEndHour,
-          notificationTimeZone,
-        },
-      },
+      { expectedUserId: user.id, user: draft },
       {
         onSuccess: () => {
           setDraft({})
@@ -50,75 +45,109 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
       </h3>
 
       <form onSubmit={handleNotificationSettingsSubmit} className="space-y-5">
-        <label className="flex items-center gap-3 text-sm font-bold text-slate-700 dark:text-slate-200">
-          <input
-            type="checkbox"
-            checked={notificationsEnabled}
-            onChange={(event) => setDraft((draft) => ({ ...draft, notificationsEnabled: event.target.checked }))}
-            className="h-4 w-4 rounded border-slate-300 text-primary-500 focus:ring-primary-500"
-          />
-          Notifications enabled
-        </label>
+        <fieldset disabled={updateCurrentUserMutation.isPending} className="min-w-0 space-y-5 disabled:opacity-60">
+          <div className="flex flex-wrap gap-x-6 gap-y-3">
+            <label className="flex items-center gap-3 text-sm font-bold text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={notificationsEnabled}
+                onChange={(event) => setDraft((draft) => ({ ...draft, notificationsEnabled: event.target.checked }))}
+                className="h-4 w-4 rounded border-slate-300 text-primary-500 focus:ring-primary-500"
+              />
+              Scheduled reminders enabled
+            </label>
 
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div className="space-y-2">
-            <label htmlFor="allowed-start-hour" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
-              From
+            <label className="flex items-center gap-3 text-sm font-bold text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={notificationsPaused}
+                onChange={(event) => setDraft((draft) => ({ ...draft, notificationsPaused: event.target.checked }))}
+                className="h-4 w-4 rounded border-slate-300 text-primary-500 focus:ring-primary-500"
+              />
+              Pause scheduled reminders
+            </label>
+          </div>
+
+          <div className="space-y-2 sm:max-w-xs">
+            <label htmlFor="notification-interval-hours" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
+              Reminder interval
             </label>
             <select
-              id="allowed-start-hour"
-              value={allowedStartHour}
-              onChange={(event) => setDraft((draft) => ({ ...draft, allowedStartHour: Number(event.target.value) }))}
+              id="notification-interval-hours"
+              value={notificationIntervalHours}
+              onChange={(event) => setDraft((draft) => ({ ...draft, notificationIntervalHours: Number(event.target.value) }))}
               className="w-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all text-slate-900 dark:text-white"
             >
-              {Array.from({ length: 24 }, (_, hour) => (
-                <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>
+              {notificationIntervalHoursOptions.map((hours) => (
+                <option key={hours} value={hours}>{hours === 1 ? 'Every hour' : `Every ${hours} hours`}</option>
               ))}
             </select>
           </div>
 
-          <div className="space-y-2">
-            <label htmlFor="allowed-end-hour" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
-              To
-            </label>
-            <select
-              id="allowed-end-hour"
-              value={allowedEndHour}
-              onChange={(event) => setDraft((draft) => ({ ...draft, allowedEndHour: Number(event.target.value) }))}
-              className="w-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all text-slate-900 dark:text-white"
-            >
-              {Array.from({ length: 24 }, (_, hour) => (
-                <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>
-              ))}
-            </select>
-          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="space-y-2">
+              <label htmlFor="allowed-start-hour" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
+                From
+              </label>
+              <select
+                id="allowed-start-hour"
+                value={notificationAllowedStartHour}
+                onChange={(event) => setDraft((draft) => ({
+                  ...draft, notificationAllowedStartHour: Number(event.target.value),
+                }))}
+                className="w-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all text-slate-900 dark:text-white"
+              >
+                {Array.from({ length: 24 }, (_, hour) => (
+                  <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>
+                ))}
+              </select>
+            </div>
 
-          <div className="space-y-2">
-            <label htmlFor="notification-time-zone" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
-              Timezone
-            </label>
-            <input
-              id="notification-time-zone"
-              type="text"
-              value={notificationTimeZone}
-              onChange={(event) => setDraft((draft) => ({ ...draft, notificationTimeZone: event.target.value }))}
-              className="w-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all text-slate-900 dark:text-white"
-            />
-            <button
-              type="button"
-              onClick={() => setDraft((draft) => ({
-                ...draft, notificationTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-              }))}
-              className="text-xs font-bold text-primary-500 hover:underline"
-            >
-              Use browser timezone
-            </button>
+            <div className="space-y-2">
+              <label htmlFor="allowed-end-hour" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
+                To
+              </label>
+              <select
+                id="allowed-end-hour"
+                value={notificationAllowedEndHour}
+                onChange={(event) => setDraft((draft) => ({
+                  ...draft, notificationAllowedEndHour: Number(event.target.value),
+                }))}
+                className="w-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all text-slate-900 dark:text-white"
+              >
+                {Array.from({ length: 24 }, (_, hour) => (
+                  <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-2">
+              <label htmlFor="notification-time-zone" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
+                Timezone
+              </label>
+              <input
+                id="notification-time-zone"
+                type="text"
+                value={notificationTimeZone}
+                onChange={(event) => setDraft((draft) => ({ ...draft, notificationTimeZone: event.target.value }))}
+                className="w-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all text-slate-900 dark:text-white"
+              />
+              <button
+                type="button"
+                onClick={() => setDraft((draft) => ({
+                  ...draft, notificationTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                }))}
+                className="text-xs font-bold text-primary-500 hover:underline"
+              >
+                Use browser timezone
+              </button>
+            </div>
           </div>
-        </div>
+        </fieldset>
 
         <button
           type="submit"
-          disabled={updateCurrentUserMutation.isPending}
+          disabled={!canSave}
           className="h-11 px-6 rounded-2xl text-[10px] font-black uppercase tracking-[0.15em] bg-primary-500 text-white enabled:hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
         >
           {updateCurrentUserMutation.isPending ? 'Saving...' : 'Save Notifications'}
