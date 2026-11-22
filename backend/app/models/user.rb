@@ -11,6 +11,7 @@ class User < ApplicationRecord
   has_many :terms, through: :sources
   has_many :push_subscriptions, dependent: :destroy
   has_many :push_notification_deliveries, dependent: :destroy
+  has_many :translation_provider_keys, dependent: :delete_all
 
   normalizes :username, with: ->(username) { username&.strip }
 

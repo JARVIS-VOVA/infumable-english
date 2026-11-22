@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_22_151149) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_22_164101) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -299,6 +299,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_151149) do
     t.index ["user_id"], name: "index_text_import_previews_on_user_id"
   end
 
+  create_table "translation_provider_keys", force: :cascade do |t|
+    t.text "api_key"
+    t.datetime "created_at", null: false
+    t.string "provider", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "user_id", null: false
+    t.bigint "verification_revision", default: 0, null: false
+    t.index ["user_id", "provider"], name: "index_translation_provider_keys_on_user_id_and_provider", unique: true
+  end
+
   create_table "users", force: :cascade do |t|
     t.datetime "confirmation_sent_at"
     t.string "confirmation_token"
@@ -351,4 +361,5 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_151149) do
   add_foreign_key "terms", "sources"
   add_foreign_key "text_import_previews", "sources", on_delete: :cascade
   add_foreign_key "text_import_previews", "users", on_delete: :cascade
+  add_foreign_key "translation_provider_keys", "users", on_delete: :cascade
 end

@@ -1,0 +1,22 @@
+# frozen_string_literal: true
+
+class TranslationProviderKey < ApplicationRecord
+  API_KEY_FORMAT = /\A[!-~]{1,512}\z/
+
+  belongs_to :user
+
+  encryption_key = Rails.application.key_generator.generate_key('translation provider API keys v1', 32)
+  key_provider = ActiveRecord::Encryption::KeyProvider.new(ActiveRecord::Encryption::Key.new(encryption_key))
+  encrypts :api_key, key_provider: key_provider, support_unencrypted_data: false, compress: false
+
+  scope :connected, -> { where.not(api_key: nil) }
+
+  validates :provider, inclusion: { in: TranslationProviderKeyVerification::ENDPOINTS.keys }
+  validates :api_key, format: { with: API_KEY_FORMAT }, allow_nil: true
+
+  private
+
+  def attribute_names_for_serialization
+    super - ['api_key']
+  end
+end

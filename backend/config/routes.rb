@@ -13,6 +13,7 @@ Rails.application.routes.draw do
       resources :users, only: %w[index create show]
       resource :current_user, only: %w[show update]
       resource :sessions, only: %w[create show destroy]
+      resources :translation_provider_keys, only: %w[index update destroy], param: :provider
       resources :push_subscriptions, only: %w[index create update destroy] do
         collection do
           get :vapid_public_key

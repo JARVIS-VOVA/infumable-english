@@ -6,6 +6,7 @@ import { NotificationScheduleSettings } from './NotificationScheduleSettings'
 import { PushDevicesSettings } from './PushDevicesSettings'
 import { DeliveryHistorySettings } from './DeliveryHistorySettings'
 import { AppearanceSettings } from './AppearanceSettings'
+import { TranslationProviderSettings } from './TranslationProviderSettings'
 import type { AuthUser } from 'src/features/auth/types'
 
 const SettingsContent = ({ user }: { user: AuthUser }) => {
@@ -17,6 +18,7 @@ const SettingsContent = ({ user }: { user: AuthUser }) => {
       <NotificationScheduleSettings user={user} />
       <PushDevicesSettings settings={pushSettings} />
       <DeliveryHistorySettings {...pushSettings} />
+      <TranslationProviderSettings userId={user.id} />
       <AppearanceSettings />
     </div>
   )
