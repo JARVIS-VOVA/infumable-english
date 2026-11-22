@@ -125,6 +125,39 @@ RSpec.describe 'Source terms pagination', type: :request do
     end
   end
 
+  it 'updates recipient source progress when an exact match becomes learnt', :aggregate_failures do
+    card = create_term(phrase: 'Bank', meaning: 'берег', learning_score: 2, learning_threshold: 3)
+    create_term(phrase: 'Known', meaning: 'відомий', learnt_at: 1.day.ago)
+    recipient = owner.sources.create!(title: 'Matching dictionary')
+    recipient_path = "/api/v1/sources/#{recipient.id}"
+    match = recipient.terms.create!(
+      phrase: 'BANK', meaning: 'берег', last_reviewed_at: Time.current, next_review_at: 5.minutes.from_now
+    )
+    recipient.terms.create!(phrase: 'Work', meaning: 'праця', next_review_at: 5.minutes.from_now)
+    recipient.terms.create!(phrase: 'Bank', meaning: 'банк')
+
+    get recipient_path
+    expect(response).to have_http_status(:ok)
+    expect(json_response).to include(
+      terms_count: 3, learnt_count: 0, unlearnt_count: 3, learning_count: 2, new_count: 1
+    )
+
+    get "#{source_path}/terms", params: { learnt: false }
+    snapshot = json_response.fetch(:data).sole.fetch(:learning_snapshot)
+    post "#{source_path}/terms/#{card.id}/recall",
+         params: { answer: 'remember', snapshot: snapshot, action_id: SecureRandom.uuid }, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(json_response).to include(newly_learnt: true)
+
+    get recipient_path
+    expect(response).to have_http_status(:ok)
+    expect(json_response).to include(
+      terms_count: 3, learnt_count: 1, unlearnt_count: 2, learning_count: 1, new_count: 1
+    )
+    expect(match.reload).to have_attributes(learnt: true, success_count: 0)
+    expect(recipient.learning_actions).to be_empty
+  end
+
   it 'returns zero for all counts in an empty source' do
     get source_path
 
