@@ -96,6 +96,46 @@ RSpec.describe 'Text import confirmation', type: :request do
     expect(json_response.fetch(:data)).to include(a_hash_including(phrase: 'Work', meaning: nil, learnt: false))
   end
 
+  it 'keeps manual card progress separate from observations in its source', :aggregate_failures do
+    other_source = user.sources.create!(title: 'Another dictionary')
+    matching_card = other_source.terms.create!(phrase: 'BANK', meaning: 'банк')
+    terms_path = "/api/v1/sources/#{source.id}/terms"
+
+    post '/api/v1/terms', params: { term: { source_id: source.id, phrase: 'Bank', meaning: 'банк' } }, as: :json
+    expect(response).to have_http_status(:created)
+    card_id = json_response.sole.fetch(:id)
+
+    get terms_path
+    expect(response).to have_http_status(:ok)
+    card = json_response.fetch(:data).sole
+    expect(card).to include(id: card_id, priority: 1, observed_frequency: nil, learning_score: 0, success_count: 0)
+
+    post "#{terms_path}/#{card_id}/recall",
+         params: { answer: 'remember', snapshot: card.fetch(:learning_snapshot), action_id: SecureRandom.uuid }, as: :json
+    expect(response).to have_http_status(:ok)
+
+    get terms_path
+    expect(response).to have_http_status(:ok)
+    reviewed = json_response.fetch(:data).sole.except(:learning_snapshot)
+    expect(reviewed).to include(id: card_id, priority: 1, observed_frequency: nil, learning_score: 1, success_count: 1,
+                                next_review_at: be_present)
+
+    draft = preview({ bank: 4 }, source_id: source.id)
+    expect(draft.fetch(:words)).to match([a_hash_including(key: 'bank', existing: true, total_occurrences: 4)])
+    confirm(draft.fetch(:id), ['bank'])
+    expect(response).to have_http_status(:ok)
+    expect(json_response).to include(id: source.id)
+
+    get terms_path
+    expect(response).to have_http_status(:ok)
+    expect(json_response.fetch(:data).sole.except(:learning_snapshot)).to eq(reviewed.merge(observed_frequency: 4))
+
+    get "/api/v1/sources/#{other_source.id}/terms"
+    expect(response).to have_http_status(:ok)
+    expect(json_response.fetch(:data).sole).to include(id: matching_card.id, observed_frequency: nil,
+                                                       learning_score: 0, success_count: 0)
+  end
+
   it 'adds the same counts on explicit re-import and preserves the existing card progress', :aggregate_failures do
     learnt_at = 1.day.ago.change(usec: 0)
     monarch = source.terms.create!(phrase: 'King', meaning: 'monarch', learnt_at:)
