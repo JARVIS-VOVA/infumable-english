@@ -40,6 +40,32 @@ RSpec.describe 'Scheduled recall', type: :request do
     end
   end
 
+  it 'scores a distinct early showing in a one-card source without moving the short due date', :aggregate_failures do
+    freeze_time do
+      term = source.terms.create!(phrase: 'bank')
+      first_snapshot = present_card.fetch(:snapshot)
+      due_at = 5.minutes.from_now
+
+      answer(term, first_snapshot, 'remember')
+      expect(response).to have_http_status(:ok)
+      first_receipt = json_response
+      expect(first_receipt.fetch(:card)).to include(learning_score: 1, success_count: 1, next_review_at: due_at.as_json)
+
+      travel 1.minute
+      early = present_card(answered_snapshot: first_snapshot)
+      expect(early.fetch(:card)).to include(id: term.id, learning_score: 1, next_review_at: due_at.as_json)
+      expect(early.fetch(:snapshot)).not_to eq(first_snapshot)
+
+      answer(term, early.fetch(:snapshot), 'remember')
+      expect(response).to have_http_status(:ok)
+      expect(json_response.fetch(:card)).to include(learning_score: 2, success_count: 2, learnt_at: nil,
+                                                   next_review_at: due_at.as_json)
+      expect(term.reload).to have_attributes(learning_score: 2, success_count: 2, next_review_at: due_at)
+
+      expect_receipt_replay(term, first_snapshot, 'remember', first_receipt)
+    end
+  end
+
   it 'reschedules on-time and late successes below the configured threshold', :aggregate_failures do
     allow(ENV).to receive(:fetch).and_call_original
     allow(ENV).to receive(:fetch).with('RECALL_SCORE_THRESHOLD').and_return('4')
