@@ -14,6 +14,7 @@ export type RecallRequest = {
 export type RecallResult = {
   card: Term
   newlyLearnt?: boolean
+  returnedToLearning?: boolean
 }
 
 export type PracticePresentation = {

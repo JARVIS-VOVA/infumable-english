@@ -76,6 +76,10 @@ class RecordRecall
     newly_learnt = !was_learnt && term.learnt?
     RecallMatches.propagate(term, @user, at: at) if newly_learnt
 
-    { card: TermBlueprint.render_as_hash(term), newly_learnt: newly_learnt }
+    {
+      card: TermBlueprint.render_as_hash(term),
+      newly_learnt: newly_learnt,
+      returned_to_learning: was_learnt && !term.learnt?
+    }
   end
 end

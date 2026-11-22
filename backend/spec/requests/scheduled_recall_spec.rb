@@ -133,6 +133,7 @@ RSpec.describe 'Scheduled recall', type: :request do
       travel 1.minute
       expect { answer(riverside, second.fetch(:snapshot), 'forgot') }.not_to change { financial.reload.attributes }
       expect(response).to have_http_status(:ok)
+      expect(json_response).to include(returned_to_learning: false)
       expect(json_response[:card]).to include(id: riverside.id, learning_score: 0, success_count: 0)
       expect(riverside.reload).to have_attributes(learnt_at: nil, next_review_at: 5.minutes.from_now)
       expect(source.learning_actions.order(:id).pluck(:term_id)).to eq([financial.id, riverside.id])
@@ -196,6 +197,8 @@ RSpec.describe 'Scheduled recall', type: :request do
                                   success_count: 3, spacing_step: 0, next_review_at: due_at)
       presentation = present_card
       expect(presentation[:card]).to include(id: term.id, learning_score: 3, next_review_at: due_at.as_json)
+      expect(presentation.fetch(:progress)).to include(terms_count: 1, learnt_count: 1, learning_count: 0)
+      later_presentation = present_card
 
       travel 1.hour
       expect do
@@ -203,15 +206,25 @@ RSpec.describe 'Scheduled recall', type: :request do
       end.not_to change { learnt_match.reload.attributes }
 
       expect(response).to have_http_status(:ok)
-      expect(json_response.fetch(:card)).to include(learning_score: 2, learnt_at: nil, next_review_kind: 'short',
-                                                    next_review_at: 5.minutes.from_now.as_json)
+      receipt = json_response
+      expect(receipt).to include(returned_to_learning: true)
+      expect(receipt.fetch(:card)).to include(learning_score: 2, learnt_at: nil, next_review_kind: 'short',
+                                             next_review_at: 5.minutes.from_now.as_json)
       expect(term.reload).to have_attributes(learning_score: 2, learnt_at: nil, last_reviewed_at: Time.current,
                                              next_review_at: 5.minutes.from_now)
+      expect(present_card.fetch(:progress)).to include(terms_count: 1, learnt_count: 0, learning_count: 1)
+      get "/api/v1/sources/#{source.id}/terms", params: { learnt: true }
+      expect(json_response.fetch(:data)).to be_empty
+
+      answer(term, later_presentation.fetch(:snapshot), 'forgot')
+      expect(response).to have_http_status(:ok)
+      expect(json_response).to include(returned_to_learning: false, card: a_hash_including(learning_score: 1))
+      expect_receipt_replay(term, presentation.fetch(:snapshot), 'forgot', receipt)
     end
   end
 
   it 'preserves short and long review state after missed days without an answer', :aggregate_failures do
-    freeze_time do
+    travel_to Time.utc(2026, 11, 21, 12) do
       learnt = source.terms.create!(phrase: 'Bank', learning_score: 3, success_count: 4, learnt_at: 3.days.ago,
                                     last_reviewed_at: Time.current, last_notified_at: Time.current,
                                     spacing_step: 1, next_review_at: 3.days.from_now)
@@ -219,9 +232,13 @@ RSpec.describe 'Scheduled recall', type: :request do
       started = source.terms.create!(phrase: 'Work', learning_score: 2, success_count: 2,
                                      last_reviewed_at: Time.current, next_review_at: 5.minutes.from_now)
       saved_states = [started, learnt].map { |card| card.reload.attributes }
+      initial_progress = present_card.fetch(:progress)
+      expect(initial_progress).to include(terms_count: 2, learnt_count: 1, review_today_count: 1)
 
       travel 4.days
-      expect(present_card.fetch(:card)).to include(
+      overdue = present_card
+      expect(overdue.fetch(:progress)).to include(terms_count: 2, learnt_count: 1, review_today_count: 2)
+      expect(overdue.fetch(:card)).to include(
         id: started.id, learning_score: 2, success_count: 2, learnt_at: nil,
         next_review_at: started.next_review_at.as_json, next_review_kind: 'short'
       )
@@ -230,6 +247,10 @@ RSpec.describe 'Scheduled recall', type: :request do
         next_review_at: learnt.next_review_at.as_json, next_review_kind: 'long'
       )
       expect([started, learnt].map { |card| card.reload.attributes }).to eq(saved_states)
+
+      get "/api/v1/sources/#{source.id}/terms", params: { learnt: true }
+      expect(json_response.fetch(:data).sole).to include(id: learnt.id, learnt: true, learning_score: 3,
+                                                        learning_threshold: 3, next_review_at: learnt.next_review_at.as_json)
     end
   end
 

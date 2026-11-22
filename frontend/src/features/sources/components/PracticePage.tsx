@@ -25,12 +25,14 @@ type SessionSummary = {
   confirmedAnswer?: { snapshot: string; learnt: boolean }
 }
 const unconfirmedAnswerError = 'Could not confirm your answer was saved.'
+const returnedToLearningFeedback = 'Returned to learning after this answer. Reach the threshold to mark it learnt again.'
 
-const formatAnswerFeedback = ({ card, newlyLearnt }: RecallResult, answer: PracticeAnswer) => {
+const formatAnswerFeedback = ({ card, newlyLearnt, returnedToLearning }: RecallResult, answer: PracticeAnswer) => {
   const phrase = card.phrase || 'This card'
   const translation = answer === 'forgot' && card.phrase && card.meaning ? ` — ${card.meaning}` : ''
-  const achievement = newlyLearnt ? 'Reached the learnt threshold. ' : ''
-  return `${phrase}${translation}. ${achievement}Score after this answer: ${card.learningScore} / ${card.learningThreshold}.`
+  const status = returnedToLearning ? `${returnedToLearningFeedback} `
+    : newlyLearnt ? 'Reached the learnt threshold. ' : ''
+  return `${phrase}${translation}. ${status}Score after this answer: ${card.learningScore} / ${card.learningThreshold}.`
 }
 
 const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: number }) => {
@@ -56,7 +58,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
   const lastRead = React.useRef<PracticePresentation | undefined>(undefined)
   const cardHeading = React.useRef<HTMLHeadingElement>(null)
   const currentSummary = React.useRef(summary)
-  const confirmedFeedback = React.useRef('')
+  const confirmedFeedback = React.useRef<{ details?: string; returnedToLearning?: boolean }>(undefined)
 
   const updateSummary = React.useCallback((next: SessionSummary) => {
     currentSummary.current = next
@@ -98,10 +100,12 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
         epoch: next.learningEpoch,
       })
       if (confirmedAnswer) {
-        const message = currentAnswer ? confirmedFeedback.current || 'Answer saved.'
-          : 'Previous answer confirmed. Showing current progress.'
-        setFeedback(message)
-        confirmedFeedback.current = ''
+        const answerFeedback = confirmedFeedback.current
+        const cardRelearnt = answerFeedback?.returnedToLearning && next.answeredCardLearnt
+        const conciseMessage = answerFeedback?.returnedToLearning ? returnedToLearningFeedback : 'Answer saved.'
+        const currentMessage = cardRelearnt ? 'Answer saved.' : answerFeedback?.details || conciseMessage
+        setFeedback(currentAnswer ? currentMessage : 'Previous answer confirmed. Showing current progress.')
+        confirmedFeedback.current = undefined
       } else if (!sameCycle) {
         setFeedback('')
       }
@@ -215,8 +219,11 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
         if (!mounted.current) return
 
         setUnconfirmedAnswer(undefined)
-        confirmedFeedback.current = wasUnconfirmed || lastRead.current?.snapshot !== snapshot
-          ? '' : formatAnswerFeedback(result, choice)
+        const canShowDetails = !wasUnconfirmed && lastRead.current?.snapshot === snapshot
+        confirmedFeedback.current = {
+          details: canShowDetails ? formatAnswerFeedback(result, choice) : undefined,
+          returnedToLearning: result.returnedToLearning,
+        }
         updateSummary({
           ...currentSummary.current,
           confirmedAnswer: { snapshot, learnt: Boolean(result.newlyLearnt) },
