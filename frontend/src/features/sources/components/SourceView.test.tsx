@@ -1823,6 +1823,39 @@ describe('published dictionary', () => {
     expect(screen.getByText('Score 3 / 3')).toBeTruthy()
   })
 
+  it('cancels an append preview without changing the saved dictionary', async () => {
+    currentUser = author
+    terms = [{ id: 1, phrase: 'King', meaning: 'monarch', sourceId: source.id, observedFrequency: 2 }]
+    vi.mocked(api.post).mockResolvedValueOnce({ data: {
+      id: 'discarded-append',
+      words: [
+        { key: 'king', phrase: 'King', existing: true, addedOccurrences: 3, totalOccurrences: 5 },
+        { key: 'jon', phrase: 'Jon', existing: false, addedOccurrences: 1, totalOccurrences: 1 },
+      ],
+    } })
+    vi.mocked(api.delete).mockResolvedValueOnce({ status: 204 })
+    renderSources()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
+    await user.type(screen.getByLabelText('Text to analyze'), 'King king king Jon')
+    await user.click(screen.getByRole('button', { name: 'Preview import' }))
+    const king = await screen.findByRole('row', { name: /King.*In dictionary/ })
+    expect(within(king).getAllByRole('cell').slice(1).map((cell) => cell.textContent)).toEqual(['3', '5'])
+    expect(screen.getByText('Observed occurrences: 2')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Cancel preview' }))
+    await screen.findByRole('button', { name: 'Preview import' })
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith(`${textImportsPath}/discarded-append`)
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
+      sourceId: source.id, frequencies: [{ key: 'king', occurrences: 3 }, { key: 'jon', occurrences: 1 }],
+    })
+    expect(screen.queryByRole('button', { name: 'Save import' })).toBeNull()
+    expect(screen.queryByText('Jon')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Unlearned (1)' })).toBeTruthy()
+    expect(screen.getByText('Observed occurrences: 2')).toBeTruthy()
+  })
+
   it('shows the damaged file and retries confirmation of the four valid files without a new preview', async () => {
     currentUser = author
     const kingCard = { id: 1, phrase: 'King', meaning: null, sourceId: source.id, observedFrequency: 2 }

@@ -17,22 +17,29 @@ RSpec.describe 'Text import confirmation', type: :request do
     end.not_to change(user.sources, :count)
     expect(response.headers['Cache-Control']).to include('no-store')
     preview = json_response
-    expect(preview.fetch(:words)).to match([
-      a_hash_including(key: 'king', phrase: 'King', total_occurrences: 2),
-      a_hash_including(key: 'jon', phrase: 'Jon', total_occurrences: 1)
-    ])
+    expect(preview.fetch(:words)).to contain_exactly(
+      { key: 'king', phrase: 'King', existing: false, added_occurrences: 2, total_occurrences: 2 },
+      { key: 'jon', phrase: 'Jon', existing: false, added_occurrences: 1, total_occurrences: 1 }
+    )
     id = preview.fetch(:id)
 
     confirm(id, ['king'])
     expect(response).to have_http_status(:ok)
-    source_id = json_response.fetch(:id)
+    result = json_response
+    source_id = result.fetch(:id)
     imported = user.sources.find(source_id)
     expect(imported).to have_attributes(title: 'Imported books', is_public: true)
-    expect(imported.terms.pluck(:phrase)).to contain_exactly('King')
+    original_card = imported.terms.sole
+
+    expect { confirm(id, ['king']) }.not_to change(user.sources, :count)
+    expect(response).to have_http_status(:ok)
+    expect(json_response).to eq(result)
+    expect(imported.terms.sole).to eq(original_card)
+    expect(original_card).to have_attributes(phrase: 'King', observed_frequency: 2)
     expect(imported.phrase_frequencies.pluck(:phrase_key, :occurrences)).to contain_exactly(['king', 2], ['jon', 1])
     expect(user.text_import_previews.find(id)).to have_attributes(inputs: {}, source_attributes: nil)
 
-    original_card_id = imported.terms.sole.id
+    original_card_id = original_card.id
     delete "/api/v1/terms/#{original_card_id}", as: :json
     expect(response).to have_http_status(:ok)
     confirm(id, [nil])
@@ -56,6 +63,21 @@ RSpec.describe 'Text import confirmation', type: :request do
     imported.destroy!
     expect { confirm(id, ['king']) }.not_to change(user.sources, :count)
     expect(response).to have_http_status(:not_found)
+  end
+
+  it 'discards a new-source draft without saving a source, cards, or occurrences', :aggregate_failures do
+    draft = preview({ king: 3, jon: 2 }, source: { title: 'Canceled dictionary', is_public: true })
+    id = draft.fetch(:id)
+
+    expect do
+      delete "#{path}/#{id}"
+      expect(response).to have_http_status(:no_content)
+      confirm(id, ['king'])
+      expect(response).to have_http_status(:not_found)
+    end.not_to change { [user.sources.count, Term.count, SourcePhraseFrequency.count, SourceTextInput.count] }
+
+    expect(user.sources).to be_empty
+    expect(user.text_import_previews).to be_empty
   end
 
   it 'previews and saves distinct word forms with counts scoped to each source', :aggregate_failures do
@@ -139,14 +161,15 @@ RSpec.describe 'Text import confirmation', type: :request do
   it 'adds the same counts on explicit re-import and preserves the existing card progress', :aggregate_failures do
     learnt_at = 1.day.ago.change(usec: 0)
     monarch = source.terms.create!(phrase: 'King', meaning: 'monarch', learnt_at:)
-    source.terms.create!(phrase: 'KING', meaning: 'chief')
+    chief = source.terms.create!(phrase: 'KING', meaning: 'chief')
     SourceProcessor.new(text: 'king king', source_id: source.id).call
-    counts = { king: 3, jon: 2 }
+    counts = { king: 3, jon: 2, winterfell: 1 }
     first = preview(counts, source_id: source.id)
     id = first.fetch(:id)
     expect(first.fetch(:words)).to contain_exactly(
       { key: 'king', phrase: 'King', existing: true, added_occurrences: 3, total_occurrences: 5 },
-      { key: 'jon', phrase: 'Jon', existing: false, added_occurrences: 2, total_occurrences: 2 }
+      { key: 'jon', phrase: 'Jon', existing: false, added_occurrences: 2, total_occurrences: 2 },
+      { key: 'winterfell', phrase: 'Winterfell', existing: false, added_occurrences: 1, total_occurrences: 1 }
     )
     expect(monarch.observed_frequency).to eq(2)
     expect(source.text_inputs).to be_empty
@@ -159,14 +182,25 @@ RSpec.describe 'Text import confirmation', type: :request do
     expect(source.terms.pluck(:meaning)).to contain_exactly('monarch', 'chief')
 
     repeated = preview(counts, source_id: source.id)
-    expect(repeated.fetch(:words)).to include(
+    expect(repeated.fetch(:words)).to contain_exactly(
       a_hash_including(key: 'king', added_occurrences: 3, total_occurrences: 8),
-      a_hash_including(key: 'jon', existing: false, added_occurrences: 2, total_occurrences: 4)
+      a_hash_including(key: 'jon', existing: false, added_occurrences: 2, total_occurrences: 4),
+      a_hash_including(key: 'winterfell', existing: false, added_occurrences: 1, total_occurrences: 2)
     )
     confirm(repeated.fetch(:id), ['jon'])
     expect(response).to have_http_status(:ok)
-    expect(source.terms.find_by!(phrase: 'Jon').observed_frequency).to eq(4)
+    result = json_response
+    jon = source.terms.find_by!(phrase: 'Jon')
+
+    confirm(repeated.fetch(:id), ['jon'])
+    expect(response).to have_http_status(:ok)
+    expect(json_response).to eq(result)
+    expect(source.terms.ids).to contain_exactly(monarch.id, chief.id, jon.id)
+    expect(jon.observed_frequency).to eq(4)
     expect(monarch.reload.observed_frequency).to eq(8)
+    expect(source.phrase_frequencies.pluck(:phrase_key, :occurrences)).to contain_exactly(
+      ['king', 8], ['jon', 4], ['winterfell', 2]
+    )
     expect(source.text_inputs).to be_empty
   end
 
@@ -413,7 +447,12 @@ RSpec.describe 'Text import confirmation', type: :request do
     expect(response).to have_http_status(:ok)
     original_card = card.reload.attributes
 
-    id = preview({ jon: 2, king: 1 }, source_id: source.id).fetch(:id)
+    draft = preview({ jon: 2, king: 1 }, source_id: source.id)
+    expect(draft.fetch(:words).pluck(:key, :existing, :added_occurrences, :total_occurrences)).to contain_exactly(
+      ['jon', true, 2, 4], ['king', false, 1, 1]
+    )
+    expect(card.observed_frequency).to eq(2)
+    id = draft.fetch(:id)
     reader = create(:user)
     authenticate(reader)
     post path, params: { source_id: source.id, frequencies: rows(king: 1) }, as: :json
