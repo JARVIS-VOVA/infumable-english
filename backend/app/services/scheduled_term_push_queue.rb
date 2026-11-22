@@ -24,14 +24,6 @@ class ScheduledTermPushQueue
   end
 
   def extra_practice_card
-    scope = @cards.with_learnt_status(false)
-    scope = @cards unless scope.exists?
-
-    # NOTE: Exponential sampling keeps memory usage independent of card weights.
-    term_id = scope.join_phrase_frequencies.pluck(Term.arel_table[:id], Arel.sql(Term::FREQUENCY_RANK)).min_by do |_id, weight|
-      -Math.log(1.0 - rand) / [weight.to_i, 1].max
-    end&.first
-
-    scope.find_by(id: term_id) if term_id
+    @cards.order(Arel.sql('GREATEST(last_reviewed_at, last_notified_at) ASC NULLS FIRST'), :id).first
   end
 end

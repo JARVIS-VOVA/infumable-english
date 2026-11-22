@@ -207,7 +207,7 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       expect(messages.sole).to include(term_id: second.id)
     end
 
-    it 'sends due reviews and then new cards in order of observed text frequency', :aggregate_failures do
+    it 'sends due reviews once before new cards in order of observed text frequency', :aggregate_failures do
       due_learnt = source.terms.create!(phrase: 'known', learnt_at: 1.day.ago, next_review_at: 1.minute.ago)
       next_due = source.terms.create!(phrase: 'started', next_review_at: 30.minutes.from_now,
                                       last_reviewed_at: 1.day.ago, last_notified_at: 15.minutes.ago)
@@ -229,7 +229,28 @@ RSpec.describe 'Scheduled push reviews', type: :request do
 
       expect(messages.size).to eq(4)
       expect(due_learnt.reload.next_review_at).to be < Time.current
+      expect(next_due.reload.next_review_at).to be < Time.current
       expect(common.reload).to have_attributes(learning_score: 0, last_reviewed_at: nil, next_review_at: nil)
+    end
+
+    it 'rotates extra practice by oldest latest activity across all cards', :aggregate_failures do
+      recently_sent = source.terms.create!(phrase: 'recently sent', priority: 1_000,
+                                           last_reviewed_at: 8.days.ago, last_notified_at: 1.day.ago)
+      recently_reviewed = source.terms.create!(phrase: 'recently reviewed',
+                                               last_reviewed_at: 3.days.ago, last_notified_at: 7.days.ago)
+      sent_only = source.terms.create!(phrase: 'sent only', last_notified_at: 4.days.ago)
+      learnt = source.terms.create!(phrase: 'learnt', learnt_at: 5.days.ago, learning_score: 3, success_count: 4,
+                                    last_reviewed_at: 5.days.ago, next_review_at: 1.day.from_now)
+      cards = [learnt, sent_only, recently_reviewed, recently_sent]
+
+      cards.each do |expected|
+        expect { deliver_scheduled_review }.not_to change { learning_state(*cards) }
+        expect(expected.reload.last_notified_at).to eq(Time.current)
+        travel 1.hour
+      end
+
+      expect(messages.pluck(:term_id)).to eq(cards.map(&:id))
+      expect(source.learning_actions).to be_empty
     end
 
     it 'sends an ungraded review with both actions when every card is untranslated', :aggregate_failures do
