@@ -351,11 +351,11 @@ const TextImportAttempt = ({ sourceId, onSaved, hasAttemptedConfirmation, onReta
         />
       </div>
       <div className="space-y-2">
-        <label htmlFor={`${fieldId}-files`} className="block text-sm font-semibold">Upload TXT, SRT, or VTT files</label>
+        <label htmlFor={`${fieldId}-files`} className="block text-sm font-semibold">Upload TXT, SRT, VTT, or EPUB files</label>
         <input
           id={`${fieldId}-files`}
           type="file"
-          accept=".txt,.srt,.vtt"
+          accept=".txt,.srt,.vtt,.epub"
           multiple
           disabled={pending}
           className={`block max-w-full rounded-lg text-sm text-slate-700 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:font-semibold dark:text-slate-300 dark:file:bg-slate-800 dark:file:text-slate-100 ${controlClass}`}

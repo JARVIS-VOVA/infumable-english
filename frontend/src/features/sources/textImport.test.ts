@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { readEpubText } from './epubText'
+import { epubCounts, epubFixture, epubFrequencies, svgRowSpacingFixture } from './testFixtures/epubFixture'
 import { prepareTextImport } from './textImport'
 
 const countsFrom = async (text: string, files: File[] = []) => {
@@ -7,6 +9,110 @@ const countsFrom = async (text: string, files: File[] = []) => {
 }
 
 describe('local text import', () => {
+  it('reads EPUB chapters and inline SVG text in order while excluding navigation, markup and non-reading resources', async () => {
+    const file = epubFixture('Book.EPUB')
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    try {
+      expect((await readEpubText(file)).trim().split(/\s+/)).toEqual([
+        'First', 'Jon', 'Café', 'can’t', 'Work', 'KING', 'Stay', 'Before', 'Reading', 'sentence', 'Next', 'line', 'After',
+        'Token', 'Boundary', 'Second', 'King', 'Café', 'works', 'ready', 'Hyphenation', 'hyphenation', 'hyphenation', 'Written',
+        'First', 'line', 'Second', 'line', 'Workshop', 'Sameline', 'Glyphrun', 'Restored', 'Restyled',
+        'Relative', 'row', 'Following', 'row', 'hyphenation', 'discretionary',
+      ])
+      expect(await prepareTextImport('', [file])).toEqual({
+        frequencies: epubFrequencies,
+        files: [{ name: file.name, ...epubCounts }],
+      })
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      fetch.mockRestore()
+    }
+  })
+
+  it('separates SVG rows positioned with absolute y and relative dy, and preserves same-row words', async () => {
+    const counts = await countsFrom('', [epubFixture()])
+
+    expect(counts).toMatchObject({ first: 2, line: 3, second: 2, relative: 1, row: 2, following: 1, workshop: 1, sameline: 1, glyphrun: 1 })
+    expect(counts).not.toHaveProperty('linesecond')
+    expect(counts).not.toHaveProperty('rowfollowing')
+  })
+
+  it('joins words at a discretionary hyphen across SVG rows and preserves the SVG boundary with XHTML', async () => {
+    const counts = await countsFrom('', [epubFixture()])
+
+    expect(counts).toMatchObject({ hyphenation: 4, discretionary: 1, token: 1, boundary: 1 })
+    expect(Object.keys(counts).filter((key) => /^(hyphen|ation|discre|tionary|tokenboundary)$/.test(key))).toEqual([])
+  })
+
+  it('separates indented SVG rows and rows following implicit starting coordinates', async () => {
+    const counts = await countsFrom('', [svgRowSpacingFixture()])
+
+    expect(counts).toMatchObject({
+      first: 1, line: 2, second: 1, relative: 1, row: 2, next: 1,
+      default: 1, start: 2, following: 1, implicit: 1, baseline: 2, another: 1,
+    })
+    expect(Object.keys(counts).filter((key) => /^(linesecond|rownext|startfollowing|baselineanother)$/.test(key))).toEqual([])
+  })
+
+  it('preserves nonbreaking and XML-preserved spaces after SVG soft hyphens', async () => {
+    const counts = await countsFrom('', [svgRowSpacingFixture()])
+
+    expect(counts).toMatchObject({ free: 1, range: 1, narrow: 1, space: 1, table: 1, cloth: 1, fingerprint: 1 })
+    expect(Object.keys(counts).filter((key) => /^(freerange|narrowspace|tablecloth|finger|print)$/.test(key))).toEqual([])
+  })
+
+  it('handles SVG discretionary hyphens independently of text and CDATA fragmentation', async () => {
+    const counts = await countsFrom('', [svgRowSpacingFixture()])
+
+    expect(counts).toMatchObject({
+      discretionary: 3, international: 1, coordination: 2, customizable: 1, bookshelf: 1,
+      hand: 1, made: 1, over: 1, hear: 1, pair: 1, bond: 1, sun: 2, burst: 2, moon: 1, light: 1,
+    })
+    expect(Object.keys(counts).filter((key) => /^(discre|tionary|inter|national|custom|izable|handmade|overhear|pairbond|sunburst|moonlight|book|shelf)$/.test(key))).toEqual([])
+  })
+
+  it('removes default SVG line breaks while keeping authored horizontal space across them', async () => {
+    const counts = await countsFrom('', [svgRowSpacingFixture()])
+
+    expect(counts).toMatchObject({
+      discretionary: 3, coordination: 2, sun: 2, burst: 2, brush: 1, wood: 1,
+      sea: 1, shore: 1, gold: 1, fish: 1,
+    })
+    expect(Object.keys(counts).filter((key) => /^(discre|tionary|coor|dination|sunburst|brushwood|seashore|goldfish)$/.test(key))).toEqual([])
+  })
+
+  it('excludes hidden SVG text and honors direct visibility overrides of inherited visibility', async () => {
+    const counts = await countsFrom('', [epubFixture()])
+
+    expect(counts).toMatchObject({ restored: 1, restyled: 1 })
+    expect(Object.keys(counts).filter((key) => /hiddenattribute|undisplayedstyle|invisibleopacity|inherited|maskedafter/.test(key))).toEqual([])
+  })
+
+  it('removes discretionary hyphens in EPUB while preserving TXT and pasted text tokenization', async () => {
+    const text = 'hyphen\u00adation'
+    const counts = await countsFrom(text, [epubFixture(), new File([text], 'sample.txt')])
+
+    expect(counts).toMatchObject({ hyphenation: 4, hyphen: 2, ation: 2 })
+  })
+
+  it('adds every valid EPUB copy and discards all chapters from a damaged EPUB in a mixed batch', async () => {
+    const damaged = epubFixture('damaged.epub', true)
+    const file = epubFixture()
+    const subtitle = new File(['WEBVTT\n\n00:01.000 --> 00:05.000\nJon'], 'episode.vtt')
+    const result = await prepareTextImport('King', [file, damaged, subtitle, epubFixture('copy.epub')])
+
+    expect(Object.fromEntries(result.frequencies.map(({ key, occurrences }) => [key, occurrences]))).toEqual(
+      Object.fromEntries(epubFrequencies.map(({ key, occurrences }) => [key, occurrences * 2 + Number(['king', 'jon'].includes(key))])),
+    )
+    expect(result.files).toEqual([
+      { name: 'Pasted text', wordCount: 1, occurrences: 1 },
+      { name: file.name, ...epubCounts },
+      { name: damaged.name, error: 'Could not read the EPUB. Check that it is a valid, unprotected book.' },
+      { name: subtitle.name, wordCount: 1, occurrences: 1 },
+      { name: 'copy.epub', ...epubCounts },
+    ])
+  })
+
   it('adds every copy in the same batch, including pasted text, and keeps distinct word forms', async () => {
     const dialogue = 'King KING Jon’s Jon\'s Jon‘s Jonʼs Work WORKS Worked. Cafe\u0301 café ΟΣ'
     const files = [new File([dialogue], 'first.TXT'), new File([dialogue], 'second.txt')]
@@ -68,7 +174,7 @@ describe('local text import', () => {
       frequencies: [],
       files: [
         { name: 'unreadable.srt', error: 'Could not read this file.' },
-        { name: 'wrong.doc', error: 'Choose a TXT, SRT, or VTT file.' },
+        { name: 'wrong.doc', error: 'Choose a TXT, SRT, VTT, or EPUB file.' },
       ],
     })
   })

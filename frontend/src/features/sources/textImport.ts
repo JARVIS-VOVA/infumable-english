@@ -1,7 +1,8 @@
 import { decodeHTML } from 'entities/decode'
 import type { ImportFrequency } from './api/textImports'
+import { readEpubText } from './epubText'
 
-type Format = 'txt' | 'srt' | 'vtt'
+type Format = 'txt' | 'srt' | 'vtt' | 'epub'
 
 export type ImportFileResult =
   | { name: string; error: string }
@@ -110,8 +111,16 @@ const countInput = (name: string, content: string, format: Format, totals: Map<s
 const countFile = async (file: File, totals: Map<string, number>): Promise<ImportFileResult> => {
   const extension = file.name.split('.').at(-1)?.toLowerCase()
   const name = file.name
-  if (!name.includes('.') || (extension !== 'txt' && extension !== 'srt' && extension !== 'vtt')) {
-    return { name, error: 'Choose a TXT, SRT, or VTT file.' }
+  if (!name.includes('.') || (extension !== 'txt' && extension !== 'srt' && extension !== 'vtt' && extension !== 'epub')) {
+    return { name, error: 'Choose a TXT, SRT, VTT, or EPUB file.' }
+  }
+
+  if (extension === 'epub') {
+    try {
+      return countInput(name, await readEpubText(file), extension, totals)
+    } catch {
+      return { name, error: 'Could not read the EPUB. Check that it is a valid, unprotected book.' }
+    }
   }
 
   let bytes: Uint8Array

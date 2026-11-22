@@ -11,6 +11,7 @@ import { AppProviders } from 'src/providers/AppProviders'
 import type { PublicSource, Source, SourceDetails, SourceTerm } from '../types'
 import { sourceKey, sourceSettingsKey } from '../api/getSource'
 import { sourceDuplicatesKey, type SourceDuplicateGroup } from '../api/sourceDuplicates'
+import { epubCounts, epubFixture, epubFrequencies } from '../testFixtures/epubFixture'
 import { prepareTextImport } from '../textImport'
 import type { TextImportWorkerRequest, TextImportWorkerResponse } from '../textImport.worker'
 import PublicSourcesPage from './PublicSourcesPage'
@@ -29,6 +30,7 @@ const sourceTermsPath = `/api/v1${sourcePath}/terms`
 const recallPath = (termId: number) => `${sourceTermsPath}/${termId}/recall`
 const duplicatesPath = `/api/v1${sourcePath}/duplicates`
 const textImportsPath = '/api/v1/text_imports'
+const uploadTextLabel = 'Upload TXT, SRT, VTT, or EPUB files'
 const otherSourcePath = '/sources/20'
 const otherSource: Source = {
   id: 20, title: 'Another source', isPublic: false, userId: author.id, targetLanguage: null, settingsRevision: 0,
@@ -1937,6 +1939,41 @@ describe('published dictionary', () => {
     expect(screen.getByText('Observed occurrences: 2')).toBeTruthy()
   })
 
+  it.each([true, false])('previews and confirms EPUB using only word counts (new source: %s)', async (newSource) => {
+    currentUser = author
+    const title = 'Imported book'
+    const previewId = 'epub-preview'
+    vi.mocked(api.post).mockResolvedValueOnce({ data: {
+      id: previewId,
+      words: epubFrequencies.map(({ key, occurrences }) => ({
+        key, phrase: key, existing: false, addedOccurrences: occurrences, totalOccurrences: occurrences,
+      })),
+    } }).mockResolvedValueOnce({ data: source })
+    renderSources(newSource ? '/sources/my' : sourcePath)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: newSource ? 'Create from text' : 'Analyze Text' }))
+    if (newSource) await user.type(screen.getByLabelText('Title'), title)
+
+    const file = epubFixture()
+    const broken = new File(['This is not an EPUB'], 'broken.epub')
+    await user.upload(screen.getByLabelText(uploadTextLabel), [broken, file])
+    await user.click(screen.getByRole('button', { name: 'Preview import' }))
+
+    await screen.findByRole('heading', { name: 'Review import' })
+    const files = within(screen.getByRole('list', { name: 'Import files' }))
+    expect(within(files.getByText(broken.name).closest('li')!).getByText(/Could not read the EPUB/)).toBeTruthy()
+    expect(within(files.getByText(file.name).closest('li')!).getByText(`${epubCounts.wordCount} unique words · ${epubCounts.occurrences} occurrences`)).toBeTruthy()
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
+      ...(newSource ? { source: { title, isPublic: false } } : { sourceId: source.id }),
+      frequencies: epubFrequencies,
+    })
+
+    await user.click(await screen.findByRole('button', { name: newSource ? 'Create source' : 'Save import' }))
+    expect(api.post).toHaveBeenLastCalledWith(`${textImportsPath}/${previewId}/confirm`, {
+      selectedKeys: epubFrequencies.map(({ key }) => key),
+    })
+  })
+
   it('shows the damaged file and retries confirmation of the four valid files without a new preview', async () => {
     currentUser = author
     const kingCard = { id: 1, phrase: 'King', meaning: null, sourceId: source.id, observedFrequency: 2 }
@@ -1969,9 +2006,8 @@ describe('published dictionary', () => {
     const user = userEvent.setup()
 
     await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
-    const uploadLabel = 'Upload TXT, SRT, or VTT files'
     const batch = [subtitle, vtt, badFile, third, fourth]
-    await user.upload(screen.getByLabelText(uploadLabel), batch)
+    await user.upload(screen.getByLabelText(uploadTextLabel), batch)
     await user.click(screen.getByRole('button', { name: 'Preview import' }))
 
     expect(await screen.findByText('Processing locally… 3 of 5 processed.')).toBeTruthy()
@@ -2016,9 +2052,9 @@ describe('published dictionary', () => {
 
     const confirms = vi.mocked(api.post).mock.calls.slice(1)
     expect(confirms).toEqual(Array(2).fill([`${textImportsPath}/preview-2/confirm`, { selectedKeys: [] }]))
-    expect(screen.getByLabelText<HTMLInputElement>(uploadLabel).files).toHaveLength(0)
-    await user.upload(screen.getByLabelText(uploadLabel), subtitle)
-    expect(screen.getByLabelText<HTMLInputElement>(uploadLabel).files?.item(0)).toBe(subtitle)
+    expect(screen.getByLabelText<HTMLInputElement>(uploadTextLabel).files).toHaveLength(0)
+    await user.upload(screen.getByLabelText(uploadTextLabel), subtitle)
+    expect(screen.getByLabelText<HTMLInputElement>(uploadTextLabel).files?.item(0)).toBe(subtitle)
   })
 
   it.each(['collapse', 'navigation'])('stops local processing on %s and ignores late results', async (exit) => {
@@ -2035,7 +2071,7 @@ describe('published dictionary', () => {
     const user = userEvent.setup()
 
     await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
-    await user.upload(screen.getByLabelText('Upload TXT, SRT, or VTT files'), file)
+    await user.upload(screen.getByLabelText(uploadTextLabel), file)
     await user.click(screen.getByRole('button', { name: 'Preview import' }))
     expect(await screen.findByText('Processing locally… 0 of 1 processed.')).toBeTruthy()
 
@@ -2107,7 +2143,7 @@ describe('published dictionary', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
     await user.type(screen.getByLabelText('Text to analyze'), 'Jon Jon')
-    await user.upload(screen.getByLabelText('Upload TXT, SRT, or VTT files'), new File(['Ready'], 'episode.txt'))
+    await user.upload(screen.getByLabelText(uploadTextLabel), new File(['Ready'], 'episode.txt'))
     await user.click(screen.getByRole('button', { name: 'Preview import' }))
     await user.click(await screen.findByRole('button', { name: 'Back' }))
 
@@ -2153,7 +2189,7 @@ describe('published dictionary', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
     const preview = async (file: File) => {
-      await user.upload(screen.getByLabelText('Upload TXT, SRT, or VTT files'), file)
+      await user.upload(screen.getByLabelText(uploadTextLabel), file)
       await user.click(screen.getByRole('button', { name: 'Preview import' }))
       await screen.findByRole('button', { name: 'Save import' })
       return within(screen.getByRole('region', { name: 'Word frequencies' }))
@@ -2216,7 +2252,7 @@ describe('published dictionary', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
     expect(await screen.findByText('Observed occurrences: 2')).toBeTruthy()
-    await user.upload(screen.getByLabelText('Upload TXT, SRT, or VTT files'), batch)
+    await user.upload(screen.getByLabelText(uploadTextLabel), batch)
     await user.click(screen.getByRole('button', { name: 'Preview import' }))
 
     expect((await screen.findByText('No text could be imported.')).getAttribute('role')).toBe('status')
@@ -2374,7 +2410,7 @@ describe('published dictionary', () => {
           await activity.promise
           return readFile()
         })
-        await user.upload(within(analyzer).getByLabelText('Upload TXT, SRT, or VTT files'), file)
+        await user.upload(within(analyzer).getByLabelText(uploadTextLabel), file)
       } else {
         await user.type(within(analyzer).getByLabelText('Text to analyze'), 'Jon')
       }
@@ -2479,6 +2515,7 @@ describe('published dictionary', () => {
     expect(await screen.findByText('1 / 11 learnt')).toBeTruthy()
     expect(screen.getByText('9%')).toBeTruthy()
     await actions.click(screen.getByRole('button', { name: 'Import from Excel' }))
+    expect(screen.getByText('Put the word or phrase in column A and the optional translation in column B. Blank rows are skipped.')).toBeTruthy()
     await actions.upload(document.querySelector<HTMLInputElement>('input[type=file]')!, xlsxFile(sheet))
     await screen.findByText('1 row ready to upload')
     await actions.click(screen.getByRole('button', { name: 'Upload terms' }))
