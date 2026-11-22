@@ -16,6 +16,7 @@ import { TermForm } from 'src/features/terms/components/TermForm'
 import { useUser } from 'src/features/auth/api/getUser'
 import { useUpdateSource } from '../api/updateSource'
 import { useDeleteSource } from '../api/deleteSource'
+import type { SourceDetails } from '../types'
 import { createTermsBulk, type BulkCreateTermInput } from 'src/features/terms/api/createTermsBulk'
 import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
 import type { Term } from 'src/features/terms/types'
@@ -28,6 +29,7 @@ import { useDictionaryLearning } from './useDictionaryLearning'
 import { isOnline } from './recallSession'
 
 type TermsTab = 'unlearned' | 'learnt' | 'duplicates'
+type SourceSettings = { title: string; targetLanguage: string; isPublic: boolean }
 
 const isCurrentRead = (queryClient: QueryClient, key: QueryKey, renderedData: unknown) => {
   const read = queryClient.getQueryState(key)
@@ -42,10 +44,8 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
   const deleteSourceMutation = useDeleteSource()
   const [activeTermsTab, setActiveTermsTab] = React.useState<TermsTab>('unlearned')
   const [activeAddTab, setActiveAddTab] = React.useState<'manual' | 'analyze' | 'xlsx' | null>(null)
-  const [isEditSourceOpen, setIsEditSourceOpen] = React.useState(false)
+  const [editSource, setEditSource] = React.useState<{ original: SourceSettings; draft: SourceSettings } | null>(null)
   const [editingTerm, setEditingTerm] = React.useState<Term | null>(null)
-  const [editTitle, setEditTitle] = React.useState('')
-  const [editIsPublic, setEditIsPublic] = React.useState(false)
   const [importFileName, setImportFileName] = React.useState('')
   const [importTerms, setImportTerms] = React.useState<BulkCreateTermInput[]>([])
   const [importError, setImportError] = React.useState('')
@@ -57,7 +57,8 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
   const isOwner = source?.userId === viewerId && learntCount !== undefined
   const learntPercent = isOwner && source.termsCount > 0 ? Math.floor((learntCount * 100) / source.termsCount) : 0
   const isTextImportOpen = activeAddTab === 'analyze'
-  const isEditingSource = isOwner && isEditSourceOpen
+  const sourceEditor = isOwner ? editSource : null
+  const isSavingSource = updateSourceMutation.isPending
   const sourceAccessLost = isApiAccessError(error)
   const canLoadTerms = !isLoading && !sourceAccessLost && (isOwner || (!error && !!source?.isPublic))
   const showDuplicates = isOwner && activeTermsTab === 'duplicates'
@@ -237,19 +238,42 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
     toast.error('Only .xlsx and .xls files are supported.')
   }, [fileRejections])
 
+  const updateSourceDraft = (changes: Partial<SourceSettings>) => {
+    setEditSource((editor) => editor && { ...editor, draft: { ...editor.draft, ...changes } })
+  }
+
+  const openSourceEditor = () => {
+    const read = queryClient.getQueryState<SourceDetails>(sourceKey(sourceId, viewerId))
+    const latest = read?.data
+    if (latest?.userId !== viewerId || latest.learntCount === undefined || isApiAccessError(read?.error)) return
+
+    const settings = { title: latest.title, targetLanguage: latest.targetLanguage ?? '', isPublic: latest.isPublic }
+    setEditSource({ original: settings, draft: settings })
+  }
+
   const handleSaveSource = async () => {
-    if (!source || !editTitle.trim()) return
+    if (!source || !sourceEditor || isSavingSource) return
+
+    const { original, draft } = sourceEditor
+    const title = draft.title.trim()
+    if (!title) return
+
+    const targetLanguage = draft.targetLanguage.trim()
+    const languageChanged = targetLanguage.toLowerCase() !== original.targetLanguage.trim().toLowerCase()
+    const changes = {
+      ...(title !== original.title.trim() && { title }),
+      ...(languageChanged && { targetLanguage: targetLanguage || null }),
+      ...(draft.isPublic !== original.isPublic && { isPublic: draft.isPublic }),
+    }
+    if (Object.keys(changes).length === 0) {
+      setEditSource(null)
+      return
+    }
 
     try {
-      await updateSourceMutation.mutateAsync({
-        id: source.id,
-        source: {
-          title: editTitle.trim(),
-          isPublic: editIsPublic,
-        },
-      })
+      await updateSourceMutation.mutateAsync({ id: source.id, source: changes })
       toast.success('Source updated')
-      setIsEditSourceOpen(false)
+      setEditSource(null)
     } catch (err) {
       toast.error(getApiErrorMessage(err, 'Could not update source'))
     }
@@ -310,19 +334,31 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
       {source && canReadSource && (
         <div className="space-y-8">
           <Card padding="lg">
-            {isEditingSource ? (
+            {sourceEditor ? (
               <div className="space-y-4">
                 <Input
                   label="Title"
-                  value={editTitle}
-                  onChange={(event) => setEditTitle(event.target.value)}
+                  value={sourceEditor.draft.title}
+                  onChange={(event) => updateSourceDraft({ title: event.target.value })}
+                  disabled={isSavingSource}
+                  fullWidth
+                />
+                <Input
+                  label="Target language"
+                  value={sourceEditor.draft.targetLanguage}
+                  onChange={(event) => updateSourceDraft({ targetLanguage: event.target.value })}
+                  helperText="Use a language code such as uk, pl, or pt-BR. Leave it empty to clear the setting."
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  disabled={isSavingSource}
                   fullWidth
                 />
                 <label className="inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
                   <input
                     type="checkbox"
-                    checked={editIsPublic}
-                    onChange={(event) => setEditIsPublic(event.target.checked)}
+                    checked={sourceEditor.draft.isPublic}
+                    onChange={(event) => updateSourceDraft({ isPublic: event.target.checked })}
+                    disabled={isSavingSource}
                   />
                   Public source
                 </label>
@@ -335,7 +371,7 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
                 {source.termsCount} terms
               </span>
               <span className="text-[10px] uppercase font-black tracking-widest px-2 py-1 rounded-full border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300">
-                {(isEditingSource ? editIsPublic : source.isPublic) ? 'Public' : 'Private'}
+                {(sourceEditor?.draft.isPublic ?? source.isPublic) ? 'Public' : 'Private'}
               </span>
             </div>
             {isOwner && (
@@ -362,13 +398,13 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
                 >
                   Practice
                 </Button>
-                {isEditingSource ? (
+                {sourceEditor ? (
                   <>
                     <Button
                       size="sm"
                       variant="primary"
-                      isLoading={updateSourceMutation.isPending}
-                      disabled={!editTitle.trim() || updateSourceMutation.isPending}
+                      isLoading={isSavingSource}
+                      disabled={!sourceEditor.draft.title.trim()}
                       onClick={handleSaveSource}
                     >
                       Save
@@ -376,11 +412,8 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => {
-                        setIsEditSourceOpen(false)
-                        setEditTitle(source.title)
-                        setEditIsPublic(!!source.isPublic)
-                      }}
+                      disabled={isSavingSource}
+                      onClick={() => setEditSource(null)}
                     >
                       Cancel
                     </Button>
@@ -389,7 +422,7 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => { setEditTitle(source.title); setEditIsPublic(!!source.isPublic); setIsEditSourceOpen(true) }}
+                    onClick={openSourceEditor}
                   >
                     Edit source
                   </Button>

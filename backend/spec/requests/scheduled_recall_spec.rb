@@ -221,6 +221,7 @@ RSpec.describe 'Scheduled recall', type: :request do
   end
 
   it 'binds responses to the owner, source, card and both reset cycles', :aggregate_failures do
+    Source.where(id: source.id).update_all("target_language = 'pt-BR'")
     term = source.terms.create!(phrase: 'tree', learnt_at: Time.current, learning_score: 3)
     other_term = source.terms.create!(phrase: 'branch', next_review_at: 1.day.from_now, learning_score: 1)
     other_source = owner.sources.create!(title: 'Other dictionary')
@@ -255,7 +256,7 @@ RSpec.describe 'Scheduled recall', type: :request do
     end
     answer(term, old_web, 'remember')
     expect(response).to have_http_status(:conflict)
-    expect(source.reload.learning_epoch).to eq(1)
+    expect(source.reload).to have_attributes(learning_epoch: 1, target_language: 'pt-BR')
     expect(other_term.reload).to have_attributes(learning_score: 0, next_review_at: nil)
   end
 

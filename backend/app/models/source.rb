@@ -10,8 +10,13 @@ class Source < ApplicationRecord
 
   validates :title, presence: true
   validates :is_public, inclusion: { in: [true, false] }
+  validates :target_language, format: { with: /\A[a-z]{2,3}(?:-[a-z]{4})?(?:-[a-z]{2}|-[0-9]{3})?\z/,
+                                        message: 'must be a language code such as uk or pt-BR' },
+                              allow_nil: true, if: :validate_target_language?
 
   normalizes :title, with: ->(title) { title&.strip }
+  before_validation :normalize_target_language, if: :validate_target_language?
+  before_update :advance_settings_revision, if: :settings_changed?
 
   scope :publicly_available, -> { where(is_public: true) }
   scope :with_terms_count, lambda {
@@ -36,11 +41,28 @@ class Source < ApplicationRecord
 
   private
 
+  def validate_target_language?
+    validation_context != :dictionary_copy && will_save_change_to_target_language?
+  end
+
+  def normalize_target_language
+    self.target_language = target_language&.strip&.downcase.presence
+  end
+
+  def settings_changed?
+    will_save_change_to_title? || will_save_change_to_is_public? || will_save_change_to_target_language?
+  end
+
+  def advance_settings_revision
+    self.settings_revision += 1
+  end
+
   def copy_dictionary_to(new_user)
     cards = terms.order(:id).pluck(:phrase, :meaning, :priority, :normalized_phrase)
     keys = cards.filter_map { |phrase, meaning| Term.phrase_key(phrase) if meaning.present? }.uniq
     learnt_pairs = RecallMatches.learnt_pairs(new_user, keys)
-    copied_source = new_user.sources.create!(title: title, target_language: target_language, is_public: false)
+    copied_source = new_user.sources.build(title: title, target_language: target_language, is_public: false)
+    copied_source.save!(context: :dictionary_copy)
     copy_frequencies_to(copied_source, cards.filter_map(&:fourth).uniq)
 
     cards.each do |phrase, meaning, priority|

@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 RSpec.describe 'Published dictionaries', type: :request do
+  include ActiveSupport::Testing::TimeHelpers
+
   let(:author) { create(:user, password: 'password123') }
   let(:reader) { create(:user, password: 'password123') }
   let(:source) { Source.create!(user: author, title: 'Shared dictionary', is_public: true, target_language: 'uk') }
@@ -91,6 +93,27 @@ RSpec.describe 'Published dictionaries', type: :request do
 
     reader_session.post "#{source_path}/clone", as: :json
     expect(reader_session.response).to have_http_status(:forbidden)
+  end
+
+  it 'orders settings updates even when their timestamps are the same', :aggregate_failures do
+    freeze_time do
+      author_session = signed_in_session(author)
+
+      author_session.patch source_path, params: { source: { target_language: 'pl' } }, as: :json
+      expect(author_session.response).to have_http_status(:accepted)
+      first = json_response(author_session.response)
+      expect(first).to include(settings_revision: 1, target_language: 'pl', is_public: true)
+
+      author_session.patch source_path, params: { source: { title: 'Private dictionary', is_public: false } }, as: :json
+      expect(author_session.response).to have_http_status(:accepted)
+      second = json_response(author_session.response)
+      expect(second).to include(settings_revision: 2, title: 'Private dictionary', is_public: false,
+                               updated_at: first.fetch(:updated_at))
+
+      author_session.get source_path
+      expect(author_session.response).to have_http_status(:ok)
+      expect(json_response(author_session.response)).to include(settings_revision: 2, is_public: false)
+    end
   end
 
   { details: '', terms: '/terms', copy: '/clone' }.each do |operation, suffix|
@@ -194,6 +217,20 @@ RSpec.describe 'Published dictionaries', type: :request do
 
     author_session.get "/api/v1/sources/#{copy.fetch(:id)}"
     expect(author_session.response).to have_http_status(:forbidden)
+  end
+
+  %w[pt-BR ca-ES-valencia].each do |language|
+    it "copies the stored language #{language} exactly" do
+      Source.where(id: source.id).update_all(['target_language = ?', language])
+      reader_session = signed_in_session(reader)
+
+      reader_session.post "#{source_path}/clone", as: :json
+
+      expect(reader_session.response).to have_http_status(:created)
+      copy = json_response(reader_session.response)
+      expect(copy).to include(user_id: reader.id, is_public: false, target_language: language, settings_revision: 0)
+      expect(reader.sources.find(copy.fetch(:id)).target_language).to eq(language)
+    end
   end
 
   def signed_in_session(user)

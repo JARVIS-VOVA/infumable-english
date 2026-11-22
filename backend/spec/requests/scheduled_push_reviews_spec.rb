@@ -107,6 +107,50 @@ RSpec.describe 'Scheduled push reviews', type: :request do
     end
   end
 
+  it 'keeps an open practice card and a sent push usable after changing the target language', :aggregate_failures do
+    messages = []
+    allow(WebPushConfig).to receive(:vapid).and_return({})
+    allow(WebPush).to receive(:payload_send) { |message:, **| messages << JSON.parse(message, symbolize_names: true) }
+
+    travel_to(Time.utc(2026, 7, 22, 12)) do
+      host! 'api.example.test'
+      https!
+      post '/api/v1/sessions', params: { session: { email: owner.email, password: owner.password } }, as: :json
+      subscription
+      source.update!(target_language: 'uk', learning_epoch: 4)
+      frequency = source.phrase_frequencies.create!(phrase_key: 'bank', occurrences: 8)
+      term = source.terms.create!(phrase: 'bank', meaning: 'банк', learnt_at: 2.days.ago, learning_score: 3,
+                                  success_count: 3, spacing_step: 0, next_review_at: 1.minute.ago)
+      practice_path = "/api/v1/sources/#{source.id}/practice"
+      recall_path = "/api/v1/sources/#{source.id}/terms/#{term.id}/recall"
+
+      travel 1.second
+      deliver_scheduled_review(0.0)
+      push = open_review(messages.sole, term)
+      started = source.terms.create!(phrase: 'tree', meaning: 'дерево', learning_score: 1,
+                                     success_count: 1, next_review_at: 5.minutes.from_now)
+      post practice_path, as: :json
+      expect(json_response).to include(card: a_hash_including(id: term.id, meaning: 'банк'), learning_epoch: 4)
+      web_snapshot = json_response.fetch(:snapshot)
+
+      travel 1.minute
+      expect do
+        patch "/api/v1/sources/#{source.id}", params: { source: { target_language: 'pl' } }, as: :json
+      end.not_to change { [term, started, frequency].map { |record| record.reload.attributes } }
+      expect(response).to have_http_status(:accepted)
+      expect(source.reload).to have_attributes(target_language: 'pl', learning_epoch: 4)
+      expect(open_review(messages.sole, term)).to eq(push)
+
+      answer_review(push, 'remember')
+      expect(response).to have_http_status(:ok)
+      expect(json_response[:card]).to include(id: term.id, success_count: 4, meaning: 'банк', learnt: true)
+
+      post recall_path, params: { snapshot: web_snapshot, answer: 'remember' }, as: :json
+      expect(response).to have_http_status(:ok)
+      expect(json_response[:card]).to include(id: term.id, success_count: 5, meaning: 'банк', learnt: true)
+    end
+  end
+
   context 'when a card is below the learning threshold' do
     let(:messages) { [] }
 

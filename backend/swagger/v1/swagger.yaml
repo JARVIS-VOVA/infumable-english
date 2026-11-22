@@ -157,10 +157,14 @@ paths:
       summary: "#update"
       tags:
       - Sources
+      description: Updates source settings. Changing the target language preserves cards
+        and learning progress.
       parameters: []
       responses:
         '202':
           description: source updated
+        '404':
+          description: source belongs to another user
         '422':
           description: source update invalid payload
       requestBody:
@@ -176,6 +180,12 @@ paths:
                       type: string
                     is_public:
                       type: boolean
+                    target_language:
+                      type: string
+                      nullable: true
+                      example: uk
+                      description: Language code with optional script and region. Null
+                        clears it.
               required:
               - source
     delete:

@@ -101,6 +101,7 @@ RSpec.describe 'api/v1/sources', type: :request do
     patch '#update' do
       tags 'Sources'
       consumes 'application/json'
+      description 'Updates source settings. Changing the target language preserves cards and learning progress.'
       parameter name: :source, in: :body, schema: {
         type: :object,
         properties: {
@@ -108,7 +109,9 @@ RSpec.describe 'api/v1/sources', type: :request do
             type: :object,
             properties: {
               title: { type: :string },
-              is_public: { type: :boolean }
+              is_public: { type: :boolean },
+              target_language: { type: :string, nullable: true, example: 'uk',
+                                 description: 'Language code with optional script and region. Null clears it.' }
             }
           }
         },
@@ -118,10 +121,21 @@ RSpec.describe 'api/v1/sources', type: :request do
       response 202, 'source updated' do
         let(:existing_source) { Source.create!(user: current_user, title: 'Old title') }
         let(:id) { existing_source.id }
-        let(:source) { { source: { title: 'New title' } } }
+        let(:source) { { source: { title: 'New title', target_language: ' PT-BR ' } } }
 
         run_test! do
-          expect(existing_source.reload.title).to eq('New title')
+          expect(json_response).to include(title: 'New title', target_language: 'pt-br')
+          expect(existing_source.reload).to have_attributes(title: 'New title', target_language: 'pt-br')
+        end
+      end
+
+      response 404, 'source belongs to another user' do
+        let(:existing_source) { Source.create!(user: create(:user), title: 'Public source', is_public: true) }
+        let(:id) { existing_source.id }
+        let(:source) { { source: { target_language: 'pl' } } }
+
+        run_test! do
+          expect(existing_source.reload.target_language).to be_nil
         end
       end
 
@@ -146,6 +160,47 @@ RSpec.describe 'api/v1/sources', type: :request do
         run_test! do
           expect(Source.where(id: id)).not_to exist
         end
+      end
+    end
+  end
+
+  describe 'PATCH source target language' do
+    let(:existing_source) { current_user.sources.create!(title: 'Dictionary', target_language: 'uk') }
+    let(:path) { "/api/v1/sources/#{existing_source.id}" }
+
+    it 'supports clearing the language' do
+      patch path, params: { source: { target_language: nil } }, as: :json
+
+      expect(response).to have_http_status(:accepted)
+      expect(json_response).to include(target_language: nil)
+      expect(existing_source.reload.target_language).to be_nil
+    end
+
+    it 'updates other settings when the language is unset' do
+      existing_source.update!(target_language: nil)
+      patch path, params: { source: { title: 'Revised dictionary' } }, as: :json
+
+      expect(response).to have_http_status(:accepted)
+      expect(existing_source.reload).to have_attributes(title: 'Revised dictionary', target_language: nil)
+    end
+
+    it 'preserves a preexisting mixed-case language when updating other source settings' do
+      Source.where(id: existing_source.id).update_all("target_language = 'pt-BR'")
+
+      patch path, params: { source: { title: 'Revised dictionary', is_public: true } }, as: :json
+
+      expect(response).to have_http_status(:accepted)
+      expect(json_response).to include(title: 'Revised dictionary', is_public: true, target_language: 'pt-BR')
+      expect(existing_source.reload.target_language).to eq('pt-BR')
+    end
+
+    [12, true, ['pl'], { code: 'pl' }, 'Polish'].each do |value|
+      it "rejects #{value.inspect} without saving other changes" do
+        patch path, params: { source: { target_language: value, is_public: true } }, as: :json
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json_response[:errors]).to include(a_string_starting_with('Target language'))
+        expect(existing_source.reload).to have_attributes(target_language: 'uk', is_public: false)
       end
     end
   end

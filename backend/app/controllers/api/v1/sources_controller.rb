@@ -45,8 +45,16 @@ class Api::V1::SourcesController < ApplicationController
 
   def update
     source = current_user.sources.find(params[:id])
+    attributes = params.require(:source)
+    raise ActionController::ParameterMissing, :source unless attributes.is_a?(ActionController::Parameters)
 
-    if source.with_lock { source.update(update_params) }
+    target_language = attributes[:target_language]
+    unless target_language.nil? || target_language.is_a?(String)
+      return render json: { errors: ['Target language must be a language code or null'] },
+                    status: :unprocessable_content
+    end
+
+    if source.with_lock { source.update(attributes.permit(:title, :is_public, :target_language)) }
       return render json: SourceBlueprint.render_as_hash(source), status: :accepted
     end
 
@@ -102,9 +110,5 @@ class Api::V1::SourcesController < ApplicationController
       progress,
       reset_progress_snapshot: RecallSnapshot.issue(source: @source, channel: 'source_reset')
     )
-  end
-
-  def update_params
-    params.require(:source).permit(:title, :is_public)
   end
 end

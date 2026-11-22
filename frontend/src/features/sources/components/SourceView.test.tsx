@@ -9,6 +9,7 @@ import { utils, write } from 'xlsx'
 import api from 'src/lib/axios'
 import { AppProviders } from 'src/providers/AppProviders'
 import type { Source, SourceTerm } from '../types'
+import { sourceKey, sourceSettingsKey } from '../api/getSource'
 import { sourceDuplicatesKey, type SourceDuplicateGroup } from '../api/sourceDuplicates'
 import { prepareTextImport } from '../textImport'
 import type { TextImportWorkerRequest, TextImportWorkerResponse } from '../textImport.worker'
@@ -28,12 +29,19 @@ const recallPath = (termId: number) => `${sourceTermsPath}/${termId}/recall`
 const duplicatesPath = `/api/v1${sourcePath}/duplicates`
 const textImportsPath = '/api/v1/text_imports'
 const otherSourcePath = '/sources/20'
-const otherSource: Source = { id: 20, title: 'Another source', isPublic: false, userId: author.id }
+const otherSource: Source = {
+  id: 20, title: 'Another source', isPublic: false, userId: author.id, targetLanguage: null, settingsRevision: 0,
+}
 let source: Source
 let terms: SourceTerm[]
 let duplicateGroups: SourceDuplicateGroup[]
 let currentUser: typeof reader
 let importWorkers: TestTextImportWorker[]
+
+const saveSourceSettings = (changes: Partial<Source>) => {
+  source = { ...source, ...changes, settingsRevision: source.settingsRevision + 1 }
+  return { data: source }
+}
 
 class TestTextImportWorker {
   url: URL
@@ -94,6 +102,7 @@ const xlsxFile = (worksheet: ReturnType<typeof utils.aoa_to_sheet>) => {
 
 const sourceRoutes = (path: string) => (
   <MemoryRouter initialEntries={[path]}>
+    <Link to={sourcePath}>Open original source</Link>
     <Link to={otherSourcePath}>Open another source</Link>
     <Link to="/sources/my">Open My Sources</Link>
     <Link to="/sources/public">Open Public Sources</Link>
@@ -106,8 +115,9 @@ const sourceRoutes = (path: string) => (
   </MemoryRouter>
 )
 
-const renderSources = (path = sourcePath) => {
+const renderSources = (path = sourcePath, user?: typeof currentUser) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  if (user) client.setQueryData(['user'], user)
   render(<QueryClientProvider client={client}>{sourceRoutes(path)}</QueryClientProvider>)
   return client
 }
@@ -171,6 +181,8 @@ beforeEach(() => {
     title: 'Published dictionary',
     isPublic: true,
     userId: author.id,
+    targetLanguage: null,
+    settingsRevision: 0,
     authorUsername: author.username,
   }
   terms = []
@@ -333,6 +345,454 @@ describe('published dictionary', () => {
     expect(await screen.findByText('0 / 0 learnt')).toBeTruthy()
     expect(screen.getByText('0 remaining')).toBeTruthy()
     expect(screen.getByText('0%')).toBeTruthy()
+  })
+
+  it('saves a new target language and resumes the same practice card with its translation and score', async () => {
+    currentUser = author
+    source.targetLanguage = 'uk'
+    const card = { ...numberedTerms(1)[0], meaning: 'банк', learningScore: 2, learningThreshold: 3 }
+    terms = [card]
+    const sourceEndpoint = `/api/v1${sourcePath}`
+    const practicePath = `${sourceEndpoint}/practice`
+    vi.mocked(api.patch).mockImplementationOnce(async (_, data) => {
+      const { targetLanguage } = (data as { source: { targetLanguage: string } }).source
+      return saveSourceSettings({ targetLanguage })
+    })
+    vi.mocked(api.post).mockImplementation(async (url, data) => {
+      if (url === practicePath) {
+        const { previousSnapshot, answeredSnapshot } = data as { previousSnapshot?: string; answeredSnapshot?: string }
+        const snapshot = previousSnapshot ? 'resumed-practice' : 'opened-practice'
+        const answered = Boolean(answeredSnapshot)
+        return { data: {
+          card: answered ? null : card,
+          snapshot: answered ? null : snapshot,
+          learningEpoch: 4,
+          answeredSnapshotCurrent: answered,
+          answeredCardLearnt: answered,
+          progress: { unlearntCount: answered ? 0 : 1 },
+        } }
+      }
+      if (url === recallPath(card.id)) return { data: { card: { ...card, learningScore: 3 }, newlyLearnt: true } }
+      throw new Error(`Unexpected request to ${url}`)
+    })
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Practice' }))
+    expect(await screen.findByText('Score 2 / 3')).toBeTruthy()
+    await actions.click(screen.getByRole('link', { name: 'Back to source' }))
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+    const language = screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' })
+    expect(language.value).toBe('uk')
+    await actions.clear(language)
+    await actions.type(language, 'pl')
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+    expect(api.patch).toHaveBeenCalledWith(sourceEndpoint, { source: { targetLanguage: 'pl' } })
+
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+    await waitFor(() => expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' }).value).toBe('pl'))
+    await actions.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByText('0 / 1 learnt')).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Practice' }))
+    expect(await screen.findByRole('heading', { name: card.phrase })).toBeTruthy()
+    expect(api.post).toHaveBeenCalledWith(practicePath, {
+      previousSnapshot: 'opened-practice', answeredSnapshot: undefined,
+    }, expect.any(Object))
+    expect(screen.getByText('Score 2 / 3')).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Reveal definition' }))
+    expect(screen.getByText('банк').closest('[hidden]')).toBeNull()
+    await actions.click(screen.getByRole('button', { name: 'Remember' }))
+    expect(api.post).toHaveBeenCalledWith(recallPath(card.id), { answer: 'remember', snapshot: 'resumed-practice' })
+    expect(await screen.findByText('1 answered')).toBeTruthy()
+  })
+
+  it('supports editing a source title while the target language is unset', async () => {
+    currentUser = author
+    vi.mocked(api.patch).mockImplementationOnce(async (_, data) => saveSourceSettings((data as { source: Partial<Source> }).source))
+    renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' }).value).toBe('')
+    const title = screen.getByRole('textbox', { name: 'Title' })
+    await actions.clear(title)
+    await actions.type(title, 'Renamed source')
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(api.patch).toHaveBeenCalledWith(`/api/v1${sourcePath}`, {
+      source: { title: 'Renamed source' },
+    })
+  })
+
+  it('preserves a concurrent rename and change to private when saving only the language', async () => {
+    currentUser = author
+    source.targetLanguage = 'uk'
+    const originalTitle = source.title
+    vi.mocked(api.patch).mockImplementationOnce(async (_, data) => saveSourceSettings((data as { source: Partial<Source> }).source))
+    const client = renderSources()
+    const actions = userEvent.setup()
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+
+    saveSourceSettings({ title: 'Private dictionary', isPublic: false })
+    await act(() => client.invalidateQueries({ queryKey: ['source', source.id] }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' }).value).toBe(originalTitle)
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Public source' }).checked).toBe(true)
+
+    const language = screen.getByRole('textbox', { name: 'Target language' })
+    await actions.clear(language)
+    await actions.type(language, 'pl')
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(api.patch).toHaveBeenCalledWith(`/api/v1${sourcePath}`, { source: { targetLanguage: 'pl' } })
+    expect(await screen.findByRole('heading', { name: 'Private dictionary' })).toBeTruthy()
+    expect(screen.getByText('Private')).toBeTruthy()
+    expect(source).toMatchObject({ title: 'Private dictionary', isPublic: false, targetLanguage: 'pl' })
+  })
+
+  it('refreshes Public Sources after a visibility save and refreshes My Sources on return', async () => {
+    currentUser = author
+    const title = source.title
+    const stillPublic = { ...otherSource, isPublic: true }
+    const publicEndpoint = '/api/v1/sources/public'
+    const ownerEndpoint = '/api/v1/sources'
+    const pendingSave = deferredRead()
+    const preWriteRead = deferredRead()
+    const publicReads: Array<{ aborted: boolean } | undefined> = []
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url !== publicEndpoint) return respond(url, config)
+
+      const data = source.isPublic ? [source, stillPublic] : [stillPublic]
+      publicReads.push(config?.signal)
+      if (publicReads.length === 1) await preWriteRead.promise
+      return { data: { data } }
+    })
+    vi.mocked(api.patch).mockImplementationOnce(async (_, data) => {
+      await pendingSave.promise
+      return saveSourceSettings((data as { source: Partial<Source> }).source)
+    })
+    const client = renderSources('/sources/my')
+    const actions = userEvent.setup()
+    await actions.click(await screen.findByRole('button', { name: 'Open' }))
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+    await actions.click(screen.getByRole('checkbox', { name: 'Public source' }))
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+    expect(api.patch).toHaveBeenCalledWith(`/api/v1${sourcePath}`, { source: { isPublic: false } })
+
+    await actions.click(screen.getByRole('link', { name: 'Open Public Sources' }))
+    expect(await screen.findByText('Loading sources…')).toBeTruthy()
+    await waitFor(() => expect(publicReads).toHaveLength(1))
+
+    await act(async () => { pendingSave.release() })
+    await waitFor(() => expect(client.isMutating()).toBe(0))
+    await act(async () => { preWriteRead.release() })
+    expect(await screen.findByRole('link', { name: stillPublic.title })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: title })).toBeNull()
+    expect(publicReads).toHaveLength(2)
+    expect(publicReads[0]?.aborted).toBe(true)
+
+    const ownerReads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === ownerEndpoint).length
+    expect(ownerReads()).toBe(1)
+    await actions.click(screen.getByRole('link', { name: 'Open My Sources' }))
+    expect(await screen.findByText('Private')).toBeTruthy()
+    expect(screen.getByText(title)).toBeTruthy()
+    expect(ownerReads()).toBe(2)
+  })
+
+  it.each(['cached', 'uncached'])('uses a My Sources save when the %s detail read returns older settings', async (cache) => {
+    currentUser = author
+    source.targetLanguage = 'uk'
+    terms = [{ ...numberedTerms(1)[0], learnt: true }]
+    const ownerKey = sourceKey(source.id, author.id)
+    const pendingSave = deferredRead()
+    const pendingRead = deferredRead()
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let delayRead = false
+    let readStarted = false
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      const response = await respond(url, config)
+      if (url === `/api/v1${sourcePath}` && delayRead) {
+        readStarted = true
+        await pendingRead.promise
+      }
+      return response
+    })
+    vi.mocked(api.patch).mockImplementationOnce(async (_, data) => {
+      await pendingSave.promise
+      saveSourceSettings({ targetLanguage: 'pl' })
+      return saveSourceSettings((data as { source: Partial<Source> }).source)
+    })
+    const client = renderSources(cache === 'cached' ? sourcePath : '/sources/my', author)
+    const actions = userEvent.setup()
+    if (cache === 'cached') {
+      expect(await screen.findByText('Public')).toBeTruthy()
+      await actions.click(screen.getByRole('link', { name: 'Open My Sources' }))
+    }
+
+    await actions.click(await screen.findByRole('button', { name: 'Edit' }))
+    await actions.click(screen.getByRole('checkbox', { name: 'Public source' }))
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+    expect(api.patch).toHaveBeenCalledWith(`/api/v1${sourcePath}`, { source: { title: source.title, isPublic: false } })
+    delayRead = true
+    await actions.click(screen.getByRole('link', { name: 'Open original source' }))
+    await waitFor(() => expect(readStarted).toBe(true))
+
+    await act(async () => { pendingSave.release() })
+    await waitFor(() => expect(client.isMutating()).toBe(0))
+    if (cache === 'uncached') {
+      expect(client.getQueryData(ownerKey)).toBeUndefined()
+      expect(screen.queryByRole('button', { name: 'Reset progress' })).toBeNull()
+    }
+
+    await act(async () => { pendingRead.release() })
+    expect(await screen.findByText('Private')).toBeTruthy()
+    expect(screen.getByText('1 / 1 learnt')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reset progress' })).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Edit source' }))
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Public source' }).checked).toBe(false)
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' }).value).toBe('pl')
+  })
+
+  it('discards a late My Sources response after the owner signs out and signs back in', async () => {
+    currentUser = author
+    const pendingSave = deferredRead()
+    vi.mocked(api.patch).mockImplementationOnce(async (_, data) => {
+      await pendingSave.promise
+      return saveSourceSettings((data as { source: Partial<Source> }).source)
+    })
+    const client = renderSources('/sources/my', author)
+    const actions = userEvent.setup()
+    await actions.click(await screen.findByRole('button', { name: 'Edit' }))
+    await actions.click(screen.getByRole('checkbox', { name: 'Public source' }))
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+    const save = client.getMutationCache().getAll().find(({ state }) => state.status === 'pending')
+    expect(save).toBeDefined()
+
+    act(() => {
+      client.clear()
+      client.setQueryData(['user'], author)
+    })
+    await act(async () => { pendingSave.release() })
+    await waitFor(() => expect(save?.state.status).toBe('success'))
+
+    expect(client.getQueryData(sourceSettingsKey(source.id, author.id))).toBeUndefined()
+    expect(client.getQueryData(sourceKey(source.id, author.id))).toBeUndefined()
+  })
+
+  it('keeps the submitted draft in place while the settings request is pending and unlocks it on failure', async () => {
+    currentUser = author
+    const pendingSave = deferredRead()
+    vi.mocked(api.patch).mockImplementationOnce(async () => {
+      await pendingSave.promise
+      throw { response: { status: 422, data: { errors: ['Invalid target language'] } } }
+    })
+    renderSources()
+    const actions = userEvent.setup()
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+
+    const title = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' })
+    const language = screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' })
+    const visibility = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Public source' })
+    const cancel = screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' })
+    await actions.type(language, 'Polish')
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect([title, language, visibility, cancel].every((control) => control.disabled)).toBe(true)
+    await actions.click(cancel)
+    expect(screen.queryByRole('button', { name: 'Edit source' })).toBeNull()
+
+    await act(async () => { pendingSave.release() })
+    await waitFor(() => expect([title, language, visibility, cancel].every((control) => !control.disabled)).toBe(true))
+    expect(language.value).toBe('Polish')
+    await actions.click(cancel)
+    expect(screen.getByRole('button', { name: 'Edit source' })).toBeTruthy()
+  })
+
+  it('reopens with the confirmed settings while a refresh is pending and keeps them after a refresh failure', async () => {
+    currentUser = author
+    source.targetLanguage = 'uk'
+    terms = [{ ...numberedTerms(1)[0], learnt: true }]
+    const endpoint = `/api/v1${sourcePath}`
+    const staleRead = deferredRead()
+    const refresh = deferredRead()
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let sourceReads = 0
+    let staleSignal: { aborted: boolean } | undefined
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url !== endpoint) return respond(url, config)
+      const read = ++sourceReads
+      const response = await respond(url, config)
+      if (read === 2) {
+        staleSignal = config?.signal
+        await staleRead.promise
+      }
+      if (read === 3) {
+        await refresh.promise
+        throw { response: { status: 503 } }
+      }
+      return response
+    })
+    vi.mocked(api.patch).mockImplementation(async (_, data) => {
+      const { targetLanguage } = (data as { source: { targetLanguage: string } }).source
+      return saveSourceSettings({ targetLanguage: targetLanguage.toLowerCase() })
+    })
+    const client = renderSources()
+    const actions = userEvent.setup()
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+
+    const ownerKey = sourceKey(source.id, author.id)
+    const otherViewerKey = sourceKey(source.id, reader.id)
+    const publicDetails = { ...source, termsCount: 1 }
+    act(() => {
+      client.setQueryData(otherViewerKey, publicDetails)
+      void client.invalidateQueries({ queryKey: ownerKey, exact: true })
+    })
+    await waitFor(() => expect(staleSignal).toBeDefined())
+    saveSourceSettings({ title: 'Private dictionary', isPublic: false })
+    const language = screen.getByRole('textbox', { name: 'Target language' })
+    await actions.clear(language)
+    await actions.type(language, 'PL')
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+    expect(sourceReads).toBe(2)
+    expect(staleSignal?.aborted).toBe(false)
+    expect(client.getQueryData(otherViewerKey)).toEqual(publicDetails)
+    expect(screen.getByText('1 / 1 learnt')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reset progress' })).toBeTruthy()
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' }).value).toBe('Private dictionary')
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Public source' }).checked).toBe(false)
+    const reopenedLanguage = screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' })
+    expect(reopenedLanguage.value).toBe('pl')
+
+    await act(async () => { staleRead.release() })
+    await waitFor(() => expect(client.getQueryState(ownerKey)?.fetchStatus).toBe('idle'))
+    expect(client.getQueryData(ownerKey)).toMatchObject({ title: 'Private dictionary', isPublic: false, targetLanguage: 'pl' })
+
+    act(() => { void client.invalidateQueries({ queryKey: ownerKey, exact: true }) })
+    await waitFor(() => expect(sourceReads).toBe(3))
+    await act(async () => { refresh.release() })
+    expect(await screen.findByRole('heading', { name: 'Could not load source' })).toBeTruthy()
+    await actions.clear(reopenedLanguage)
+    await actions.type(reopenedLanguage, 'uk')
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(api.patch).toHaveBeenNthCalledWith(2, endpoint, { source: { targetLanguage: 'uk' } })
+    expect(await screen.findByRole('heading', { name: 'Private dictionary' })).toBeTruthy()
+    expect(screen.getByText('Private')).toBeTruthy()
+  })
+
+  it('keeps the newer settings when PATCH responses arrive in reverse order and the refresh fails', async () => {
+    currentUser = author
+    source.targetLanguage = 'uk'
+    const endpoint = `/api/v1${sourcePath}`
+    const olderSave = deferredRead()
+    const newerRefresh = deferredRead()
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    let failRefresh = false
+    let refreshSignal: { aborted: boolean } | undefined
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === endpoint && failRefresh) {
+        refreshSignal = config?.signal
+        await newerRefresh.promise
+        throw { response: { status: 503 } }
+      }
+      return respond(url, config)
+    })
+    vi.mocked(api.patch)
+      .mockImplementationOnce(async (_, data) => {
+        const response = saveSourceSettings((data as { source: Partial<Source> }).source)
+        await olderSave.promise
+        return response
+      })
+      .mockImplementationOnce(async (_, data) => {
+        failRefresh = true
+        return saveSourceSettings((data as { source: Partial<Source> }).source)
+      })
+    const client = renderSources()
+    const actions = userEvent.setup()
+
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+    const initialLanguage = screen.getByRole('textbox', { name: 'Target language' })
+    await actions.clear(initialLanguage)
+    await actions.type(initialLanguage, 'es')
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+    expect(api.patch).toHaveBeenCalledTimes(1)
+
+    await actions.click(screen.getByRole('link', { name: 'Open another source' }))
+    await screen.findByRole('heading', { name: otherSource.title })
+    await actions.click(screen.getByRole('link', { name: 'Open original source' }))
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+    const title = screen.getByRole('textbox', { name: 'Title' })
+    const language = screen.getByRole('textbox', { name: 'Target language' })
+    await actions.clear(title)
+    await actions.type(title, 'Private dictionary')
+    await actions.clear(language)
+    await actions.type(language, 'pl')
+    await actions.click(screen.getByRole('checkbox', { name: 'Public source' }))
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+    expect(api.patch).toHaveBeenNthCalledWith(2, endpoint, {
+      source: { title: 'Private dictionary', isPublic: false, targetLanguage: 'pl' },
+    })
+    await waitFor(() => expect(refreshSignal).toBeDefined())
+
+    await act(async () => { olderSave.release() })
+    await waitFor(() => expect(client.isMutating()).toBe(0))
+    expect(refreshSignal?.aborted).toBe(false)
+    await act(async () => { newerRefresh.release() })
+    expect(await screen.findByRole('heading', { name: 'Could not load source' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Private dictionary' })).toBeTruthy()
+    expect(screen.getByText('Private')).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Edit source' }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' }).value).toBe('pl')
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Public source' }).checked).toBe(false)
+  })
+
+  it('ignores an older successful PATCH after a newer owner read', async () => {
+    currentUser = author
+    const pendingSave = deferredRead()
+    vi.mocked(api.patch).mockImplementationOnce(async (_, data) => {
+      const response = saveSourceSettings((data as { source: Partial<Source> }).source)
+      await pendingSave.promise
+      return response
+    })
+    const client = renderSources()
+    const actions = userEvent.setup()
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+    await actions.type(screen.getByRole('textbox', { name: 'Target language' }), 'es')
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+    expect(api.patch).toHaveBeenCalledTimes(1)
+
+    saveSourceSettings({ title: 'Private dictionary', isPublic: false, targetLanguage: 'pl' })
+    const ownerKey = sourceKey(source.id, author.id)
+    await act(() => client.refetchQueries({ queryKey: ownerKey, exact: true }))
+    const readsBefore = vi.mocked(api.get).mock.calls.length
+
+    await act(async () => { pendingSave.release() })
+    expect(await screen.findByRole('heading', { name: 'Private dictionary' })).toBeTruthy()
+    expect(screen.getByText('Private')).toBeTruthy()
+    expect(api.get).toHaveBeenCalledTimes(readsBefore)
+    await actions.click(screen.getByRole('button', { name: 'Edit source' }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' }).value).toBe('pl')
+  })
+
+  it('closes the source editor without a request when values return to their original settings', async () => {
+    currentUser = author
+    source.targetLanguage = 'pt-BR'
+    renderSources()
+    const actions = userEvent.setup()
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+
+    const visibility = screen.getByRole('checkbox', { name: 'Public source' })
+    await actions.click(visibility)
+    await actions.click(visibility)
+    const language = screen.getByRole('textbox', { name: 'Target language' })
+    await actions.clear(language)
+    await actions.type(language, 'PT-br')
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(screen.getByRole('button', { name: 'Edit source' })).toBeTruthy()
+    expect(api.patch).not.toHaveBeenCalled()
   })
 
   it.each([

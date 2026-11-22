@@ -18,6 +18,8 @@ export type Source = {
   title: string;
   isPublic: boolean;
   userId: number;
+  targetLanguage: string | null;
+  settingsRevision: number;
   authorUsername?: string;
   termsCount?: number;
   terms?: SourceTerm[];
