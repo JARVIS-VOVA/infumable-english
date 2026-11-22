@@ -37,6 +37,7 @@ const formatAnswerFeedback = ({ card, newlyLearnt, returnedToLearning }: RecallR
 
 const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: number }) => {
   const [online, setOnline] = React.useState(() => navigator.onLine)
+  const answerHintId = React.useId()
   const client = useQueryClient()
   const sessionKey = `practice:${viewerId}:${sourceId}`
   const snapshotKey = `${sessionKey}:snapshot`
@@ -351,9 +352,14 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
                     </div>
                   )}
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <Button variant="outline" disabled={blocked} onClick={() => answer('forgot')}>Forgot</Button>
-                  <Button disabled={blocked} onClick={() => answer('remember')}>Remember</Button>
+                <div className="space-y-2">
+                  <p id={answerHintId} className="text-sm text-slate-700 dark:text-slate-300">
+                    One correct meaning is enough to choose Remember.
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Button aria-describedby={answerHintId} variant="outline" disabled={blocked} onClick={() => answer('forgot')}>Forgot</Button>
+                    <Button aria-describedby={answerHintId} disabled={blocked} onClick={() => answer('remember')}>Remember</Button>
+                  </div>
                 </div>
               </>
             )}

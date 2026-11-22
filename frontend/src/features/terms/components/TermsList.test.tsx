@@ -116,14 +116,16 @@ it('opens the selected push card and reveals its definition before an explicit a
   expect(api.patch).not.toHaveBeenCalled()
 })
 
-it('waits for an explicit choice and disables both answers while saving', async () => {
+it('explains self-assessment, waits for an explicit choice and disables both answers while saving', async () => {
   let confirmAnswer: () => void = () => undefined
   vi.mocked(api.post).mockImplementation(() => new Promise((resolve) => {
     confirmAnswer = () => resolve({ data: { card: { ...term, learningScore: 1 } } })
   }))
   renderTerms(reviewPath)
-  const remember = await screen.findByRole<HTMLButtonElement>('button', { name: 'Remember' })
-  const forgot = screen.getByRole<HTMLButtonElement>('button', { name: 'Forgot' })
+  const description = 'One correct meaning is enough to choose Remember.'
+  const remember = await screen.findByRole<HTMLButtonElement>('button', { name: 'Remember', description })
+  const forgot = screen.getByRole<HTMLButtonElement>('button', { name: 'Forgot', description })
+  expect(screen.getByText(description)).toBeTruthy()
   expect(screen.queryByText('привіт')).toBeNull()
   expect(api.post).not.toHaveBeenCalled()
 
@@ -139,6 +141,7 @@ it('waits for an explicit choice and disables both answers while saving', async 
   )
   act(confirmAnswer)
   expect((await screen.findByRole('status')).textContent).toBe('Answer saved.')
+  expect(screen.queryByText(description)).toBeNull()
   expect(screen.getByText('привіт')).toBeTruthy()
 })
 

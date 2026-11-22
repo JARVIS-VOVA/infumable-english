@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { savePushReviewAnswer } from 'src/features/notifications/api/pushReview'
 import { Button } from 'src/features/shared/components/ui'
@@ -17,6 +17,7 @@ type Props = {
 
 export const PushReviewActions = ({ presentationId, termId, unconfirmed, onUnconfirmedChange, children }: Props) => {
   const queryClient = useQueryClient()
+  const answerHintId = useId()
   const [status, setStatus] = useState<'ready' | 'saving' | 'saved' | 'unavailable' | 'answered'>('ready')
   const [definitionVisible, setDefinitionVisible] = useState(false)
   const submitting = useRef(false)
@@ -64,9 +65,14 @@ export const PushReviewActions = ({ presentationId, termId, unconfirmed, onUncon
   return (
     <>
       {status !== 'saved' && status !== 'answered' && status !== 'unavailable' && (
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => void submit('remember')} disabled={status === 'saving'}>Remember</Button>
-          <Button size="sm" variant="secondary" onClick={() => void submit('forgot')} disabled={status === 'saving'}>Forgot</Button>
+        <div className="space-y-2">
+          <p id={answerHintId} className="text-sm text-slate-700 dark:text-slate-300">
+            One correct meaning is enough to choose Remember.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button aria-describedby={answerHintId} size="sm" onClick={() => void submit('remember')} disabled={status === 'saving'}>Remember</Button>
+            <Button aria-describedby={answerHintId} size="sm" variant="secondary" onClick={() => void submit('forgot')} disabled={status === 'saving'}>Forgot</Button>
+          </div>
         </div>
       )}
       {status === 'saved' && <p role="status" className="text-sm">Answer saved.</p>}

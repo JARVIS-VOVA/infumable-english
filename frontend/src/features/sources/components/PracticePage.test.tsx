@@ -156,12 +156,16 @@ describe('scheduled practice', () => {
     expect(screen.queryByText(/Returned to learning/) !== null).toBe(!answeredCardLearnt)
   })
 
-  it('toggles the definition with the keyboard without scoring until Remember is selected', async () => {
+  it('explains self-assessment and toggles the definition without scoring until Remember is selected', async () => {
     const almostLearnt = { ...firstCard, learningScore: 2 }
     cards = [almostLearnt, secondCard]
     renderPractice()
     const actions = userEvent.setup()
     const reveal = await screen.findByRole('button', { name: 'Reveal definition' })
+    const description = 'One correct meaning is enough to choose Remember.'
+    const remember = screen.getByRole('button', { name: 'Remember', description })
+    expect(screen.getByText(description)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Forgot', description })).toBeTruthy()
     const definition = screen.getByText('first definition')
     expect(document.getElementById(reveal.getAttribute('aria-controls') ?? '')).toBe(definition)
     expect(reveal.getAttribute('aria-expanded')).toBe('false')
@@ -186,7 +190,7 @@ describe('scheduled practice', () => {
       .mockResolvedValueOnce({ data: { card: { ...almostLearnt, learningScore: 3, learnt: true }, newlyLearnt: true } })
       .mockResolvedValueOnce(next)
 
-    await actions.click(screen.getByRole('button', { name: 'Remember' }))
+    await actions.click(remember)
     expect(api.post).toHaveBeenNthCalledWith(2, answerPath, { snapshot: 'snapshot-1', answer: 'remember' })
     expect(await screen.findByText('1 learnt this session')).toBeTruthy()
     expect(screen.getByText('1 answered')).toBeTruthy()
