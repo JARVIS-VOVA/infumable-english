@@ -173,27 +173,47 @@ RSpec.describe 'Published dictionaries', type: :request do
   end
 
   it 'gives the reader an independent private copy with their own initial learning status', :aggregate_failures do
+    allow(ENV).to receive(:fetch).and_call_original
+    allow(ENV).to receive(:fetch).with('RECALL_SCORE_THRESHOLD').and_return('4')
+
+    cloned_at = Time.utc(2026, 11, 18, 10)
     original = source.terms.create!(phrase: 'Don’t', meaning: 'не роби', priority: 8)
-    source.terms.create!(phrase: 'bank', meaning: 'банк', priority: 3,
-                         learnt_at: Time.utc(2026, 11, 18))
+    source.terms.create!(phrase: 'bank', meaning: 'банк', priority: 3, learnt_at: cloned_at - 1.day)
     SourceProcessor.new(text: "DON’T don't hidden", source_id: source.id).call
     source.terms.find_by!(phrase: 'Hidden').destroy!
-    known_source = Source.create!(user: reader, title: 'Existing dictionary')
-    known_source.terms.create!(phrase: "don't", meaning: 'не роби', learnt_at: 1.day.ago)
+    known_source = reader.sources.create!(title: 'Existing dictionary')
+    known_source.terms.create!(
+      phrase: "don't", meaning: 'не роби', learnt_at: cloned_at - 4.days, learning_score: 3, learning_threshold: 3,
+      rules_version: 1, success_count: 6, spacing_step: 2, next_review_at: cloned_at + 6.days,
+      last_reviewed_at: cloned_at - 1.day, last_notified_at: cloned_at - 2.days
+    )
     reader_session = signed_in_session(reader)
 
-    reader_session.post "#{source_path}/clone", as: :json
+    travel_to(cloned_at) { reader_session.post "#{source_path}/clone", as: :json }
 
     expect(reader_session.response).to have_http_status(:created)
     copy = json_response(reader_session.response)
+    copied_source_id = copy.fetch(:id)
+    learnt_state = {
+      learnt: true, learning_score: 4, learning_threshold: 4, success_count: 0,
+      learnt_at: cloned_at.as_json, next_review_at: (cloned_at + 1.day).as_json, next_review_kind: 'long'
+    }
     expect(copy).to include(user_id: reader.id, is_public: false, target_language: 'uk')
     expect(copy[:terms]).to match([
-      a_hash_including(phrase: 'Don’t', meaning: 'не роби', observed_frequency: 2, learnt: true,
-                       learnt_at: be_present, learning_score: 3, success_count: 0),
-      a_hash_including(phrase: 'bank', meaning: 'банк', observed_frequency: nil, learnt: false, learnt_at: nil)
+      a_hash_including(phrase: 'Don’t', meaning: 'не роби', observed_frequency: 2, **learnt_state),
+      a_hash_including(phrase: 'bank', meaning: 'банк', observed_frequency: nil, learnt: false, learning_score: 0,
+                       learnt_at: nil, next_review_at: nil)
     ])
 
     copied_id = copy[:terms].first.fetch(:id)
+    reader_session.get "/api/v1/sources/#{copied_source_id}/terms", params: { learnt: true }
+    expect(reader_session.response).to have_http_status(:ok)
+    expect(json_response(reader_session.response).fetch(:data)).to match([
+      a_hash_including(id: copied_id, source_id: copied_source_id, **learnt_state)
+    ])
+    expect(reader.terms.find(copied_id)).to have_attributes(learning_threshold: 4, spacing_step: 0,
+                                                          last_reviewed_at: nil, last_notified_at: nil)
+
     reader_session.patch "/api/v1/terms/#{copied_id}", params: { term: { meaning: 'заборона' } }, as: :json
     expect(reader_session.response).to have_http_status(:accepted)
     expect(original.reload).to have_attributes(meaning: 'не роби', learnt: false)
@@ -206,7 +226,6 @@ RSpec.describe 'Published dictionaries', type: :request do
     reader_session.get "/api/v1/terms/#{copied_id}"
     expect(json_response(reader_session.response)).to include(observed_frequency: 2)
 
-    copied_source_id = copy.fetch(:id)
     import_counts(reader_session, copied_source_id, { "don't" => 1 })
     reader_session.get "/api/v1/terms/#{copied_id}"
     expect(json_response(reader_session.response)).to include(id: copied_id, observed_frequency: 3)
@@ -215,7 +234,7 @@ RSpec.describe 'Published dictionaries', type: :request do
     reader_session.post '/api/v1/terms', params: { term: { phrase: 'Hidden', source_id: copied_source_id } }, as: :json
     expect(json_response(reader_session.response).first).to include(observed_frequency: nil)
 
-    author_session.get "/api/v1/sources/#{copy.fetch(:id)}"
+    author_session.get "/api/v1/sources/#{copied_source_id}"
     expect(author_session.response).to have_http_status(:forbidden)
   end
 

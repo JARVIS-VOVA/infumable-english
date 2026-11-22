@@ -630,16 +630,68 @@ RSpec.describe 'Scheduled recall', type: :request do
     end
   end
 
-  it 'inherits exact learnt pairs when creating or importing a card', :aggregate_failures do
-    source.terms.create!(phrase: 'Bank', meaning: 'берег', learnt_at: 1.day.ago, learning_score: 3)
-    manual_source = owner.sources.create!(title: 'Later dictionary')
-    post '/api/v1/terms',
-         params: { term: { source_id: manual_source.id, phrase: 'bank', meaning: 'берег' } }, as: :json
-    expect(json_response.first).to include(learnt: true, learning_score: 3, success_count: 0)
-    import_source = owner.sources.create!(title: 'Imported dictionary')
-    post '/api/v1/terms',
-         params: { terms: [{ source_id: import_source.id, phrase: 'BANK', meaning: 'берег' }] }, as: :json
-    expect(json_response.first).to include(learnt: true, learning_score: 3, success_count: 0)
+  it 'lists exact learnt pairs with a fresh schedule after manual creation and Excel import', :aggregate_failures do
+    allow(ENV).to receive(:fetch).and_call_original
+    allow(ENV).to receive(:fetch).with('RECALL_SCORE_THRESHOLD').and_return('4')
+
+    freeze_time do
+      source.terms.create!(
+        phrase: 'Bank', meaning: 'берег', learning_score: 3, learning_threshold: 3, rules_version: 1, success_count: 6,
+        learnt_at: 4.days.ago, spacing_step: 2, next_review_at: 6.days.from_now,
+        last_reviewed_at: 1.day.ago, last_notified_at: 2.days.ago
+      )
+      foreign_source = create(:user).sources.create!(title: 'Foreign dictionary')
+      foreign_source.terms.create!(phrase: 'BANK', meaning: 'банк', learnt_at: 1.day.ago)
+      manual_learnt_state = {
+        learnt: true, learning_score: 4, learning_threshold: 4, success_count: 0,
+        learnt_at: Time.current.as_json, next_review_at: 1.day.from_now.as_json, next_review_kind: 'long'
+      }
+
+      manual_source = owner.sources.create!(title: 'Later dictionary')
+      post '/api/v1/terms',
+           params: { term: { source_id: manual_source.id, phrase: 'bank', meaning: 'берег' } }, as: :json
+      expect(response).to have_http_status(:created)
+      manual_card = json_response.sole
+      expect(manual_card).to include(phrase: 'bank', meaning: 'берег', **manual_learnt_state)
+
+      post '/api/v1/terms',
+           params: { term: { source_id: manual_source.id, phrase: 'bank', meaning: 'банк' } }, as: :json
+      expect(response).to have_http_status(:created)
+      expect(json_response.sole).to include(learnt: false, learning_score: 0, learnt_at: nil, next_review_at: nil)
+
+      travel 1.hour
+      imported_learnt_state = manual_learnt_state.merge(
+        learnt_at: Time.current.as_json, next_review_at: 1.day.from_now.as_json
+      )
+      import_source = owner.sources.create!(title: 'Imported dictionary')
+      rows = [
+        { source_id: import_source.id, phrase: 'BANK', meaning: 'берег', row_number: 7 },
+        { source_id: import_source.id, phrase: 'BANK', meaning: 'банк', row_number: 8 }
+      ]
+      post '/api/v1/terms', params: { terms: rows }, as: :json
+      expect(response).to have_http_status(:created)
+      imported_cards = json_response
+      expect(imported_cards).to match([
+        a_hash_including(phrase: 'BANK', meaning: 'берег', **imported_learnt_state),
+        a_hash_including(phrase: 'BANK', meaning: 'банк', learnt: false, learning_score: 0, learnt_at: nil,
+                         next_review_at: nil)
+      ])
+
+      created_cards = [
+        [manual_source, manual_card, manual_learnt_state],
+        [import_source, imported_cards.first, imported_learnt_state]
+      ]
+      created_cards.each do |destination, created_card, learnt_state|
+        card_id = created_card.fetch(:id)
+        get "/api/v1/sources/#{destination.id}/terms", params: { learnt: true }
+        expect(response).to have_http_status(:ok)
+        expect(json_response.fetch(:data)).to match([
+          a_hash_including(id: card_id, source_id: destination.id, **learnt_state)
+        ])
+        expect(destination.terms.find(card_id)).to have_attributes(learning_threshold: 4, spacing_step: 0,
+                                                                  last_reviewed_at: nil, last_notified_at: nil)
+      end
+    end
   end
 
   it 'starts a re-added card with fresh scheduling for the matching learnt pair', :aggregate_failures do
