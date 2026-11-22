@@ -237,23 +237,67 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       expect(source.learning_actions.order(:id).pluck(:action_id)).to eq(presentations)
     end
 
-    it 'returns a learnt card to a short review after Forgot on a scheduled push', :aggregate_failures do
+    it 'sends immediate translation feedback to the device that answers Forgot', :aggregate_failures do
+      second_device = create(:push_subscription, user: owner)
       term = source.terms.create!(phrase: 'bank', meaning: 'берег', learning_score: 3, success_count: 4,
                                   learnt_at: 1.day.ago, next_review_at: 1.day.from_now)
 
       travel 1.minute
       perform_enqueued_jobs { HourlyTermPushJob.perform_now(owner.id) }
-      push = open_review(messages.sole, term)
+      expect(messages.size).to eq(2)
+      expect(WebPush).to have_received(:payload_send).with(hash_including(endpoint: second_device.endpoint)).once
+      push = open_review(messages.uniq.sole, term)
       expect(json_response).to include(learnt: true, next_review_kind: 'long')
+      review = ScheduledTermPush.find_by!(presentation_id: push.fetch('push_review'))
 
       travel 1.minute
-      answer_review(push, 'forgot')
+      expect { answer_review(push, 'forgot', device: second_device) }.to have_enqueued_job(PushRecallFeedbackJob)
+        .with(review.id, second_device.id, second_device.review_revision).once
+      expect(response).to have_http_status(:ok)
+      receipt = json_response
+      due_at = 5.minutes.from_now
+      expect(receipt.fetch(:card)).to include(
+        meaning: 'берег', learning_score: 2, success_count: 4, learnt_at: nil, next_review_kind: 'short',
+        next_review_at: due_at.as_json
+      )
+      expect(term.reload).to have_attributes(learning_score: 2, success_count: 4, learnt_at: nil, next_review_at: due_at)
+      expect(source.learning_actions.pluck(:action_id)).to eq([review.presentation_id])
+
+      expect { perform_enqueued_jobs(at: Time.current) }
+        .not_to change { [term.reload.attributes, source.learning_actions.count] }
+      expect(messages.size).to eq(3)
+      expect(messages.last).to include(term_id: term.id, body: 'bank - берег', url: "/terms?term_id=#{term.id}")
+      expect(messages.last).not_to have_key(:actions)
+      expect(WebPush).to have_received(:payload_send)
+        .with(hash_including(endpoint: second_device.endpoint, message: a_string_including('bank - берег'))).once
+      expect(WebPush).to have_received(:payload_send).with(hash_including(endpoint: subscription.endpoint)).once
+      expect(subscription.push_notification_deliveries.sole).to have_attributes(body: 'bank', status: 'sent')
+
+      travel 1.minute
+      expect_replay(term, receipt) { answer_review(push, 'forgot') }
+      expect(enqueued_jobs).to be_empty
+      expect(messages.size).to eq(3)
+    end
+
+    it 'updates an untranslated card after Forgot without requesting feedback', :aggregate_failures do
+      term = source.terms.create!(phrase: 'bank', learning_score: 1, success_count: 1, next_review_at: 1.day.from_now)
+
+      travel 1.minute
+      perform_enqueued_jobs { HourlyTermPushJob.perform_now(owner.id) }
+      push = open_review(messages.sole, term)
+      expect(json_response).to include(meaning: nil, learning_score: 1, success_count: 1)
+
+      travel 1.minute
+      expect { answer_review(push, 'forgot') }.not_to have_enqueued_job
       expect(response).to have_http_status(:ok)
       due_at = 5.minutes.from_now
       expect(json_response.fetch(:card)).to include(
-        learning_score: 2, success_count: 4, learnt_at: nil, next_review_kind: 'short', next_review_at: due_at.as_json
+        meaning: nil, learning_score: 0, success_count: 1, learnt_at: nil, next_review_kind: 'short',
+        next_review_at: due_at.as_json
       )
-      expect(term.reload).to have_attributes(learning_score: 2, success_count: 4, learnt_at: nil, next_review_at: due_at)
+      expect(term.reload).to have_attributes(meaning: nil, learning_score: 0, next_review_at: due_at)
+      expect(source.learning_actions.pluck(:action_id)).to eq([push.fetch('push_review')])
+      expect(WebPush).to have_received(:payload_send).once
     end
 
     it 'keeps a new card at zero and schedules a short review after Forgot on a scheduled push', :aggregate_failures do
@@ -522,8 +566,8 @@ RSpec.describe 'Scheduled push reviews', type: :request do
     query
   end
 
-  def answer_review(query, answer, term_id = query.fetch('term_id'))
-    proof = { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } }
+  def answer_review(query, answer, term_id = query.fetch('term_id'), device: subscription)
+    proof = { endpoint: device.endpoint, keys: { p256dh: device.p256dh, auth: device.auth } }
     post "/api/v1/push_reviews/#{query.fetch('push_review')}/answer",
          params: { term_id: term_id, answer: answer, subscription: proof }, as: :json
   end
