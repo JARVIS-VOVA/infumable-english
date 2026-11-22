@@ -20,10 +20,10 @@ const PublicSourcesPage: React.FC = () => {
   const handleClone = async (sourceId: number) => {
     try {
       const source = await cloneMutation.mutateAsync(sourceId)
-      toast.success('Source copied to your account')
+      toast.success('Source copied to My Sources')
       navigate(`${ROUTES.sources}/${source.id}`)
     } catch (error) {
-      toast.error('Could not clone source')
+      toast.error('Could not copy source to My Sources')
       console.error(error)
     }
   }
@@ -63,7 +63,7 @@ const PublicSourcesPage: React.FC = () => {
                 isLoading={cloneMutation.isPending}
                 onClick={() => handleClone(source.id)}
               >
-                Add to my list
+                Copy to My Sources
               </Button>
             </div>
           ))}

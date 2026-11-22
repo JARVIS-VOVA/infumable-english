@@ -66,7 +66,7 @@ it('opens an editable private copy from Public Sources and leaves the original r
 
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/sources/public']}><App /></MemoryRouter></QueryClientProvider>)
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'Add to my list' }))
+  await user.click(await screen.findByRole('button', { name: 'Copy to My Sources' }))
 
   expect(api.post).toHaveBeenCalledExactlyOnceWith(`${originalPath}/clone`)
   await screen.findByRole('heading', { level: 2, name: copy.title })

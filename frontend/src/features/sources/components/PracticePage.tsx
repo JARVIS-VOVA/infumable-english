@@ -374,7 +374,7 @@ const PracticePage = () => {
   const sourceId = Number(useParams().id)
   const { data: user } = useUser()
   if (!Number.isSafeInteger(sourceId) || sourceId <= 0) {
-    return <BaseLayout title="Practice"><RequestState isError title="Source not found" message="Choose a source from your list to start practising." /></BaseLayout>
+    return <BaseLayout title="Practice"><RequestState isError title="Source not found" message="Choose a source from My Sources to start practising." /></BaseLayout>
   }
 
   if (!user) return null

@@ -286,12 +286,12 @@ describe('published dictionary', () => {
     expect(await screen.findByText('Loading sources…')).toBeTruthy()
     expect(reads).toBe(2)
     expect(screen.queryByRole('link', { name: source.title })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Add to my list' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy to My Sources' })).toBeNull()
 
     await act(async () => { refresh.release() })
     expect(await screen.findByText('No public sources yet.')).toBeTruthy()
     expect(screen.queryByRole('link', { name: source.title })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Add to my list' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy to My Sources' })).toBeNull()
   })
 
   it('hides a cached page during revalidation and after a failed read', async () => {
@@ -325,12 +325,12 @@ describe('published dictionary', () => {
     expect(await screen.findByText('Loading sources…')).toBeTruthy()
     expect(secondPageReads).toBe(2)
     expect(screen.queryByRole('link', { name: source.title })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Add to my list' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy to My Sources' })).toBeNull()
 
     await act(async () => { refresh.release() })
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load public sources')
     expect(screen.queryByRole('link', { name: source.title })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Add to my list' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy to My Sources' })).toBeNull()
 
     await actions.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('link', { name: replacement.title })).toBeTruthy()
