@@ -390,6 +390,47 @@ RSpec.describe 'Scheduled recall', type: :request do
     expect(other_term.reload).to have_attributes(learning_score: 0, next_review_at: nil)
   end
 
+  it 'returns a learnt dictionary card to the practice queue after Learn again', :aggregate_failures do
+    freeze_time do
+      term = source.terms.create!(phrase: 'Bank', meaning: 'берег', learnt_at: 3.days.ago,
+                                  learning_score: 3, success_count: 5, next_review_at: 1.minute.ago)
+      terms_path = "/api/v1/sources/#{source.id}/terms"
+      reset_state = {
+        id: term.id, learnt: false, learning_score: 0, success_count: 0, learnt_at: nil, next_review_at: nil
+      }
+
+      original = present_card
+      expect(original.fetch(:card)).to include(id: term.id, learnt: true)
+      outstanding = original.fetch(:snapshot)
+
+      get terms_path, params: { learnt: true }
+      learnt_card = json_response.fetch(:data).sole
+      expect(learnt_card).to include(id: term.id, learnt: true)
+      expect do
+        answer(term, learnt_card.fetch(:learning_snapshot), 'learn_again', action_id: SecureRandom.uuid)
+      end.not_to change { learnt_match.reload.attributes }
+      expect(response).to have_http_status(:ok)
+      expect(json_response.fetch(:card)).to include(reset_state)
+
+      get terms_path, params: { learnt: true }
+      expect(json_response.fetch(:data)).to be_empty
+      get terms_path, params: { learnt: false }
+      expect(json_response.fetch(:data).sole).to include(reset_state)
+
+      expect { answer(term, outstanding, 'remember') }
+        .not_to change { [term.reload.attributes, source.learning_actions.count] }
+      expect(response).to have_http_status(:conflict)
+
+      restarted = present_card
+      expect(restarted.fetch(:card)).to include(reset_state.merge(next_review_at: 5.minutes.from_now.as_json))
+      fresh = restarted.fetch(:snapshot)
+      expect(fresh).not_to eq(outstanding)
+      expect { answer(term, fresh, 'remember') }.to change { source.learning_actions.count }.by(1)
+      expect(response).to have_http_status(:ok)
+      expect(term.reload).to have_attributes(learning_score: 1, success_count: 1, learnt_at: nil)
+    end
+  end
+
   it 'keeps the remaining score when a stale Learn again follows an independent Forgot', :aggregate_failures do
     term = source.terms.create!(phrase: 'Bank', learnt_at: Time.current, learning_score: 3, success_count: 4)
     get "/api/v1/sources/#{source.id}/terms", params: { learnt: true }
