@@ -71,7 +71,11 @@ RSpec.describe 'Scheduled recall', type: :request do
     allow(ENV).to receive(:fetch).with('RECALL_SCORE_THRESHOLD').and_return('4')
 
     freeze_time do
-      term = source.terms.create!(phrase: 'bank')
+      term = source.terms.create!(phrase: 'bank', meaning: 'банк')
+      other_source = owner.sources.create!(title: 'Other dictionary')
+      match = other_source.terms.create!(
+        phrase: 'BANK', meaning: 'банк', learning_score: 2, learning_threshold: 5, rules_version: 1, success_count: 2
+      )
       expect(present_card[:card]).to include(learning_threshold: 4)
 
       [5.minutes, 6.minutes, 5.minutes].each_with_index do |elapsed, score|
@@ -89,6 +93,9 @@ RSpec.describe 'Scheduled recall', type: :request do
       answer(term, present_card.fetch(:snapshot), 'remember')
       expect(response).to have_http_status(:ok)
       expect(json_response[:card]).to include(learning_score: 4, learnt_at: Time.current.as_json)
+      expect(match.reload).to have_attributes(
+        learning_score: 5, learning_threshold: 5, learnt_at: Time.current, next_review_at: 1.day.from_now
+      )
     end
   end
 
@@ -530,6 +537,9 @@ RSpec.describe 'Scheduled recall', type: :request do
   it 'learns an untranslated card on its third consecutive dictionary action', :aggregate_failures do
     freeze_time do
       term = source.terms.create!(phrase: 'King')
+      other_source = owner.sources.create!(title: 'Other dictionary')
+      untranslated_match = other_source.terms.create!(phrase: 'KING')
+      original_match = untranslated_match.reload.attributes
       dictionary_path = "/api/v1/sources/#{source.id}/terms"
 
       [1, 2, 3].each do |score|
@@ -559,34 +569,76 @@ RSpec.describe 'Scheduled recall', type: :request do
       expect(json_response.fetch(:data).sole).to include(id: term.id, meaning: nil, learning_score: 3,
                                                         learnt_at: Time.current.as_json, next_review_at: 1.day.from_now.as_json)
       expect(source.learning_actions.count).to eq(3)
+      expect(untranslated_match.reload.attributes).to eq(original_match)
     end
   end
 
-  it 'scores distinct dictionary clicks and inherits exact nonblank learnt pairs', :aggregate_failures do
-    term = source.terms.create!(phrase: 'Bank', meaning: 'берег')
-    second = owner.sources.create!(title: 'Other dictionary')
-    match = second.terms.create!(phrase: 'BANK', meaning: 'берег', success_count: 1)
-    already = second.terms.create!(phrase: 'Bank', meaning: 'берег', learnt_at: 4.days.ago, next_review_at: 3.days.from_now)
-    variant = second.terms.create!(phrase: 'Banks', meaning: 'берег')
-    foreign = create(:user).sources.create!(title: 'Foreign').terms.create!(phrase: 'BANK', meaning: 'берег')
-    snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'dictionary')
+  it 'propagates learnt state to exact translated pairs at the dictionary threshold', :aggregate_failures do
+    freeze_time do
+      term = source.terms.create!(phrase: 'Bank', meaning: 'берег')
+      other_source = owner.sources.create!(title: 'Other dictionary')
+      last_reviewed_at = 1.minute.ago
+      match = other_source.terms.create!(phrase: 'BANK', meaning: 'берег', learning_score: 1, success_count: 1,
+                                         last_reviewed_at: last_reviewed_at, next_review_at: 4.minutes.from_now)
+      learnt_source = owner.sources.create!(title: 'Learnt dictionary')
+      already_learnt = learnt_source.terms.create!(
+        phrase: 'bank', meaning: 'берег', learning_score: 3, learning_threshold: 3, rules_version: 1,
+        learnt_at: 4.days.ago, spacing_step: 2, next_review_at: 6.days.from_now,
+        last_reviewed_at: 1.day.ago, last_notified_at: 2.days.ago, success_count: 6
+      )
+      other_form = other_source.terms.create!(phrase: 'Banks', meaning: 'берег')
+      other_meaning = other_source.terms.create!(phrase: 'bank', meaning: 'банк')
+      untranslated = other_source.terms.create!(phrase: 'bank')
+      foreign_source = create(:user).sources.create!(title: 'Foreign dictionary')
+      foreign = foreign_source.terms.create!(phrase: 'BANK', meaning: 'берег')
+      independent_cards = [already_learnt, other_form, other_meaning, untranslated, foreign]
+      independent_states = independent_cards.map { |card| card.reload.attributes }
 
-    [1, 2, 3].each do |score|
+      get "/api/v1/sources/#{source.id}/terms", params: { learnt: false }
+      expect(response).to have_http_status(:ok)
+      snapshot = json_response.fetch(:data).sole.fetch(:learning_snapshot)
+
+      [1, 2].each do |score|
+        action_id = SecureRandom.uuid
+        expect { answer(term, snapshot, 'remember', action_id: action_id) }.not_to change { match.reload.attributes }
+        expect(response).to have_http_status(:ok)
+        receipt = json_response
+        expect(receipt).to include(
+          newly_learnt: false, card: a_hash_including(learning_score: score, success_count: score)
+        )
+        expect_receipt_replay(term, snapshot, 'remember', receipt, action_id: action_id)
+        expect(term.reload.learning_score).to eq(score)
+        travel 1.minute
+      end
+
       action_id = SecureRandom.uuid
       answer(term, snapshot, 'remember', action_id: action_id)
-      expect(json_response[:card]).to include(learning_score: score, success_count: score)
-      answer(term, snapshot, 'remember', action_id: action_id)
-      expect(term.reload.learning_score).to eq(score)
-    end
-    expect(match.reload).to have_attributes(learnt: true, learning_score: 3, success_count: 1, spacing_step: 0)
-    expect(already.reload.next_review_at).to be > 2.days.from_now
-    expect([variant.reload, foreign.reload]).to all(have_attributes(learnt: false, learning_score: 0))
+      expect(response).to have_http_status(:ok)
+      receipt = json_response
+      expect(receipt).to include(newly_learnt: true, card: a_hash_including(learning_score: 3, success_count: 3))
+      expect(match.reload).to have_attributes(
+        learnt: true, learning_score: 3, learning_threshold: 3, learnt_at: Time.current, next_review_at: 1.day.from_now,
+        next_review_kind: 'long', spacing_step: 0, success_count: 1, last_reviewed_at: last_reviewed_at
+      )
+      match_state = match.attributes
 
-    third = owner.sources.create!(title: 'Later dictionary')
-    post '/api/v1/terms', params: { term: { source_id: third.id, phrase: 'bank', meaning: 'берег' } }, as: :json
+      travel 1.minute
+      expect_receipt_replay(term, snapshot, 'remember', receipt, action_id: action_id)
+      expect(term.reload.learning_score).to eq(3)
+      expect(match.reload.attributes).to eq(match_state)
+      expect(independent_cards.map { |card| card.reload.attributes }).to eq(independent_states)
+    end
+  end
+
+  it 'inherits exact learnt pairs when creating or importing a card', :aggregate_failures do
+    source.terms.create!(phrase: 'Bank', meaning: 'берег', learnt_at: 1.day.ago, learning_score: 3)
+    manual_source = owner.sources.create!(title: 'Later dictionary')
+    post '/api/v1/terms',
+         params: { term: { source_id: manual_source.id, phrase: 'bank', meaning: 'берег' } }, as: :json
     expect(json_response.first).to include(learnt: true, learning_score: 3, success_count: 0)
-    fourth = owner.sources.create!(title: 'Imported dictionary')
-    post '/api/v1/terms', params: { terms: [{ source_id: fourth.id, phrase: 'BANK', meaning: 'берег' }] }, as: :json
+    import_source = owner.sources.create!(title: 'Imported dictionary')
+    post '/api/v1/terms',
+         params: { terms: [{ source_id: import_source.id, phrase: 'BANK', meaning: 'берег' }] }, as: :json
     expect(json_response.first).to include(learnt: true, learning_score: 3, success_count: 0)
   end
 

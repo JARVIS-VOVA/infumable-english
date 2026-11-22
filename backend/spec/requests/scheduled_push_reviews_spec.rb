@@ -31,14 +31,16 @@ RSpec.describe 'Scheduled push reviews', type: :request do
                                        learning_score: 2, success_count: 2, next_review_at: 1.minute.ago)
       riverside = source.terms.create!(phrase: 'bank', meaning: 'берег',
                                        learning_score: 1, success_count: 1, next_review_at: 1.day.from_now)
+      other_source = owner.sources.create!(title: 'Other dictionary')
+      match = other_source.terms.create!(phrase: 'BANK', meaning: 'банк')
 
       travel 1.minute
-      expect { deliver_scheduled_review(0.0, 0.5) }.not_to change { learning_state(financial, riverside) }
+      expect { deliver_scheduled_review(0.0, 0.5, 0.5) }.not_to change { learning_state(financial, riverside) }
       first = open_review(messages.sole, financial)
       expect(financial.reload.last_notified_at).to eq(Time.current)
 
       travel 1.hour
-      expect { deliver_scheduled_review(0.5, 0.0) }.not_to change { learning_state(financial, riverside) }
+      expect { deliver_scheduled_review(0.5, 0.0, 0.5) }.not_to change { learning_state(financial, riverside) }
       expect(messages.size).to eq(2)
       second = open_review(messages.last, riverside)
       expect(second.fetch('push_review')).not_to eq(first.fetch('push_review'))
@@ -51,6 +53,9 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       expect(response).to have_http_status(:ok)
       expect(json_response[:card]).to include(id: financial.id, learning_score: 3, success_count: 3, learnt: true)
       expect(financial.reload).to have_attributes(learnt_at: Time.current, next_review_at: 1.day.from_now)
+      expect(match.reload).to have_attributes(
+        learning_score: 3, learnt_at: Time.current, next_review_at: 1.day.from_now, success_count: 0
+      )
 
       expect do
         perform_enqueued_jobs { answer_review(second, 'forgot') }
