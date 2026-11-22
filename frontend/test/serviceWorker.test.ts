@@ -95,13 +95,17 @@ it('leaves the review unanswered and the app closed when the notification is dis
 })
 
 describe('notification clicks', () => {
-  it.each(['', 'mark-learnt'])('opens an existing card on old notification action "%s"', async (action) => {
+  it.each([
+    ['/terms?term_id=7', ''],
+    ['/terms?term_id=7', 'mark-learnt'],
+    ['/terms?mark_learnt_term_id=7', ''],
+  ])('opens the old link %s without grading on action "%s"', async (path, action) => {
     const worker = loadWorker()
 
-    await worker.click(action, { url: '/terms?term_id=7', termId: 7 })
+    await worker.click(action, { url: path, termId: 7 })
 
     expect(worker.close).toHaveBeenCalledOnce()
-    expect(worker.openWindow).toHaveBeenCalledWith(`${origin}/terms?term_id=7`)
+    expect(worker.openWindow).toHaveBeenCalledExactlyOnceWith(`${origin}${path}`)
     expect(worker.fetch).not.toHaveBeenCalled()
   })
 

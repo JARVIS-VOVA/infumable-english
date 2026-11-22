@@ -24,13 +24,15 @@ RSpec.describe HourlyTermPushJob, type: :job do
       allow(WebPush).to receive(:payload_send)
     end
 
-    it 'retries only the failed device with the original snapshot in the next hour', :aggregate_failures do
+    it 'sends the same ungraded review to both devices and retries only the failed device', :aggregate_failures do
       first_subscription = create(:push_subscription, user: user)
       second_subscription = create(:push_subscription, user: user)
       term
-      allow(TermNotificationPayload).to receive(:for).and_call_original
+      source.terms.create!(phrase: 'bye', meaning: 'бувай')
+      attempts = []
       fail_first = true
-      allow(WebPush).to receive(:payload_send) do |endpoint:, **|
+      allow(WebPush).to receive(:payload_send) do |endpoint:, message:, **|
+        attempts << [endpoint, JSON.parse(message, symbolize_names: true)]
         next unless endpoint == first_subscription.endpoint && fail_first
 
         fail_first = false
@@ -40,13 +42,14 @@ RSpec.describe HourlyTermPushJob, type: :job do
       start = Time.utc(2026, 7, 22, 12, 59, 25)
       travel_to(start)
       perform_enqueued_jobs(at: Time.current) { described_class.perform_now }
-      slot = ScheduledTermPush.find_by!(user: user)
+      slot = ScheduledTermPush.where(user: user).sole
+      selected_term = slot.term
 
       expect(first_subscription.reload.last_delivery_status).to eq('failed')
       expect(second_subscription.reload.last_delivery_status).to eq('sent')
       expect(slot.devices.find_by!(push_subscription: first_subscription).sent_at).to be_nil
       expect(slot.devices.find_by!(push_subscription: second_subscription).sent_at).to eq(start)
-      expect(term.reload.last_notified_at).to eq(start)
+      expect(selected_term.last_notified_at).to eq(start)
       expect(enqueued_jobs.size).to eq(1)
 
       travel 2.minutes
@@ -55,14 +58,19 @@ RSpec.describe HourlyTermPushJob, type: :job do
       expect(first_subscription.reload.last_delivery_status).to eq('sent')
       expect(first_subscription.push_notification_deliveries.order(:id).pluck(:status)).to eq(%w[failed sent])
       expect(second_subscription.push_notification_deliveries.pluck(:status)).to eq(['sent'])
-      expect(TermNotificationPayload).to have_received(:for).with(
-        term, snapshot: slot.snapshot, subscription: first_subscription
-      ).twice
-      expect(TermNotificationPayload).to have_received(:for).with(
-        term, snapshot: slot.snapshot, subscription: second_subscription
-      ).once
-      expect(ScheduledTermPush.where(user: user).pluck(:slot_at)).to eq([start.beginning_of_hour])
-      expect(term.reload.last_notified_at).to eq(Time.current)
+      expect(attempts.map(&:first)).to contain_exactly(
+        first_subscription.endpoint, second_subscription.endpoint, first_subscription.endpoint
+      )
+      expect(attempts.map(&:last).uniq).to contain_exactly(a_hash_including(
+        term_id: selected_term.id, body: selected_term.phrase, tag: "review-#{slot.presentation_id}",
+        url: "/terms?term_id=#{selected_term.id}&push_review=#{slot.presentation_id}"
+      ))
+      expect(ScheduledTermPush.where(user: user).sole).to have_attributes(id: slot.id, slot_at: start.beginning_of_hour)
+      expect(selected_term.reload).to have_attributes(
+        learning_score: 0, success_count: 0, learnt_at: nil, last_reviewed_at: nil, next_review_at: nil,
+        last_notified_at: Time.current
+      )
+      expect(source.learning_actions).to be_empty
     end
 
     it 'continues after a real encryption failure on a legacy subscription' do
