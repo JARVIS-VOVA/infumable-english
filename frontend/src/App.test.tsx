@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
+import type { Term, UpdateTermDTO } from 'src/features/terms/types'
 import api from 'src/lib/axios'
 import App from './App'
 
@@ -23,6 +24,89 @@ it('preserves the intended word when authentication changes on the login route',
   await screen.findByRole('heading', { name: 'Word details' })
   expect(screen.getByRole('heading', { name: 'intended word' })).toBeTruthy()
   expect(api.get).toHaveBeenCalledWith('/api/v1/terms/7', expect.any(Object))
+})
+
+it('opens an editable private copy from Public Sources and leaves the original readable', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const reader = { id: 2, username: 'Reader' }
+  const original = {
+    id: 10, title: 'Published dictionary', isPublic: true, userId: 1, authorUsername: 'Author',
+    targetLanguage: 'uk', settingsRevision: 0, termsCount: 2,
+  }
+  const originalCards = [
+    { id: 11, sourceId: original.id, phrase: 'harbor', meaning: 'гавань', observedFrequency: 6 },
+    { id: 12, sourceId: original.id, phrase: 'shore', meaning: 'берег', observedFrequency: 2 },
+  ]
+  const copy = { ...original, id: 20, isPublic: false, userId: reader.id, authorUsername: reader.username }
+  let unlearned: Term = {
+    ...originalCards[0], id: 21, sourceId: copy.id, learnt: false, learningScore: 0,
+    learningThreshold: 3, contentVersion: 0,
+  }
+  const learnt = { ...unlearned, ...originalCards[1], id: 22, sourceId: copy.id, learnt: true, learningScore: 3 }
+  const originalPath = `/api/v1/sources/${original.id}`
+  const copyPath = `/api/v1/sources/${copy.id}`
+  const page = <T,>(data: T[]) => ({ data, meta: { currentPage: 1, totalPages: 1, totalCount: data.length, perPage: 10 } })
+
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    switch (url) {
+      case '/api/v1/current_user': return { data: reader }
+      case '/api/v1/sources/public': return { data: page([original]) }
+      case originalPath: return { data: original }
+      case `${originalPath}/terms`: return { data: page(originalCards) }
+      case copyPath: return { data: { ...copy, learntCount: 1, unlearntCount: 1 } }
+      case `${copyPath}/terms`: return { data: page([config?.params?.learnt ? learnt : unlearned]) }
+      default: throw new Error(`Unexpected request to ${url}`)
+    }
+  })
+  vi.mocked(api.post).mockResolvedValueOnce({ data: { ...copy, terms: [unlearned, learnt] } })
+  vi.mocked(api.patch).mockImplementationOnce(async (_, data) => {
+    unlearned = { ...unlearned, ...(data as UpdateTermDTO).term, contentVersion: 1 }
+    return { data: unlearned }
+  })
+
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/sources/public']}><App /></MemoryRouter></QueryClientProvider>)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Add to my list' }))
+
+  expect(api.post).toHaveBeenCalledExactlyOnceWith(`${originalPath}/clone`)
+  await screen.findByRole('heading', { level: 2, name: copy.title })
+  expect(api.get).toHaveBeenCalledWith(copyPath, expect.any(Object))
+  expect(screen.getByText('Private')).toBeTruthy()
+  expect(screen.getByText('1 / 2 learnt')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Edit source' }))
+  expect(screen.getByDisplayValue('uk')).toBe(screen.getByRole('textbox', { name: 'Target language' }))
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+
+  await user.click(screen.getByRole('button', { name: 'Learnt (1)' }))
+  await screen.findByText('shore')
+  expect(screen.getByText('берег')).toBeTruthy()
+  expect(screen.getByText('Observed occurrences: 2')).toBeTruthy()
+  expect(screen.getByText('Score 3 / 3')).toBeTruthy()
+
+  await user.click(screen.getByRole('button', { name: 'Unlearned (1)' }))
+  await screen.findByText('harbor')
+  expect(screen.getByText('гавань')).toBeTruthy()
+  expect(screen.getByText('Observed occurrences: 6')).toBeTruthy()
+  expect(screen.getByText('Score 0 / 3')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Edit' }))
+  const definition = screen.getByRole('textbox', { name: 'Definition' })
+  await user.clear(definition)
+  await user.type(definition, 'пристань')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+  expect(api.patch).toHaveBeenCalledExactlyOnceWith(`/api/v1/terms/${unlearned.id}`, {
+    term: { phrase: 'harbor', meaning: 'пристань' }, expectedContentVersion: 0,
+  })
+  await screen.findByText('пристань')
+  await user.click(screen.getByRole('link', { name: 'Public sources' }))
+  await user.click(await screen.findByRole('link', { name: original.title }))
+
+  await screen.findByText('гавань')
+  expect(screen.getByText('берег')).toBeTruthy()
+  expect(screen.getByText('Observed occurrences: 6')).toBeTruthy()
+  expect(screen.getByText('Public')).toBeTruthy()
+  expect(screen.queryByText('пристань')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
 })
 
 it.each(['/terms', '/terms?term_id=7'])('keeps the shown version and editor conflict on %s through background refreshes', async (path) => {
