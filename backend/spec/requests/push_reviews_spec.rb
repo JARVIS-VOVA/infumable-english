@@ -251,8 +251,11 @@ RSpec.describe 'Push reviews', type: :request do
 
     def create_matching_card
       other_source = owner.sources.create!(title: 'Another dictionary')
-      other_source.terms.create!(phrase: 'BANK', meaning: 'берег', learnt_at: 4.days.ago, learning_score: 3,
-                                 success_count: 7, next_review_at: 3.days.from_now)
+      other_source.terms.create!(
+        phrase: 'BANK', meaning: 'берег', learning_score: 4, learning_threshold: 4, rules_version: 1,
+        success_count: 7, learnt_at: 4.days.ago, spacing_step: 2, next_review_at: 6.days.from_now,
+        last_reviewed_at: 1.day.ago, last_notified_at: 2.days.ago
+      )
     end
 
     def record_import_counts
@@ -269,9 +272,10 @@ RSpec.describe 'Push reviews', type: :request do
     end
 
     def record_push_answer
+      term.update!(learning_score: 2, learning_threshold: 3, success_count: 2)
       answer_review
       expect(response).to have_http_status(:ok)
-      expect(term.reload.learning_score).to eq(1)
+      expect(term.reload).to have_attributes(learning_score: 3, learnt: true)
       source.learning_actions.sole
     end
 

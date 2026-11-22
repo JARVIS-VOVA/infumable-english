@@ -6,6 +6,14 @@ RSpec.describe 'Scheduled recall', type: :request do
   let(:owner) { create(:user) }
   let(:source) { owner.sources.create!(title: 'My dictionary') }
   let(:practice_path) { "/api/v1/sources/#{source.id}/practice" }
+  let(:learnt_match) do
+    other_source = owner.sources.create!(title: 'Matching dictionary')
+    other_source.terms.create!(
+      phrase: 'BANK', meaning: 'берег', learning_score: 4, learning_threshold: 4, rules_version: 1,
+      success_count: 7, learnt_at: 4.days.ago, spacing_step: 2, next_review_at: 6.days.from_now,
+      last_reviewed_at: 1.day.ago, last_notified_at: 2.days.ago
+    )
+  end
 
   before do
     host! 'api.example.test'
@@ -181,16 +189,18 @@ RSpec.describe 'Scheduled recall', type: :request do
     end
   end
 
-  it 'returns a learnt card to short practice after an early Forgot answer', :aggregate_failures do
+  it 'returns only the answered card to short practice after an early Forgot answer', :aggregate_failures do
     freeze_time do
       due_at = 1.day.from_now
-      term = source.terms.create!(phrase: 'Bank', learnt_at: Time.current, learning_score: 3,
+      term = source.terms.create!(phrase: 'Bank', meaning: 'берег', learnt_at: Time.current, learning_score: 3,
                                   success_count: 3, spacing_step: 0, next_review_at: due_at)
       presentation = present_card
       expect(presentation[:card]).to include(id: term.id, learning_score: 3, next_review_at: due_at.as_json)
 
       travel 1.hour
-      answer(term, presentation.fetch(:snapshot), 'forgot')
+      expect do
+        answer(term, presentation.fetch(:snapshot), 'forgot')
+      end.not_to change { learnt_match.reload.attributes }
 
       expect(response).to have_http_status(:ok)
       expect(json_response.fetch(:card)).to include(learning_score: 2, learnt_at: nil, next_review_kind: 'short',
@@ -484,6 +494,24 @@ RSpec.describe 'Scheduled recall', type: :request do
     post practice_path, params: { answered_snapshot: web }, as: :json
     expect(json_response).to include(learning_epoch: 0, answered_snapshot_current: true, answered_card_learnt: false)
     expect(json_response[:card]).to include(learning_score: 2)
+  end
+
+  %w[card source].each do |scope|
+    it "preserves learnt matches in other sources after a #{scope} reset", :aggregate_failures do
+      term = source.terms.create!(
+        phrase: 'Bank', meaning: 'берег', learning_score: 3, learning_threshold: 3, rules_version: 1,
+        success_count: 5, learnt_at: 3.days.ago, spacing_step: 1, next_review_at: 2.days.from_now,
+        last_reviewed_at: 1.day.ago, last_notified_at: 1.day.ago
+      )
+
+      expect { reset_progress(term, scope) }.not_to change { learnt_match.reload.attributes }
+
+      expect(response).to have_http_status(:ok)
+      expect(term.reload).to have_attributes(
+        learning_score: 0, success_count: 0, learnt: false, learnt_at: nil, learning_threshold: nil, rules_version: nil,
+        spacing_step: nil, next_review_at: nil, last_reviewed_at: nil, last_notified_at: nil
+      )
+    end
   end
 
   { 'card' => 'remember', 'source' => 'forgot' }.each do |scope, review|

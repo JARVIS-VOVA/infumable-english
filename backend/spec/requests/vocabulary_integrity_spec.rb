@@ -114,10 +114,14 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
     )
   end
 
-  it 'clears progress when the phrase changes to a different word form' do
+  it 'clears progress for a changed word form while preserving the match in another source' do
     term = source.terms.create!(phrase: 'work', meaning: 'праця', **scheduled_progress)
+    other_source = user.sources.create!(title: 'Other words')
+    match = other_source.terms.create!(phrase: 'WORK', meaning: 'праця', **scheduled_progress)
 
-    patch "/api/v1/terms/#{term.id}", params: { term: { phrase: 'Worked' } }, as: :json
+    expect do
+      patch "/api/v1/terms/#{term.id}", params: { term: { phrase: 'Worked' } }, as: :json
+    end.not_to change { match.reload.attributes }
 
     expect(response).to have_http_status(:accepted)
     expect(term.reload).to have_attributes(
