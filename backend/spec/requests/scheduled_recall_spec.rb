@@ -139,6 +139,41 @@ RSpec.describe 'Scheduled recall', type: :request do
     end
   end
 
+  it 'orders due reviews ahead of a thousand unseen cards by deadline and last review', :aggregate_failures do
+    freeze_time do
+      unseen_cards = Array.new(1_000) do |index|
+        phrase = "New card #{index}"
+        { phrase: phrase, normalized_phrase: Term.phrase_key(phrase) }
+      end
+      source.terms.insert_all!(unseen_cards)
+
+      first_due_at = 1.day.from_now
+      later_due_at = first_due_at + 1.minute
+      learning = source.terms.create!(phrase: 'Bridge', learning_score: 1, next_review_at: first_due_at,
+                                      last_reviewed_at: first_due_at - 4.minutes)
+      later_learnt = source.terms.create!(phrase: 'River', learnt_at: 4.days.ago, learning_score: 3, spacing_step: 1,
+                                          next_review_at: later_due_at, last_reviewed_at: later_due_at - 3.days)
+      first_learnt = source.terms.create!(phrase: 'Valley', learnt_at: Time.current, learning_score: 3, spacing_step: 0,
+                                          next_review_at: first_due_at, last_reviewed_at: Time.current)
+
+      travel_to first_due_at
+      first = present_card
+      expect(first.fetch(:card)).to include(id: first_learnt.id, learnt: true, next_review_at: first_due_at.as_json)
+      expect(first.fetch(:progress)).to include(new_count: 1_000)
+      answer(first_learnt, first.fetch(:snapshot), 'remember')
+      expect(response).to have_http_status(:ok)
+
+      travel_to later_due_at
+      second = present_card(answered_snapshot: first.fetch(:snapshot))
+      expect(second.fetch(:card)).to include(id: learning.id, learnt: false, next_review_at: first_due_at.as_json)
+      answer(learning, second.fetch(:snapshot), 'remember')
+      expect(response).to have_http_status(:ok)
+
+      third = present_card(answered_snapshot: second.fetch(:snapshot))
+      expect(third.fetch(:card)).to include(id: later_learnt.id, learnt: true, next_review_at: later_due_at.as_json)
+    end
+  end
+
   it 'returns a learnt card to short practice after an early Forgot answer', :aggregate_failures do
     freeze_time do
       due_at = 1.day.from_now
