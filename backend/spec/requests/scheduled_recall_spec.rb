@@ -216,22 +216,53 @@ RSpec.describe 'Scheduled recall', type: :request do
     end
   end
 
-  it 'keeps a persistent working set and practice continues past it when a word is learnt', :aggregate_failures do
+  it 'keeps answering after filling the working set and replaces a newly learnt card', :aggregate_failures do
     freeze_time do
-      cards = Array.new(21) { |index| source.terms.create!(phrase: format('Card %02d', index)) }
-      introduced = Array.new(20) { present_card.dig(:card, :id) }
-      expect(introduced).to eq(cards.first(20).map(&:id))
+      cards = Array.new(22) { |index| source.terms.create!(phrase: format('Card %02d', index)) }
+      first = cards.first
+      answered_snapshot = nil
 
-      early = present_card
-      expect(early.dig(:card, :id)).to eq(cards.first.id)
-      travel 1.second
-      answer(cards.first, early[:snapshot], 'remember')
-      expect(present_card.dig(:card, :id)).to eq(cards.second.id)
+      cards.first(20).each do |card|
+        presentation = present_card(answered_snapshot: answered_snapshot)
+        expect(presentation.dig(:card, :id)).to eq(card.id)
+        answered_snapshot = presentation.fetch(:snapshot)
+        answer(card, answered_snapshot, 'remember')
+        expect(response).to have_http_status(:ok)
+        travel 1.second
+      end
 
-      snapshot = RecallSnapshot.issue(source: source, term: cards.first, channel: 'dictionary')
-      2.times { answer(cards.first, snapshot, 'remember', action_id: SecureRandom.uuid) }
-      expect(present_card.dig(:card, :id)).to eq(cards.last.id)
-      expect(source.terms.where.not(next_review_at: nil).with_learnt_status(false).count).to eq(20)
+      full = present_card(answered_snapshot: answered_snapshot)
+      expect(full.dig(:card, :id)).to eq(first.id)
+      expect(full.fetch(:progress)).to include(learning_count: 20, new_count: 2)
+      answer(first, full.fetch(:snapshot), 'remember')
+      expect(response).to have_http_status(:ok)
+      expect(json_response).to include(newly_learnt: false)
+      expect(source.learning_actions.count).to eq(21)
+
+      reopened = present_card
+      expect(reopened.dig(:card, :id)).to eq(cards.second.id)
+      expect(reopened.fetch(:progress)).to include(learning_count: 20, new_count: 2)
+
+      travel_to first.reload.next_review_at
+      due_review = present_card
+      expect(due_review.dig(:card, :id)).to eq(first.id)
+      answer(first, due_review.fetch(:snapshot), 'remember')
+      expect(response).to have_http_status(:ok)
+      expect(json_response).to include(newly_learnt: true)
+
+      new_card = cards.fetch(20)
+      replacement = present_card(answered_snapshot: due_review.fetch(:snapshot))
+      expect(replacement.dig(:card, :id)).to eq(new_card.id)
+      expect(replacement.fetch(:progress)).to include(learning_count: 20, new_count: 1, learnt_count: 1)
+
+      replacement_snapshot = replacement.fetch(:snapshot)
+      answer(new_card, replacement_snapshot, 'remember')
+      expect(response).to have_http_status(:ok)
+
+      continued = present_card(answered_snapshot: replacement_snapshot)
+      expect(cards[1..20].map(&:id)).to include(continued.dig(:card, :id))
+      expect(continued.fetch(:progress)).to include(learning_count: 20, new_count: 1)
+      expect(cards.last.reload.next_review_at).to be_nil
     end
   end
 
