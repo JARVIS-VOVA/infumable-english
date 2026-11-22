@@ -106,16 +106,19 @@ export const deletePushSubscriptionDevice = (id: number): Promise<void> => {
   return api.delete(`/api/v1/push_subscriptions/${id}`).then(() => undefined)
 }
 
-export const isPushNotificationSupported = () => {
-  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
-}
+const APP_WORKER_SCOPE = '/'
+
+const isServiceWorkerSupported = () => window.isSecureContext && 'serviceWorker' in navigator
+
+export const isPushNotificationSupported = () =>
+  isServiceWorkerSupported() && 'PushManager' in window && 'Notification' in window
 
 export const getCurrentPushSubscription = async (): Promise<PushSubscription | null> => {
   if (!isPushNotificationSupported()) {
     return null
   }
 
-  const registration = await navigator.serviceWorker.getRegistration('/sw.js')
+  const registration = await navigator.serviceWorker.getRegistration(APP_WORKER_SCOPE)
   return registration?.pushManager.getSubscription() ?? null
 }
 
@@ -125,17 +128,11 @@ const pushWorkerUrl = () => {
   return `/sw.js?${new URLSearchParams({ api_base: apiBase.href })}`
 }
 
-export const refreshExistingPushWorker = async () => {
-  if (!isPushNotificationSupported()) return
+const registerPushWorker = () =>
+  navigator.serviceWorker.register(pushWorkerUrl(), { scope: APP_WORKER_SCOPE })
 
-  const registration = await navigator.serviceWorker.getRegistration('/sw.js')
-  const worker = registration?.installing ?? registration?.waiting ?? registration?.active
-  if (worker && new URL(worker.scriptURL).pathname === '/sw.js') {
-    const url = pushWorkerUrl()
-    if (worker.scriptURL !== new URL(url, window.location.origin).href) {
-      await navigator.serviceWorker.register(url)
-    }
-  }
+export const registerAppServiceWorker = async () => {
+  if (isServiceWorkerSupported()) await registerPushWorker()
 }
 
 export const subscribeToPushNotifications = async (): Promise<BrowserPushSubscriptionResult> => {
@@ -148,7 +145,7 @@ export const subscribeToPushNotifications = async (): Promise<BrowserPushSubscri
     throw new Error('Notifications permission was not granted')
   }
 
-  const registration = await navigator.serviceWorker.register(pushWorkerUrl())
+  const registration = await registerPushWorker()
   const readyRegistration = await navigator.serviceWorker.ready
   const activeRegistration = readyRegistration || registration
   const publicKey = await getVapidPublicKey()
