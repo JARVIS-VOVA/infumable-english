@@ -239,6 +239,56 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       ])
     end
 
+    it 'includes a new push card in due web reviews even when the web working set is full', :aggregate_failures do
+      roster = Array.new(20) { |index| source.terms.create!(phrase: format('Card %02d', index)) }
+      oldest_web_card = roster.first
+      first_web_due_at = 5.minutes.from_now
+      roster.each do |card|
+        lesson = present_in_practice
+        expect(lesson.dig(:card, :id)).to eq(card.id)
+        remember_card(card, lesson.fetch(:snapshot))
+      end
+      push_card = source.terms.create!(phrase: 'bank', meaning: 'берег')
+
+      travel 1.minute
+      expect do
+        deliver_scheduled_review(*Array.new(roster.size, 0.5), 0.0)
+      end.not_to change { learning_state(push_card) }
+      push = open_review(messages.sole, push_card)
+      full = present_in_practice
+      expect(full.dig(:card, :id)).to eq(oldest_web_card.id)
+      expect(full.fetch(:progress)).to include(learning_count: 20, new_count: 1)
+
+      travel 1.minute
+      answer_review(push, 'remember')
+      expect(response).to have_http_status(:ok)
+      push_due_at = 5.minutes.from_now
+      expect(json_response.fetch(:card)).to include(
+        id: push_card.id, learning_score: 1, success_count: 1, learnt_at: nil,
+        next_review_kind: 'short', next_review_at: push_due_at.as_json
+      )
+
+      # NOTE: Keep the oldest web review ahead in extra practice but due after the push card.
+      later_web_due_at = push_due_at + 1.minute
+      oldest_web_card.update!(next_review_at: later_web_due_at)
+      travel_to first_web_due_at
+      roster.drop(1).each do |card|
+        lesson = present_in_practice
+        expect(lesson.dig(:card, :id)).to eq(card.id)
+        remember_card(card, lesson.fetch(:snapshot))
+      end
+
+      travel_to push_due_at - 1.second
+      expect(present_in_practice.fetch(:card)).to include(
+        id: oldest_web_card.id, next_review_at: later_web_due_at.as_json
+      )
+      travel_to push_due_at
+      due = present_in_practice
+      expect(due.fetch(:card)).to include(id: push_card.id, learning_score: 1, success_count: 1, learnt_at: nil,
+                                          next_review_kind: 'short', next_review_at: push_due_at.as_json)
+      expect(due.fetch(:progress)).to include(learning_count: 21, new_count: 0)
+    end
+
     it 'scores separate web and push presentations opened before either answer', :aggregate_failures do
       term = source.terms.create!(phrase: 'bank', learning_score: 1, success_count: 1,
                                   next_review_at: 1.minute.from_now)
