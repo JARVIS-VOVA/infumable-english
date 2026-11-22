@@ -390,6 +390,43 @@ RSpec.describe 'Scheduled recall', type: :request do
     expect(other_term.reload).to have_attributes(learning_score: 0, next_review_at: nil)
   end
 
+  it 'starts a new source cycle with every card unstarted and no review due', :aggregate_failures do
+    source.update!(learning_epoch: 4)
+    learnt = source.terms.create!(
+      phrase: 'Tree', learning_score: 3, success_count: 6, learning_threshold: 3, rules_version: 1,
+      learnt_at: 4.days.ago, spacing_step: 1, last_reviewed_at: 3.days.ago, last_notified_at: 3.days.ago,
+      next_review_at: 1.hour.ago
+    )
+    learning = source.terms.create!(
+      phrase: 'Branch', learning_score: 1, success_count: 2, learning_threshold: 3, rules_version: 1,
+      last_reviewed_at: 1.hour.ago, last_notified_at: 1.hour.ago, next_review_at: 55.minutes.ago
+    )
+    unstarted = source.terms.create!(phrase: 'Root')
+    source_path = "/api/v1/sources/#{source.id}"
+
+    get source_path
+    expect(response).to have_http_status(:ok)
+    expect(json_response).to include(terms_count: 3, learnt_count: 1, unlearnt_count: 2, learning_count: 1,
+                                     new_count: 1, review_today_count: 2)
+    request = { snapshot: json_response.fetch(:reset_progress_snapshot), action_id: SecureRandom.uuid }
+
+    expect { post "#{source_path}/reset_progress", params: request, as: :json }
+      .to change { source.reload.learning_epoch }.from(4).to(5)
+    expect(response).to have_http_status(:ok)
+    expect(json_response).to eq(learning_epoch: 5)
+    [learnt, learning, unstarted].each do |card|
+      expect(card.reload).to have_attributes(
+        learnt: false, learning_score: 0, success_count: 0, learnt_at: nil, last_reviewed_at: nil, last_notified_at: nil,
+        next_review_at: nil, learning_threshold: nil, rules_version: nil, spacing_step: nil
+      )
+    end
+
+    get source_path
+    expect(response).to have_http_status(:ok)
+    expect(json_response).to include(terms_count: 3, learnt_count: 0, unlearnt_count: 3, learning_count: 0,
+                                     new_count: 3, review_today_count: 0)
+  end
+
   it 'returns a learnt dictionary card to the practice queue after Learn again', :aggregate_failures do
     freeze_time do
       term = source.terms.create!(phrase: 'Bank', meaning: 'берег', learnt_at: 3.days.ago,

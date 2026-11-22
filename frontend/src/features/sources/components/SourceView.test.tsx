@@ -1164,20 +1164,41 @@ describe('published dictionary', () => {
     }
   })
 
-  it('names the source in the reset confirmation and sends only the confirmed reset', async () => {
+  it('keeps progress on cancellation and shows zero progress after a confirmed reset', async () => {
     currentUser = author
-    terms = numberedTerms(1)
-    vi.mocked(api.post).mockResolvedValue({ data: { learningEpoch: 1 } })
+    terms = numberedTerms(3)
+    terms[0] = { ...terms[0], learnt: true, learningScore: 3, nextReviewAt: '2020-01-01T12:00:00Z' }
+    terms[1] = { ...terms[1], learningScore: 1, nextReviewAt: '2020-01-01T12:00:00Z' }
+    vi.mocked(api.post).mockImplementationOnce(async () => {
+      terms = terms.map((term) => ({ ...term, learnt: false, learningScore: 0, nextReviewAt: null }))
+      return { data: { learningEpoch: 1 } }
+    })
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
-    renderSources()
-    const actions = userEvent.setup()
-    const reset = await screen.findByRole('button', { name: 'Reset progress' })
-    await actions.click(reset)
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(source.title))
-    expect(api.post).not.toHaveBeenCalled()
-    await actions.click(reset)
-    expect(api.post).toHaveBeenCalledWith('/api/v1/sources/10/reset_progress', { snapshot: 'reset-snapshot', actionId: expect.any(String) })
-    confirm.mockRestore()
+    try {
+      renderSources()
+      const actions = userEvent.setup()
+      await screen.findByText('word 2')
+      expect(screen.getByText('33%')).toBeTruthy()
+      const reset = screen.getByRole('button', { name: 'Reset progress' })
+
+      await actions.click(reset)
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining(`“${source.title}”? All scores and review schedules will be cleared.`))
+      expect(api.post).not.toHaveBeenCalled()
+      expect(screen.getByText('33%')).toBeTruthy()
+
+      await actions.click(reset)
+      expect(api.post).toHaveBeenCalledExactlyOnceWith(`/api/v1${sourcePath}/reset_progress`, {
+        snapshot: 'reset-snapshot', actionId: expect.any(String),
+      })
+      await screen.findByText('0%')
+      expect(screen.getByText('0 / 3 learnt')).toBeTruthy()
+      expect(screen.getByText('0 learning')).toBeTruthy()
+      expect(screen.getByText('3 not started')).toBeTruthy()
+      expect(screen.getByText('0 due by today')).toBeTruthy()
+      expect(await screen.findByText('word 1')).toBeTruthy()
+    } finally {
+      confirm.mockRestore()
+    }
   })
 
   it('keeps an editor draft when another session changes the card and it leaves its tab', async () => {
