@@ -107,14 +107,13 @@ RSpec.describe 'Source terms pagination', type: :request do
   it 'reports learning, review and translation counts independently', :aggregate_failures do
     owner.update!(notification_time_zone: 'America/Los_Angeles')
     travel_to Time.utc(2026, 11, 18, 23) do
-      learnt = create_term(phrase: 'known', learnt_at: 1.day.ago, next_review_at: 1.hour.ago)
-      learnt.update_columns(learnt: false)
+      create_term(phrase: 'known', learnt_at: 1.day.ago, next_review_at: 1.hour.ago)
       create_term(phrase: 'future', meaning: "\u00A0translation\u202F", learnt_at: 1.day.ago,
                   next_review_at: Time.utc(2026, 11, 19, 8))
       create_term(phrase: 'started', meaning: 'translation', next_review_at: Time.utc(2026, 11, 19, 7, 59))
       untouched = create_term(phrase: 'untouched')
       legacy_meaning = "\u00A0\u202F\t"
-      Term.where(id: untouched.id).update_all(['learnt = TRUE, meaning = ?', legacy_meaning])
+      Term.where(id: untouched.id).update_all(['meaning = ?', legacy_meaning])
       expect(untouched.reload.meaning).to eq(legacy_meaning)
 
       get source_path

@@ -32,7 +32,7 @@ RSpec.describe 'api/v1/terms', type: :request do
         let(:source_id) { source.id }
         let(:learnt) { false }
         let(:per_page) { 1 }
-        let!(:matching_term) { source.terms.create!(phrase: 'hola', meaning: 'hello', learnt: false) }
+        let!(:matching_term) { source.terms.create!(phrase: 'hola', meaning: 'hello') }
         let!(:filtered_out_term) { source.terms.create!(phrase: 'adios', meaning: 'bye', learnt_at: 1.day.ago) }
 
         run_test! do |response|

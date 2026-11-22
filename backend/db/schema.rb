@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_21_235759) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_22_122154) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -269,7 +269,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_21_235759) do
     t.bigint "learning_epoch", default: 0, null: false
     t.integer "learning_score", default: 0, null: false
     t.integer "learning_threshold"
-    t.boolean "learnt", default: false, null: false
     t.datetime "learnt_at"
     t.bigint "learnt_revision", default: 0, null: false
     t.string "meaning"
@@ -282,7 +281,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_21_235759) do
     t.integer "spacing_step"
     t.bigint "success_count", default: 0, null: false
     t.datetime "updated_at", null: false
-    t.index ["learnt"], name: "index_terms_on_learnt"
     t.index ["normalized_phrase"], name: "index_terms_on_normalized_phrase", using: :hash
     t.index ["priority"], name: "index_terms_on_priority"
     t.index ["source_id", "next_review_at", "last_reviewed_at"], name: "index_terms_on_source_review_schedule", where: "(next_review_at IS NOT NULL)"

@@ -6,7 +6,7 @@ class RecallRules
   SHORT_INTERVAL = 5.minutes
   LONG_INTERVALS = [1.day, 3.days, 7.days, 30.days].freeze
   RESET_ATTRIBUTES = {
-    learning_score: 0, success_count: 0, learnt: false, learnt_at: nil,
+    learning_score: 0, success_count: 0, learnt_at: nil,
     learning_threshold: nil, rules_version: nil, spacing_step: nil,
     next_review_at: nil, last_reviewed_at: nil, last_notified_at: nil
   }.freeze

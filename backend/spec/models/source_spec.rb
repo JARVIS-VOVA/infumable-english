@@ -11,7 +11,7 @@ RSpec.describe Source do
     copy = source.copy_to_user(reader)
 
     expect(copy).to have_attributes(user_id: reader.id, is_public: false)
-    expect(copy.terms.pluck(:phrase, :meaning, :learnt)).to contain_exactly(
+    expect(copy.terms.map { |card| [card.phrase, card.meaning, card.learnt?] }).to contain_exactly(
       ['hello', 'привіт', false], [nil, 'meaning only', false]
     )
     expect(source.terms.find_by(phrase: 'hello')).to be_learnt
@@ -25,7 +25,7 @@ RSpec.describe Source do
     existing.terms.create!(phrase: 'WORK', meaning: 'праця', learnt_at: 1.day.ago)
     existing.terms.create!(phrase: 'DON’T', meaning: 'не роби', learnt_at: 1.day.ago)
     existing.terms.create!(phrase: 'Coffee', meaning: "cafe\u0301", learnt_at: 1.day.ago)
-    existing.terms.create!(phrase: 'bank', meaning: 'берег', learnt: false)
+    existing.terms.create!(phrase: 'bank', meaning: 'берег')
     existing.terms.create!(phrase: 'empty', learnt_at: 1.day.ago)
     existing.terms.create!(meaning: 'definition only', learnt_at: 1.day.ago)
 
@@ -37,7 +37,7 @@ RSpec.describe Source do
 
     copy = source.copy_to_user(reader)
 
-    expect(copy.terms.pluck(:phrase, :meaning, :learnt)).to contain_exactly(
+    expect(copy.terms.map { |card| [card.phrase, card.meaning, card.learnt?] }).to contain_exactly(
       ['Work', 'праця', true], ['work', 'праця', true], ['worked', 'праця', false], ['work', 'працювати', false],
       ['work', 'Праця', false], ["Don't", 'не роби', true], ['bank', 'берег', false], ['empty', nil, false],
       [nil, 'definition only', false], ['coffee', 'café', true]

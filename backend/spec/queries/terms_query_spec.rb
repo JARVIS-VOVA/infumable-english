@@ -44,7 +44,7 @@ RSpec.describe TermsQuery, type: :model do
 
     it 'filters by learnt when key exists in options' do
       learnt_term = current_user_source.terms.create!(phrase: 'learnt', priority: 1, learnt_at: 1.day.ago)
-      current_user_source.terms.create!(phrase: 'new', priority: 1, learnt: false)
+      current_user_source.terms.create!(phrase: 'new', priority: 1)
 
       result = described_class.new(current_user: current_user, options: { learnt: true }).call
 

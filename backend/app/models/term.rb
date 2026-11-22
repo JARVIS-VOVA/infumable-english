@@ -15,7 +15,7 @@ class Term < ApplicationRecord
 
   before_update :record_content_change, if: :content_changed?
   before_save :update_phrase_metadata, if: :will_save_change_to_phrase?
-  before_save :record_learnt_status
+  before_save :record_learnt_revision
 
   scope :join_phrase_frequencies, lambda {
     joins(<<~SQL.squish)
@@ -118,8 +118,7 @@ class Term < ApplicationRecord
     assign_attributes(RecallRules::RESET_ATTRIBUTES)
   end
 
-  def record_learnt_status
-    self[:learnt] = learnt?
+  def record_learnt_revision
     self.learnt_revision += 1 if learnt? && learnt_at_in_database.nil?
   end
 

@@ -46,8 +46,7 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
   it 'rejects moving a card to a source with a different language without saving any other edits' do
     source.update!(target_language: 'uk')
     other_source = Source.create!(user: user, title: 'Polish words', target_language: 'pl')
-    term = source.terms.create!(phrase: 'bank', meaning: 'банк',
-                        learnt: true, learnt_at: 1.day.ago, priority: 9)
+    term = source.terms.create!(phrase: 'bank', meaning: 'банк', learnt_at: 1.day.ago, priority: 9)
     original_attributes = term.reload.attributes
 
     patch "/api/v1/terms/#{term.id}",
