@@ -889,6 +889,99 @@ describe('published dictionary', () => {
     confirm.mockRestore()
   })
 
+  it('keeps practice tied to the selected source and continues after learning its last card', async () => {
+    currentUser = author
+    const originalCard = { ...numberedTerms(1)[0], learningScore: 2, learningThreshold: 3 }
+    const learntCard = { ...originalCard, learningScore: 3, learnt: true }
+    const otherCard = { ...originalCard, id: 999, phrase: 'another card', sourceId: otherSource.id, learningScore: 1 }
+    const forgottenCard = { ...otherCard, learningScore: 0 }
+    const originalPracticePath = `/api/v1${sourcePath}/practice`
+    const otherPracticePath = `/api/v1${otherSourcePath}/practice`
+    const otherRecallPath = `/api/v1${otherSourcePath}/terms/${otherCard.id}/recall`
+    terms = [originalCard]
+
+    const respond = vi.mocked(api.get).getMockImplementation()!
+    vi.mocked(api.get).mockImplementation(async (url, config) => url === '/api/v1/sources'
+      ? { data: { data: [{ ...source, termsCount: 1 }, { ...otherSource, termsCount: 1 }] } }
+      : respond(url, config))
+
+    const presentation = (card: typeof originalCard, snapshot: string, answered = false) => ({ data: {
+      card, snapshot, learningEpoch: 0, answeredSnapshotCurrent: answered,
+      answeredCardLearnt: answered && card.learnt, progress: { unlearntCount: card.learnt ? 0 : 1 },
+    } })
+    vi.mocked(api.post)
+      .mockResolvedValueOnce(presentation(originalCard, 'original-start'))
+      .mockImplementationOnce(async () => {
+        terms = [learntCard]
+        return { data: { card: learntCard, newlyLearnt: true } }
+      })
+      .mockResolvedValueOnce(presentation(learntCard, 'original-repeat', true))
+      .mockResolvedValueOnce(presentation(otherCard, 'other-start'))
+      .mockResolvedValueOnce({ data: { card: forgottenCard, newlyLearnt: false } })
+      .mockResolvedValueOnce(presentation(forgottenCard, 'other-repeat', true))
+      .mockResolvedValueOnce(presentation(learntCard, 'original-resumed'))
+      .mockResolvedValueOnce({ data: { card: learntCard, newlyLearnt: false } })
+      .mockResolvedValueOnce(presentation(learntCard, 'original-next', true))
+
+    renderSources('/sources/my')
+    const actions = userEvent.setup()
+    const choosePractice = async (sourceIndex: number, title: string) => {
+      const openButtons = await screen.findAllByRole('button', { name: 'Open' })
+      await actions.click(openButtons[sourceIndex])
+      await screen.findByRole('heading', { name: title })
+      await actions.click(screen.getByRole('button', { name: 'Practice' }))
+    }
+
+    await choosePractice(0, source.title)
+    await screen.findByRole('heading', { name: originalCard.phrase })
+    await actions.click(screen.getByRole('button', { name: 'Remember' }))
+    expect(await screen.findByText('0 left in source')).toBeTruthy()
+    expect(screen.getByText('1 learnt this session')).toBeTruthy()
+    await actions.click(screen.getByRole('link', { name: 'Back to source' }))
+    await screen.findByRole('heading', { name: source.title })
+
+    await actions.click(screen.getByRole('link', { name: 'Open My Sources' }))
+    await choosePractice(1, otherSource.title)
+    await screen.findByRole('heading', { name: otherCard.phrase })
+    expect(screen.queryByRole('heading', { name: originalCard.phrase })).toBeNull()
+    expect(screen.getByText('0 answered')).toBeTruthy()
+    expect(screen.getByText('0 learnt this session')).toBeTruthy()
+    expect(screen.getByText('1 left in source')).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Forgot' }))
+    await screen.findByText('1 answered')
+    await actions.click(screen.getByRole('button', { name: 'Stop practice' }))
+    await screen.findByRole('heading', { name: 'Practice paused' })
+    await actions.click(screen.getByRole('link', { name: 'Back to source' }))
+    await screen.findByRole('heading', { name: otherSource.title })
+
+    await actions.click(screen.getByRole('link', { name: 'Open My Sources' }))
+    await choosePractice(0, source.title)
+    await screen.findByRole('heading', { name: originalCard.phrase })
+    expect(screen.queryByRole('heading', { name: otherCard.phrase })).toBeNull()
+    expect(screen.getByText('1 answered')).toBeTruthy()
+    expect(screen.getByText('1 learnt this session')).toBeTruthy()
+    expect(screen.getByText('0 left in source')).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Remember' }))
+    expect(await screen.findByText('2 answered')).toBeTruthy()
+    expect(screen.getByText('1 learnt this session')).toBeTruthy()
+    expect(screen.getByText('0 left in source')).toBeTruthy()
+
+    await actions.click(screen.getByRole('button', { name: 'Stop practice' }))
+    await screen.findByRole('heading', { name: 'Practice paused' })
+    expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
+    expect(vi.mocked(api.post).mock.calls.map(([url, data]) => [url, data])).toEqual([
+      [originalPracticePath, { previousSnapshot: undefined, answeredSnapshot: undefined }],
+      [recallPath(originalCard.id), { snapshot: 'original-start', answer: 'remember' }],
+      [originalPracticePath, { previousSnapshot: undefined, answeredSnapshot: 'original-start' }],
+      [otherPracticePath, { previousSnapshot: undefined, answeredSnapshot: undefined }],
+      [otherRecallPath, { snapshot: 'other-start', answer: 'forgot' }],
+      [otherPracticePath, { previousSnapshot: undefined, answeredSnapshot: 'other-start' }],
+      [originalPracticePath, { previousSnapshot: 'original-repeat', answeredSnapshot: undefined }],
+      [recallPath(originalCard.id), { snapshot: 'original-resumed', answer: 'remember' }],
+      [originalPracticePath, { previousSnapshot: undefined, answeredSnapshot: 'original-resumed' }],
+    ])
+  })
+
   it('refreshes both affected sources when a practice answer is confirmed after navigation', async () => {
     currentUser = author
     const card = { ...numberedTerms(1)[0], learningScore: 2, learningThreshold: 3 }
