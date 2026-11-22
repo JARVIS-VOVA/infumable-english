@@ -427,6 +427,39 @@ RSpec.describe 'Scheduled recall', type: :request do
                                      new_count: 3, review_today_count: 0)
   end
 
+  it 'preserves dictionary cards and imported counts when resetting only the selected source', :aggregate_failures do
+    sibling = owner.sources.create!(title: 'Other dictionary', learning_epoch: 2)
+    translated = source.terms.create!(phrase: 'Bank', meaning: 'берег', learning_score: 3, success_count: 5,
+                                      learnt_at: 3.days.ago, last_reviewed_at: 1.day.ago, next_review_at: 1.day.from_now)
+    sibling_card = sibling.terms.create!(phrase: 'Bank', meaning: 'банк', learning_score: 3, success_count: 4,
+                                        learnt_at: 2.days.ago, last_reviewed_at: 1.day.ago, next_review_at: 2.days.from_now)
+    import_frequencies(source, { bank: 3, bridge: 2, valley: 1 }, selected_keys: %w[bank bridge])
+    import_frequencies(sibling, { bank: 5 }, selected_keys: %w[bank])
+
+    untranslated = source.terms.find_by!(phrase: 'Bridge')
+    entries = dictionary_entries(source)
+    expect(entries).to contain_exactly([translated.id, 'Bank', 'берег', 3], [untranslated.id, 'Bridge', nil, 2])
+    sibling_entries = dictionary_entries(sibling)
+    expect(sibling_entries).to eq([[sibling_card.id, 'Bank', 'банк', 5]])
+    counts = SourcePhraseFrequency.where(source: [source, sibling]).order(:id)
+    expect(counts.pluck(:source_id, :phrase_key, :occurrences)).to contain_exactly(
+      [source.id, 'bank', 3], [source.id, 'bridge', 2], [source.id, 'valley', 1], [sibling.id, 'bank', 5]
+    )
+
+    source_path = "/api/v1/sources/#{source.id}"
+    get source_path
+    expect(response).to have_http_status(:ok)
+    request = { snapshot: json_response.fetch(:reset_progress_snapshot), action_id: SecureRandom.uuid }
+    expect { post "#{source_path}/reset_progress", params: request, as: :json }.not_to change {
+      [counts.pluck(:id, :source_id, :phrase_key, :occurrences), sibling.reload.learning_epoch,
+       sibling_card.reload.attributes]
+    }
+    expect(response).to have_http_status(:ok)
+    expect(translated.reload).to have_attributes(learning_score: 0, success_count: 0, learnt_at: nil, next_review_at: nil)
+    expect(dictionary_entries(source)).to match_array(entries)
+    expect(dictionary_entries(sibling)).to eq(sibling_entries)
+  end
+
   it 'returns a learnt dictionary card to the practice queue after Learn again', :aggregate_failures do
     freeze_time do
       term = source.terms.create!(phrase: 'Bank', meaning: 'берег', learnt_at: 3.days.ago,
@@ -851,6 +884,20 @@ RSpec.describe 'Scheduled recall', type: :request do
   def answer(term, snapshot, result, **arguments)
     post "/api/v1/sources/#{source.id}/terms/#{term.id}/recall",
          params: { snapshot: snapshot, answer: result, **arguments }, as: :json
+  end
+
+  def import_frequencies(dictionary, counts, selected_keys:)
+    frequencies = counts.map { |key, occurrences| { key:, occurrences: } }
+    post '/api/v1/text_imports', params: { source_id: dictionary.id, frequencies: }, as: :json
+    expect(response).to have_http_status(:ok)
+    post "/api/v1/text_imports/#{json_response.fetch(:id)}/confirm", params: { selected_keys: }, as: :json
+    expect(response).to have_http_status(:ok)
+  end
+
+  def dictionary_entries(dictionary)
+    get "/api/v1/sources/#{dictionary.id}/terms"
+    expect(response).to have_http_status(:ok)
+    json_response.fetch(:data).pluck(:id, :phrase, :meaning, :observed_frequency)
   end
 
   def reset_progress(term, scope)
