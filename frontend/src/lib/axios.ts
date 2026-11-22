@@ -1,7 +1,8 @@
-import axios from 'axios'
+import axios, { AxiosError } from 'axios'
 import snakecaseKeys from 'snakecase-keys'
 import camelcaseKeys from 'camelcase-keys'
 import { BACKEND_URL } from 'src/config/env'
+import { isOnline } from './connection'
 
 const api = axios.create({
   baseURL: BACKEND_URL,
@@ -10,6 +11,10 @@ const api = axios.create({
 
 api.interceptors.request.use(
   (config) => {
+    if (!isOnline() && config.method !== 'get' && config.method !== 'head' && config.method !== 'options') {
+      throw new AxiosError('No internet connection', AxiosError.ERR_NETWORK, config)
+    }
+
     const newConfig = { ...config }
 
     if (newConfig.params) {

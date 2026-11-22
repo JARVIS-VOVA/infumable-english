@@ -5,6 +5,7 @@ import { UNSAFE_NavigationContext, useLocation, type Location } from 'react-rout
 import { Button, Input } from 'src/features/shared/components/ui'
 import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
 import { getApiErrorMessage, getApiErrorStatus } from 'src/lib/apiError'
+import { isOnline } from 'src/lib/connection'
 import { cancelTextImport, confirmTextImport, previewTextImport, type ImportFrequency, type TextImportPreview } from '../api/textImports'
 import type { ImportFileResult } from '../textImport'
 import type { TextImportWorkerRequest, TextImportWorkerResponse } from '../textImport.worker'
@@ -102,7 +103,7 @@ const TextImportAttempt = ({ sourceId, onSaved, hasAttemptedConfirmation, onReta
 
   const prepare = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!isCurrentEntry() || pending || preparationWorker.current || (newSource && !title.trim()) || !inputCount) return
+    if (!isOnline() || !isCurrentEntry() || pending || preparationWorker.current || (newSource && !title.trim()) || !inputCount) return
 
     setAction('prepare')
     setError('')

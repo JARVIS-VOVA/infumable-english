@@ -21,12 +21,12 @@ import { createTermsBulk, type BulkCreateTermInput } from 'src/features/terms/ap
 import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
 import type { Term } from 'src/features/terms/types'
 import { getApiErrorMessage, isApiAccessError } from 'src/lib/apiError'
+import { isOnline } from 'src/lib/connection'
 import { RequestState } from 'src/features/shared/components/RequestState'
 import { SourceDuplicates } from './SourceDuplicates'
 import { TextImportForm } from './TextImportForm'
 import { TermProgress } from 'src/features/terms/components/TermProgress'
 import { useDictionaryLearning } from './useDictionaryLearning'
-import { isOnline } from './recallSession'
 
 type TermsTab = 'unlearned' | 'learnt' | 'duplicates'
 type SourceSettings = { title: string; targetLanguage: string; isPublic: boolean; pushEnabled: boolean }

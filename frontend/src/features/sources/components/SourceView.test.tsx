@@ -3001,7 +3001,7 @@ describe('source duplicate groups', () => {
       act(() => { refetch = client.refetchQueries({ queryKey, exact: true }) })
       await waitFor(() => expect(duplicateRequests).toBe(2))
       act(() => onlineManager.setOnline(false))
-      const unrelated = client.getMutationCache().build(client, { mutationFn: queuedAction })
+      const unrelated = client.getMutationCache().build(client, { networkMode: 'online', mutationFn: queuedAction })
       const queuedResult = unrelated.execute(undefined)
       await waitFor(() => expect(unrelated.state.isPaused).toBe(true))
       expect(queuedAction).not.toHaveBeenCalled()

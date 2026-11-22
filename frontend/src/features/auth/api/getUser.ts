@@ -20,7 +20,7 @@ export const useUser = () => {
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnMount: false,
-    refetchOnReconnect: false,
+    refetchOnReconnect: 'always',
     staleTime: 1000 * 60 * 5, // 5 minutes
   })
 }

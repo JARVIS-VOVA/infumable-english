@@ -31,7 +31,7 @@ const SignInForm = () => {
         <p className="mb-6 text-slate-600 dark:text-slate-300">Continue building your vocabulary.</p>
         <Form<SignInFormValues>
           onSubmit={onSubmit}
-          render={({ handleSubmit, submitting, invalid, submitError, dirtySinceLastSubmit }) => (
+          render={({ handleSubmit, submitting, hasValidationErrors, submitError, dirtySinceLastSubmit }) => (
             <form onSubmit={handleSubmit} className="space-y-5">
               <Field name="email" validate={composeValidators(required, email)}>
                 {({ input, meta }) => <Input {...input} type="email" autoComplete="email" label="Email" placeholder="you@example.com" error={meta.touched && meta.error} fullWidth />}
@@ -40,7 +40,7 @@ const SignInForm = () => {
                 {({ input, meta }) => <Input {...input} type="password" autoComplete="current-password" label="Password" error={meta.touched && meta.error} fullWidth />}
               </Field>
               {submitError && !dirtySinceLastSubmit && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{submitError}</p>}
-              <Button type="submit" disabled={invalid} isLoading={submitting} fullWidth>{submitting ? 'Signing in…' : 'Sign in'}</Button>
+              <Button type="submit" disabled={hasValidationErrors} isLoading={submitting} fullWidth>{submitting ? 'Signing in…' : 'Sign in'}</Button>
               <p className="text-sm text-center text-slate-600 dark:text-slate-400">
                 New here? <Link to="/signup" state={location.state} className="font-semibold text-primary-700 dark:text-primary-300 hover:underline">Create an account</Link>
               </p>

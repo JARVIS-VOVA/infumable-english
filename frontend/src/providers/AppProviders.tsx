@@ -12,7 +12,12 @@ const queryClient = new QueryClient({
       retry: false,
       refetchOnWindowFocus: false,
       refetchOnMount: false,
-      refetchOnReconnect: false,
+      refetchOnReconnect: 'always',
+    },
+    mutations: {
+      // NOTE: Offline writes are rejected by the API client and must be retried explicitly.
+      networkMode: 'always',
+      retry: false,
     },
   },
 })

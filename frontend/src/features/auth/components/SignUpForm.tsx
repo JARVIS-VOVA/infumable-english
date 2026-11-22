@@ -27,7 +27,7 @@ const SignUpForm = () => {
         <p className="mb-6 text-slate-600 dark:text-slate-300">Save words, organise sources and practise at your own pace.</p>
         <Form<SignupDTO>
           onSubmit={onSubmit}
-          render={({ handleSubmit, submitting, invalid, submitError, dirtySinceLastSubmit }) => (
+          render={({ handleSubmit, submitting, hasValidationErrors, submitError, dirtySinceLastSubmit }) => (
             <form onSubmit={handleSubmit} className="space-y-5">
               <Field name="email" validate={composeValidators(required, email)}>
                 {({ input, meta }) => <Input {...input} type="email" autoComplete="email" label="Email" error={meta.touched && meta.error} fullWidth />}
@@ -42,7 +42,7 @@ const SignUpForm = () => {
                 {({ input, meta }) => <Input {...input} type="password" autoComplete="new-password" label="Confirm password" error={meta.touched && meta.error} fullWidth />}
               </Field>
               {submitError && !dirtySinceLastSubmit && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{submitError}</p>}
-              <Button type="submit" disabled={invalid} isLoading={submitting} fullWidth>{submitting ? 'Creating account…' : 'Create account'}</Button>
+              <Button type="submit" disabled={hasValidationErrors} isLoading={submitting} fullWidth>{submitting ? 'Creating account…' : 'Create account'}</Button>
               <p className="text-sm text-center text-slate-600 dark:text-slate-400">
                 Already have an account? <Link to="/login" className="font-semibold text-primary-700 dark:text-primary-300 hover:underline">Sign in</Link>
               </p>

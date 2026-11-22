@@ -2,6 +2,54 @@ self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting())
 })
 
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim())
+})
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event
+  if (request.method !== 'GET' || request.mode !== 'navigate' || request.destination !== 'document') return
+
+  const { origin, pathname } = new URL(request.url)
+  if (origin !== self.location.origin || pathname === '/api' || pathname.startsWith('/api/')) return
+
+  event.respondWith(fetch(request, { cache: 'no-store' }).catch((error) => {
+    if (request.signal.aborted) throw error
+    return offlineNavigation()
+  }))
+})
+
+function offlineNavigation() {
+  const title = self.navigator.onLine ? 'Could not reach Infumable English' : 'No internet connection'
+  return new Response(`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title} · Infumable English</title>
+<style>
+  :root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; }
+  body { margin: 0; padding: 1.5rem; min-height: 100vh; box-sizing: border-box; display: grid; place-items: center; background: #f8fafc; color: #0f172a; }
+  main { width: 100%; max-width: 28rem; padding: 1.5rem; box-sizing: border-box; border: 1px solid #e2e8f0; border-radius: 1rem; background: #fff; }
+  h1 { margin: 0; font-size: 1.25rem; }
+  p { margin: .5rem 0 1.25rem; }
+  a { display: inline-flex; align-items: center; min-height: 3rem; padding: 0 1rem; border: 1px solid; border-radius: .75rem; color: inherit; font-weight: 600; }
+  a:focus-visible { outline: 2px solid; outline-offset: 3px; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #0a0a0c; color: #f8fafc; }
+    main { background: #15151a; border-color: #334155; }
+  }
+</style>
+<main>
+  <h1>${title}</h1>
+  <p>Check your internet connection and try again.</p>
+  <a href="">Try again</a>
+</main>
+</html>`, {
+    status: 503,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+  })
+}
+
 self.addEventListener('push', (event) => {
   const fallback = {
     title: 'Infumable English',

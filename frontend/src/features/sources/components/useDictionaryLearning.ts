@@ -3,9 +3,10 @@ import { useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
 import { getApiErrorStatus, isApiAccessError } from 'src/lib/apiError'
+import { isOnline, useOnline } from 'src/lib/connection'
 import { resetSourceProgress, saveRecallAnswer } from '../api/recall'
 import type { SourceTerm } from '../types'
-import { isOnline, readSession, saveSession, useOnline } from './recallSession'
+import { readSession, saveSession } from './recallSession'
 
 type DictionaryAction = {
   snapshot: string

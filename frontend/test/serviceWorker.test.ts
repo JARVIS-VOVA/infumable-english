@@ -21,16 +21,28 @@ type PushEvent = {
   waitUntil: (request: Promise<unknown>) => void
 }
 
+type NavigationRequest = { url: string; mode: string; method: string; destination: string; signal: AbortSignal }
+type FetchEvent = {
+  request: NavigationRequest
+  respondWith: (response: Promise<Response>) => void
+}
+
 type WorkerListener =
   | ['notificationclick' | 'notificationclose', (event: NotificationEvent) => void]
   | ['push', (event: PushEvent) => void]
+  | ['fetch', (event: FetchEvent) => void]
+  | ['activate', (event: { waitUntil: (completion: Promise<void>) => void }) => void]
 
 function loadWorker(configured = true) {
   let onClick: (event: NotificationEvent) => void
   let onClose: ((event: NotificationEvent) => void) | undefined
   let onPush: (event: PushEvent) => void
+  let onFetch: (event: FetchEvent) => void
+  let onActivate: (event: { waitUntil: (completion: Promise<void>) => void }) => void
+  const navigator = { onLine: true }
   const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ card: { id: 7 } }) })
   const openWindow = vi.fn()
+  const claim = vi.fn().mockResolvedValue(undefined)
   const matchAll = vi.fn().mockResolvedValue([])
   const close = vi.fn()
   const getSubscription = vi.fn().mockResolvedValue({ toJSON: () => proof })
@@ -39,16 +51,19 @@ function loadWorker(configured = true) {
 
   runInNewContext(script, {
     self: {
+      navigator,
       location: { origin, href },
       addEventListener: (...[type, callback]: WorkerListener) => {
         if (type === 'notificationclick') onClick = callback
         if (type === 'notificationclose') onClose = callback
         if (type === 'push') onPush = callback
+        if (type === 'fetch') onFetch = callback
+        if (type === 'activate') onActivate = callback
       },
-      clients: { openWindow, matchAll },
+      clients: { openWindow, matchAll, claim },
       registration: { pushManager: { getSubscription }, showNotification },
     },
-    fetch, URL: NodeURL, AbortController, setTimeout, clearTimeout,
+    fetch, URL: NodeURL, Response, AbortController, setTimeout, clearTimeout,
   })
 
   function click(action: string, data: object) {
@@ -69,8 +84,84 @@ function loadWorker(configured = true) {
     return completion!
   }
 
-  return { click, dismiss, receivePush, fetch, close, getSubscription, openWindow, matchAll, showNotification }
+  function activate() {
+    let completion: Promise<void> | undefined
+    onActivate({ waitUntil: (request) => { completion = request } })
+    return completion
+  }
+
+  function navigate(path: string, options: Partial<NavigationRequest> = {}) {
+    const request = {
+      url: new NodeURL(path, origin).href,
+      mode: 'navigate',
+      method: 'GET',
+      destination: 'document',
+      signal: new AbortController().signal,
+      ...options,
+    }
+    let response: Promise<Response> | undefined
+    onFetch({ request, respondWith: (result) => { response = result } })
+    return response
+  }
+
+  return { click, dismiss, receivePush, navigate, activate, claim, navigator, fetch, close, getSubscription, openWindow, matchAll, showNotification }
 }
+
+describe('document navigation', () => {
+  it('starts controlling the first online visit once active', async () => {
+    const worker = loadWorker()
+    await worker.activate()
+    expect(worker.claim).toHaveBeenCalledOnce()
+  })
+
+  it.each(['/', reviewPath])('offers a same-address retry for an offline launch at %s', async (path) => {
+    const worker = loadWorker()
+    worker.navigator.onLine = false
+    worker.fetch.mockRejectedValueOnce(new TypeError('network unavailable'))
+
+    const fallback = (await worker.navigate(path))!
+    const html = await fallback.text()
+    expect(fallback.status).toBe(503)
+    expect(fallback.headers.get('content-type')).toBe('text/html; charset=utf-8')
+    expect(fallback.headers.get('cache-control')).toBe('no-store')
+    expect(html).toContain('<h1>No internet connection</h1>')
+    const retry = html.match(/<a href="([^"]*)">Try again<\/a>/)?.[1]
+    expect(retry).toBeDefined()
+
+    const url = new NodeURL(retry!, new NodeURL(path, origin)).href
+    const live = new Response('server document')
+    worker.fetch.mockResolvedValueOnce(live)
+    expect(await worker.navigate(url)).toBe(live)
+    expect(worker.fetch.mock.calls.map(([request]) => request.url)).toEqual([origin + path, origin + path])
+  })
+
+  it.each([302, 404, 503])('passes through a real HTTP %i response', async (status) => {
+    const worker = loadWorker()
+    const serverResponse = new Response(null, { status })
+    worker.fetch.mockResolvedValueOnce(serverResponse)
+    expect(await worker.navigate('/sources/7/practice')).toBe(serverResponse)
+  })
+
+  it('describes an unreachable frontend without declaring the browser offline', async () => {
+    const worker = loadWorker()
+    worker.fetch.mockRejectedValueOnce(new TypeError('network unavailable'))
+    expect(await (await worker.navigate('/'))?.text()).toContain('<h1>Could not reach Infumable English</h1>')
+  })
+
+  it('lets aborts, API requests, resources, and non-GET or cross-origin navigation pass through', async () => {
+    const worker = loadWorker()
+    expect(worker.navigate('/api/v1/current_user')).toBeUndefined()
+    expect(worker.navigate('/assets/index.js', { mode: 'cors', destination: 'script' })).toBeUndefined()
+    expect(worker.navigate('/', { destination: 'iframe' })).toBeUndefined()
+    expect(worker.navigate('/', { method: 'POST' })).toBeUndefined()
+    expect(worker.navigate('https://other.example/')).toBeUndefined()
+    expect(worker.fetch).not.toHaveBeenCalled()
+
+    const aborted = new Error('navigation cancelled')
+    worker.fetch.mockRejectedValueOnce(aborted)
+    await expect(worker.navigate('/', { signal: AbortSignal.abort() })).rejects.toBe(aborted)
+  })
+})
 
 it('displays the word and passes both review actions to the browser without submitting an answer', async () => {
   const worker = loadWorker()

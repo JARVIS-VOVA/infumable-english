@@ -1,9 +1,11 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import React, { Suspense } from 'react'
+import { onlineManager } from '@tanstack/react-query'
 import { useUser } from 'src/features/auth/api/getUser'
 import { Loader } from 'src/features/shared/components/Loader'
 import { ScrollToTop } from 'src/features/shared/components/ScrollToTop'
 import { RequestState } from 'src/features/shared/components/RequestState'
+import { useOnline } from 'src/lib/connection'
 import { getReturnPath } from 'src/lib/returnPath'
 
 // Lazy load pages
@@ -41,17 +43,17 @@ const ErrorFallback = () => (
   </div>
 )
 
-const App: React.FC = () => {
-  const { data: user, isLoading, error, refetch, isFetching } = useUser()
+const AppRoutes = () => {
+  const { data: user, isPending, error, refetch, isFetching } = useUser()
   const location = useLocation()
   const isAuthenticated = !!user
 
-  if (isLoading) {
+  if (isPending) {
     return <div className="min-h-screen grid place-items-center p-6"><RequestState title="Loading your account…" /></div>
   }
 
-  if (error && !user) {
-    return <div className="min-h-screen grid place-items-center p-6"><RequestState isError title="Could not connect" message="Your session could not be checked. Check your connection and try again." action="Try again" onAction={() => { void refetch() }} isLoading={isFetching} /></div>
+  if (error && user === undefined) {
+    return <div className="min-h-screen grid place-items-center p-6"><RequestState isError title="Could not check your session" message="Try again to continue." action="Try again" onAction={() => { void refetch() }} isLoading={isFetching} /></div>
   }
 
   return (
@@ -90,6 +92,43 @@ const App: React.FC = () => {
         </Routes>
       </Suspense>
     </ErrorBoundary>
+  )
+}
+
+const focusOfflineState = (node: HTMLElement | null) => { node?.focus() }
+
+const OfflineState = () => {
+  const [triedAgain, setTriedAgain] = React.useState(false)
+  return (
+    <main ref={focusOfflineState} tabIndex={-1} className="fixed inset-0 z-[10000] overflow-y-auto bg-slate-50 dark:bg-[#0a0a0c]">
+      <div className="grid min-h-full place-items-center p-6">
+        <RequestState
+          isError
+          title="No internet connection"
+          message={triedAgain
+            ? 'Still offline. Check your connection before trying again.'
+            : 'Reconnect to continue. If you were saving, check whether your changes went through.'}
+          action="Try again"
+          onAction={() => {
+            onlineManager.setOnline(navigator.onLine)
+            setTriedAgain(true)
+          }}
+        />
+      </div>
+    </main>
+  )
+}
+
+const App = () => {
+  const online = useOnline()
+
+  return (
+    <>
+      <div inert={!online}>
+        <AppRoutes />
+      </div>
+      {!online && <OfflineState />}
+    </>
   )
 }
 

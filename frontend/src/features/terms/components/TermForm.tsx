@@ -108,7 +108,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
       onSubmit={onSubmit}
       validate={validate}
       initialValues={{ phrase: card?.phrase, meaning: card?.meaning, sourceId: defaultSourceId }}
-      render={({ handleSubmit, submitting, invalid, submitError, dirtySinceLastSubmit }) => (
+      render={({ handleSubmit, submitting, hasValidationErrors, submitError, dirtySinceLastSubmit }) => (
         <form onSubmit={handleSubmit} className="w-full space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <Field name="phrase">
@@ -197,7 +197,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
               variant="primary"
               size="md"
               isLoading={submitting}
-              disabled={invalid || submitting || hasConflict || isReloading}
+              disabled={hasValidationErrors || submitting || hasConflict || isReloading}
               className="min-w-[140px]"
             >
               {termId ? 'Save changes' : 'Add term'}
