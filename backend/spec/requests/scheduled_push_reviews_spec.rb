@@ -172,6 +172,26 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       subscription
     end
 
+    it 'sends an ungraded review with both actions when every card is untranslated', :aggregate_failures do
+      cards = %w[bridge lantern].map { |phrase| source.terms.create!(phrase: phrase) }
+
+      travel 1.minute
+      expect do
+        perform_enqueued_jobs { HourlyTermPushJob.perform_later }
+      end.not_to change { learning_state(*cards) }
+
+      payload = messages.sole
+      card = source.terms.find(payload.fetch(:term_id))
+      push = open_review(payload, card)
+      expect(json_response).to include(meaning: nil, learning_score: 0, success_count: 0, next_review_at: nil)
+      expect(source.learning_actions).to be_empty
+
+      expect { answer_review(push, 'remember') }.to change { card.reload.learning_score }.from(0).to(1)
+      expect(response).to have_http_status(:ok)
+      expect(json_response.fetch(:card)).to include(id: card.id, learning_score: 1, success_count: 1)
+      expect(source.learning_actions.pluck(:term_id)).to eq([card.id])
+    end
+
     it 'rejects an old push answer and skips an old queued delivery after a source reset', :aggregate_failures do
       source.update!(learning_epoch: 4)
       term = source.terms.create!(phrase: 'bank', meaning: 'берег', learning_score: 1, success_count: 1)
@@ -404,7 +424,7 @@ RSpec.describe 'Scheduled push reviews', type: :request do
   end
 
   def open_review(payload, term)
-    expect(payload).to include(term_id: term.id, body: 'bank', actions: [
+    expect(payload).to include(term_id: term.id, body: term.phrase, actions: [
       { action: 'remember', title: 'Remember' }, { action: 'forgot', title: 'Forgot' }
     ])
 
@@ -416,7 +436,7 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       get "/api/v1/terms/#{query.fetch('term_id')}", params: query
     end.not_to change { term.reload.attributes }
     expect(response).to have_http_status(:ok)
-    expect(json_response).to include(id: term.id, phrase: 'bank', meaning: term.meaning)
+    expect(json_response).to include(id: term.id, phrase: term.phrase, meaning: term.meaning)
     query
   end
 

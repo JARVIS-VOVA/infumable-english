@@ -16,21 +16,30 @@ type ClickEvent = {
   waitUntil: (request: Promise<unknown>) => void
 }
 
+type PushEvent = {
+  data: { json: () => object }
+  waitUntil: (request: Promise<unknown>) => void
+}
+
+type WorkerListener = ['notificationclick', (event: ClickEvent) => void] | ['push', (event: PushEvent) => void]
+
 function loadWorker(configured = true) {
   let onClick: (event: ClickEvent) => void
+  let onPush: (event: PushEvent) => void
   const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ card: { id: 7 } }) })
   const openWindow = vi.fn()
   const matchAll = vi.fn().mockResolvedValue([])
   const close = vi.fn()
   const getSubscription = vi.fn().mockResolvedValue({ toJSON: () => proof })
-  const showNotification = vi.fn()
+  const showNotification = vi.fn().mockResolvedValue(undefined)
   const href = configured ? `${origin}/sw.js?api_base=${encodeURIComponent(apiBase)}` : `${origin}/sw.js`
 
   runInNewContext(script, {
     self: {
       location: { origin, href },
-      addEventListener: (type: string, callback: (event: ClickEvent) => void) => {
+      addEventListener: (...[type, callback]: WorkerListener) => {
         if (type === 'notificationclick') onClick = callback
+        if (type === 'push') onPush = callback
       },
       clients: { openWindow, matchAll },
       registration: { pushManager: { getSubscription }, showNotification },
@@ -44,8 +53,26 @@ function loadWorker(configured = true) {
     return completion!
   }
 
-  return { click, fetch, close, getSubscription, openWindow, matchAll, showNotification }
+  function receivePush(payload: object) {
+    let completion: Promise<unknown>
+    onPush({ data: { json: () => payload }, waitUntil: (request) => { completion = request } })
+    return completion!
+  }
+
+  return { click, receivePush, fetch, close, getSubscription, openWindow, matchAll, showNotification }
 }
+
+it('displays the word and passes both review actions to the browser without submitting an answer', async () => {
+  const worker = loadWorker()
+  const actions = [{ action: 'remember', title: 'Remember' }, { action: 'forgot', title: 'Forgot' }]
+
+  await worker.receivePush({ title: 'Infumable English', body: 'bridge', url: reviewPath, actions })
+
+  expect(worker.showNotification).toHaveBeenCalledWith('Infumable English', expect.objectContaining({
+    body: 'bridge', actions, data: { url: reviewPath },
+  }))
+  expect(worker.fetch).not.toHaveBeenCalled()
+})
 
 describe('notification clicks', () => {
   it.each(['', 'mark-learnt'])('opens an existing card on old notification action "%s"', async (action) => {
