@@ -266,6 +266,54 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       expect(source.learning_actions.sole).to have_attributes(term_id: common.id, action_id: push.fetch('push_review'))
     end
 
+    it 'persists the review state after two successes and one failure across web and push', :aggregate_failures do
+      allow(ENV).to receive(:fetch).and_call_original
+      allow(ENV).to receive(:fetch).with('RECALL_SCORE_THRESHOLD').and_return('2')
+      term = source.terms.create!(phrase: 'bank', content_version: 4, learning_epoch: 1)
+      initial_due_at = 5.minutes.from_now
+      web = present_in_practice
+      expect(web.fetch(:card)).to include(next_review_kind: 'short', next_review_at: initial_due_at.as_json)
+
+      travel 1.minute
+      first_receipt = remember_card(term, web.fetch(:snapshot))
+      versions = { content_version: 4, learning_epoch: 1, learning_threshold: 2, rules_version: 1 }
+      expect(term.reload.attributes.symbolize_keys).to include(
+        **versions, learning_score: 1, success_count: 1, last_reviewed_at: Time.current, last_notified_at: nil,
+        next_review_at: initial_due_at, next_review_kind: 'short', spacing_step: nil, learnt_at: nil
+      )
+
+      travel_to initial_due_at
+      sent_at = Time.current
+      deliver_scheduled_review
+      push = open_review(messages.sole, term)
+      expect(term.reload.last_notified_at).to eq(sent_at)
+
+      travel 1.minute
+      answer_review(push, 'remember')
+      expect(response).to have_http_status(:ok)
+      second_receipt = json_response
+      expect(second_receipt.fetch(:card)).to include(next_review_kind: 'long', next_review_at: 1.day.from_now.as_json)
+      expect(term.reload.attributes.symbolize_keys).to include(
+        **versions, learning_score: 2, success_count: 2, last_reviewed_at: Time.current, last_notified_at: sent_at,
+        next_review_at: 1.day.from_now, next_review_kind: 'long', spacing_step: 0, learnt_at: Time.current
+      )
+
+      travel 1.minute
+      post "/api/v1/sources/#{source.id}/terms/#{term.id}/recall",
+           params: { snapshot: present_in_practice.fetch(:snapshot), answer: 'forgot' }, as: :json
+      expect(response).to have_http_status(:ok)
+      expect(json_response.fetch(:card)).to include(learning_score: 1, success_count: 2, next_review_kind: 'short',
+                                                   next_review_at: 5.minutes.from_now.as_json)
+      expect(term.reload.attributes.symbolize_keys).to include(
+        **versions, learning_score: 1, success_count: 2, last_reviewed_at: Time.current, last_notified_at: sent_at,
+        next_review_at: 5.minutes.from_now, next_review_kind: 'short', spacing_step: nil, learnt_at: nil
+      )
+
+      expect(source.learning_actions.order(:id).pluck(:rules_version, :learning_threshold)).to eq([[1, 2]] * 3)
+      expect_replay(term, first_receipt) { remember_card(term, web.fetch(:snapshot)) }
+      expect_replay(term, second_receipt) { answer_review(push, 'remember') }
+    end
+
     it 'rotates extra practice by oldest latest activity across all cards', :aggregate_failures do
       recently_sent = source.terms.create!(phrase: 'recently sent', priority: 1_000,
                                            last_reviewed_at: 8.days.ago, last_notified_at: 1.day.ago)

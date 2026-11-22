@@ -468,6 +468,7 @@ RSpec.describe 'Scheduled recall', type: :request do
     unstarted = source.terms.create!(phrase: 'Root')
     source_path = "/api/v1/sources/#{source.id}"
 
+    expect(source.terms.order(:id).pluck(:next_review_kind)).to eq(['long', 'short', nil])
     get source_path
     expect(response).to have_http_status(:ok)
     expect(json_response).to include(terms_count: 3, learnt_count: 1, unlearnt_count: 2, learning_count: 1,
@@ -478,6 +479,7 @@ RSpec.describe 'Scheduled recall', type: :request do
       .to change { source.reload.learning_epoch }.from(4).to(5)
     expect(response).to have_http_status(:ok)
     expect(json_response).to eq(learning_epoch: 5)
+    expect(source.terms.order(:id).pluck(:next_review_kind)).to eq([nil, nil, nil])
     [learnt, learning, unstarted].each do |card|
       expect(card.reload).to have_attributes(
         learnt: false, learning_score: 0, success_count: 0, learnt_at: nil, last_reviewed_at: nil, last_notified_at: nil,

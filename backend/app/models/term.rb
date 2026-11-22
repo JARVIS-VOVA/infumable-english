@@ -62,6 +62,7 @@ class Term < ApplicationRecord
   end
   alias_method :learnt, :learnt?
 
+  # NOTE: Rails does not refresh the stored review kind after updating an existing card.
   def next_review_kind
     return unless next_review_at
 

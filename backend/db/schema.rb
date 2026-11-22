@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_22_164101) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_22_174319) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -274,6 +274,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_22_164101) do
     t.bigint "learnt_revision", default: 0, null: false
     t.string "meaning"
     t.datetime "next_review_at"
+    t.virtual "next_review_kind", type: :string, as: "\nCASE\n    WHEN (next_review_at IS NULL) THEN NULL::text\n    WHEN (learnt_at IS NULL) THEN 'short'::text\n    ELSE 'long'::text\nEND", stored: true
     t.string "normalized_phrase"
     t.string "phrase"
     t.integer "priority", default: 1, null: false
