@@ -129,6 +129,54 @@ RSpec.describe HourlyTermPushJob, type: :job do
       expect(subscription.push_notification_deliveries.pluck(:status)).to eq(%w[sent sent])
     end
 
+    it 'samples each eligible source once and keeps one account interval across source changes', :aggregate_failures do
+      user.update!(notification_interval_hours: 4)
+      subscription = create(:push_subscription, user: user)
+      term
+      larger_source = user.sources.create!(title: 'More words', push_enabled: true)
+      %w[bye later morning].each { |phrase| larger_source.terms.create!(phrase: phrase) }
+      user.sources.create!(title: 'Empty dictionary', push_enabled: true)
+      additional_source = user.sources.create!(title: 'Disabled dictionary', push_enabled: false)
+      additional_source.terms.create!(phrase: 'thanks')
+
+      job = described_class.new
+      draws = []
+      capture_draw = ->(event) { draws << [event.self.dup, event.return_value] if event.method_id == :sample }
+      trace = TracePoint.new(:return, :c_return, &capture_draw)
+      allow(job).to receive(:random_source_for).and_wrap_original do |choose_source, account|
+        trace.enable(target_thread: Thread.current) { choose_source.call(account) }
+      end
+
+      start = Time.utc(2026, 7, 22, 12)
+      travel_to(start)
+      2.times { perform_enqueued_jobs { job.perform_now } }
+      first_source_id = draws.sole.last
+
+      travel 1.hour
+      additional_source.update!(push_enabled: true)
+      perform_enqueued_jobs { job.perform_now }
+
+      travel 1.hour
+      user.sources.find(first_source_id).update!(push_enabled: false)
+      [2, 3, 4, 5, 7].each do |hours_since_start|
+        travel_to(start + hours_since_start.hours)
+        perform_enqueued_jobs { job.perform_now }
+      end
+
+      source_ids = [source.id, larger_source.id]
+      next_source_ids = (source_ids - [first_source_id]) + [additional_source.id]
+      second_source_id = draws.last.last
+      expect(draws.map(&:first)).to match([match_array(source_ids), match_array(next_source_ids)])
+      slots = ScheduledTermPush.where(user: user).includes(:term).order(:slot_at)
+      expect(slots.map { |slot| [slot.slot_at, slot.term.source_id] }).to eq(
+        [[start, first_source_id], [start + 4.hours, second_source_id]]
+      )
+      expect(subscription.push_notification_deliveries.order(:id).pluck(:term_id, :status)).to eq(
+        slots.map { |slot| [slot.term_id, 'sent'] }
+      )
+      expect(WebPush).to have_received(:payload_send).twice
+    end
+
     it 'uses the saved interval against the last selection after the interval changes', :aggregate_failures do
       user.update!(notification_interval_hours: 4)
       create(:push_subscription, user: user)
