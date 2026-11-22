@@ -156,7 +156,7 @@ RSpec.describe 'Scheduled push reviews', type: :request do
     end
   end
 
-  context 'when a card is below the learning threshold' do
+  context 'with a signed-in account and a registered device' do
     let(:messages) { [] }
 
     around do |example|
@@ -190,6 +190,88 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       expect(response).to have_http_status(:ok)
       expect(json_response.fetch(:card)).to include(id: card.id, learning_score: 1, success_count: 1)
       expect(source.learning_actions.pluck(:term_id)).to eq([card.id])
+    end
+
+    it 'scores two scheduled pushes for the same card even before the short review is due', :aggregate_failures do
+      term = source.terms.create!(phrase: 'bank', meaning: 'берег')
+
+      travel 58.minutes
+      first_slot_at = Time.current.beginning_of_hour
+      perform_enqueued_jobs { HourlyTermPushJob.perform_now(owner.id) }
+      first = open_review(messages.sole, term)
+      expect(json_response).to include(learning_score: 0, success_count: 0, learnt_at: nil, next_review_at: nil)
+
+      travel 1.minute
+      answer_review(first, 'remember')
+      expect(response).to have_http_status(:ok)
+      first_receipt = json_response
+      due_at = 5.minutes.from_now
+      expect(first_receipt.fetch(:card)).to include(
+        learning_score: 1, success_count: 1, learnt_at: nil, next_review_kind: 'short', next_review_at: due_at.as_json
+      )
+      expect(term.reload).to have_attributes(learning_score: 1, success_count: 1, learnt_at: nil, next_review_at: due_at)
+
+      travel 1.minute
+      perform_enqueued_jobs { HourlyTermPushJob.perform_now(owner.id) }
+      expect(messages.size).to eq(2)
+      second = open_review(messages.last, term)
+      presentations = [first.fetch('push_review'), second.fetch('push_review')]
+      slots = ScheduledTermPush.where(user: owner, term: term).order(:slot_at)
+      expect(slots.pluck(:slot_at, :presentation_id)).to eq([
+        [first_slot_at, presentations.first], [first_slot_at + 1.hour, presentations.last]
+      ])
+      expect(slots.pluck(:snapshot).uniq.size).to eq(2)
+
+      travel 1.minute
+      expect(Time.current).to be < due_at
+      answer_review(second, 'remember')
+      expect(response).to have_http_status(:ok)
+      second_receipt = json_response
+      expect(second_receipt.fetch(:card)).to include(
+        learning_score: 2, success_count: 2, learnt_at: nil, next_review_kind: 'short', next_review_at: due_at.as_json
+      )
+      expect(term.reload).to have_attributes(learning_score: 2, success_count: 2, learnt_at: nil, next_review_at: due_at)
+
+      expect_replay(term, first_receipt) { answer_review(first, 'remember') }
+      expect_replay(term, second_receipt) { answer_review(second, 'remember') }
+      expect(source.learning_actions.order(:id).pluck(:action_id)).to eq(presentations)
+    end
+
+    it 'returns a learnt card to a short review after Forgot on a scheduled push', :aggregate_failures do
+      term = source.terms.create!(phrase: 'bank', meaning: 'берег', learning_score: 3, success_count: 4,
+                                  learnt_at: 1.day.ago, next_review_at: 1.day.from_now)
+
+      travel 1.minute
+      perform_enqueued_jobs { HourlyTermPushJob.perform_now(owner.id) }
+      push = open_review(messages.sole, term)
+      expect(json_response).to include(learnt: true, next_review_kind: 'long')
+
+      travel 1.minute
+      answer_review(push, 'forgot')
+      expect(response).to have_http_status(:ok)
+      due_at = 5.minutes.from_now
+      expect(json_response.fetch(:card)).to include(
+        learning_score: 2, success_count: 4, learnt_at: nil, next_review_kind: 'short', next_review_at: due_at.as_json
+      )
+      expect(term.reload).to have_attributes(learning_score: 2, success_count: 4, learnt_at: nil, next_review_at: due_at)
+    end
+
+    it 'keeps a new card at zero and schedules a short review after Forgot on a scheduled push', :aggregate_failures do
+      term = source.terms.create!(phrase: 'bank')
+
+      travel 1.minute
+      perform_enqueued_jobs { HourlyTermPushJob.perform_now(owner.id) }
+      push = open_review(messages.sole, term)
+      expect(json_response).to include(learning_score: 0, success_count: 0, next_review_at: nil)
+
+      travel 1.minute
+      answer_review(push, 'forgot')
+      expect(response).to have_http_status(:ok)
+      due_at = 5.minutes.from_now
+      expect(json_response.fetch(:card)).to include(
+        learning_score: 0, success_count: 0, learnt_at: nil, next_review_kind: 'short', next_review_at: due_at.as_json
+      )
+      expect(term.reload).to have_attributes(learning_score: 0, success_count: 0, learnt_at: nil, next_review_at: due_at)
     end
 
     it 'rejects an old push answer and skips an old queued delivery after a source reset', :aggregate_failures do
