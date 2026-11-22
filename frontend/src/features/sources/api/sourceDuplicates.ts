@@ -3,7 +3,7 @@ import type { Term } from 'src/features/terms/types'
 import api from 'src/lib/axios'
 import type { PaginatedResponse } from 'src/types/pagination'
 
-type DuplicateTerm = Pick<Term, 'id' | 'phrase' | 'meaning' | 'learnt' | 'contentVersion'>
+type DuplicateTerm = Pick<Term, 'id' | 'phrase' | 'meaning' | 'automaticTranslation' | 'learnt' | 'contentVersion'>
 
 export type SourceDuplicateGroup = {
   phrase: string

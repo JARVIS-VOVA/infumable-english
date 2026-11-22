@@ -29,7 +29,7 @@ class Api::V1::SourceDuplicatesController < ApplicationController
       removed = cards_by_id[params[:remove_id]]
       next render_stale_group unless current_selection?(kept, removed)
 
-      merge_cards(kept, removed, cards_by_id.fetch(params[:translation_id]).meaning)
+      merge_cards(kept, removed, cards_by_id.fetch(params[:translation_id]))
       render json: TermBlueprint.render_as_hash(kept), status: :ok
     end
   end
@@ -82,12 +82,15 @@ class Api::V1::SourceDuplicatesController < ApplicationController
     key && key == Term.phrase_key(removed.phrase)
   end
 
-  def merge_cards(kept, removed, meaning)
+  def merge_cards(kept, removed, translation)
     removed.destroy!
     normalized_phrase = Term.phrase_key(kept.phrase)
     attributes = {}
     attributes[:normalized_phrase] = normalized_phrase if kept.normalized_phrase != normalized_phrase
-    attributes[:meaning] = meaning if Term.meaning_key(kept.meaning) != Term.meaning_key(meaning)
+    if Term.meaning_key(kept.meaning) != Term.meaning_key(translation.meaning)
+      attributes[:meaning] = translation.meaning
+      attributes[:automatic_translation] = translation.automatic_translation
+    end
     kept.update!(attributes) if attributes.any?
   end
 

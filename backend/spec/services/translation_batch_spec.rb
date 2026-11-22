@@ -25,6 +25,7 @@ RSpec.describe TranslationBatch do
     expect(result).to eq(bank.id => :applied, legacy.id => :applied)
     expect([bank, legacy, translated, unselected, other].map { |term| term.reload.meaning })
       .to eq(['банк', 'не роби', 'берег', nil, nil])
+    expect([bank, legacy, translated, unselected, other].map(&:automatic_translation?)).to eq([true, true, false, false, false])
   end
 
   it 'rechecks exact spelling, translation and semantic content version before sending' do
@@ -64,7 +65,8 @@ RSpec.describe TranslationBatch do
     expect(result).to eq(manual.id => :skipped, edited.id => :skipped, deleted.id => :skipped, ready.id => :applied)
     expect([manual.reload.meaning, edited.reload.meaning, source.terms.find(deleted.id).meaning])
       .to eq(['установа', nil, nil])
-    expect(ready.reload).to have_attributes(meaning: 'камінь', content_version: 1, learnt_at: nil,
+    expect(manual).not_to be_automatic_translation
+    expect(ready.reload).to have_attributes(meaning: 'камінь', automatic_translation: true, content_version: 1, learnt_at: nil,
                                             learning_score: 0, success_count: 0, next_review_at: nil)
   end
 
@@ -148,6 +150,7 @@ RSpec.describe TranslationBatch do
                          blank.id => :failed, valid.id => :applied)
     expect([duplicate, missing, malformed, bad_encoding, blank, valid].map { |term| term.reload.meaning })
       .to eq([nil, nil, nil, nil, nil, 'вода'])
+    expect(source.terms.where(automatic_translation: true).pluck(:id)).to eq([valid.id])
   end
 
   it 'skips an in-flight result if the source is deleted' do
@@ -169,7 +172,7 @@ RSpec.describe TranslationBatch do
     allow(translations).to receive(:fetch).with(second.id, nil).and_raise(ActiveRecord::RecordNotFound)
 
     expect { batch_for(first, second).call { translations } }.to raise_error(ActiveRecord::RecordNotFound)
-    expect(first.reload).to have_attributes(meaning: nil, content_version: 0)
+    expect(first.reload).to have_attributes(meaning: nil, automatic_translation: false, content_version: 0)
   end
 
   it 'applies one result for overlapping requests and skips completed cards on retry', :aggregate_failures do

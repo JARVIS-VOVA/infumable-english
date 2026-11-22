@@ -66,7 +66,10 @@ RSpec.describe 'Published dictionaries', type: :request do
   end
 
   it 'keeps private changes and provider connections scoped to their accounts', :aggregate_failures do
-    card = source.terms.create!(phrase: 'bank', meaning: 'банк', learnt_at: 1.day.ago, learning_score: 3)
+    card = source.terms.create!(phrase: 'bank')
+    snapshot = TranslationBatch.capture(source: source, term_ids: [card.id])
+    TranslationBatch.new(source: source, snapshot: snapshot).call { { card.id => 'банк' } }
+    card.reload.update!(learnt_at: 1.day.ago, learning_score: 3)
     author_session = signed_in_session(author)
     reader_session = signed_in_session(reader)
     reader_session.get source_path
@@ -92,12 +95,16 @@ RSpec.describe 'Published dictionaries', type: :request do
       { id: card.id, phrase: 'bank', meaning: 'банк', priority: card.priority, source_id: source.id, observed_frequency: nil }
     ])
 
+    author_session.get "/api/v1/terms/#{card.id}"
+    expect(json_response(author_session.response)).to include(meaning: 'банк', automatic_translation: true)
+
     reader_session.post "#{source_path}/clone", as: :json
     expect(reader_session.response).to have_http_status(:created)
     copy = json_response(reader_session.response)
     expect(copy.keys).to match_array(before_changes.keys + %i[push_enabled settings_revision updated_at terms])
     expect(copy).to include(user_id: reader.id, is_public: false, push_enabled: false, settings_revision: 0)
-    expect(copy.fetch(:terms).sole).to include(phrase: 'bank', meaning: 'банк', learnt: false, learning_score: 0)
+    expect(copy.fetch(:terms).sole).to include(phrase: 'bank', meaning: 'банк', automatic_translation: true,
+                                              learnt: false, learning_score: 0)
 
     provider_path = '/api/v1/translation_provider_keys'
     reader_session.get provider_path, params: { expected_user_id: author.id }

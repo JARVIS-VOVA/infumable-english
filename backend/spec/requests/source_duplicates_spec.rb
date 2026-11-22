@@ -100,7 +100,7 @@ RSpec.describe 'Source duplicates', type: :request do
       spacing_step: 1, next_review_at: 2.days.from_now, last_reviewed_at: reviewed_at, last_notified_at: reviewed_at
     }
     kept = create_term(phrase: 'Bank', meaning: 'institution', priority: 4, **progress)
-    removed = create_term(phrase: 'bank', meaning: 'shore')
+    removed = create_term(phrase: 'bank', meaning: 'shore', automatic_translation: true)
     unrelated = create_term(phrase: 'Bank', meaning: 'rely on', **progress)
     other_source = owner.sources.create!(title: 'Other dictionary')
     other_card = other_source.terms.create!(phrase: 'Bank', meaning: 'shore', **progress)
@@ -108,10 +108,14 @@ RSpec.describe 'Source duplicates', type: :request do
     other_card_attributes = other_card.reload.attributes
     source.phrase_frequencies.create!(phrase_key: 'bank', occurrences: 7)
 
+    get duplicates_path
+    expect(json_response[:data].sole[:terms]).to include(a_hash_including(id: removed.id, automatic_translation: true))
+
     merge(kept, removed, translation_id: removed.id)
 
     expect(response).to have_http_status(:ok)
-    expect(json_response).to include(id: kept.id, meaning: 'shore', observed_frequency: 7, content_version: 1)
+    expect(json_response).to include(id: kept.id, meaning: 'shore', automatic_translation: true, observed_frequency: 7,
+                                     content_version: 1)
     expect(kept.reload).to have_attributes(
       phrase: 'Bank', priority: 4, learning_score: 0, success_count: 0, learnt: false, learnt_at: nil,
       learning_threshold: nil, rules_version: nil, spacing_step: nil, next_review_at: nil,
@@ -127,7 +131,7 @@ RSpec.describe 'Source duplicates', type: :request do
   end
 
   it 'keeps every attribute when the selected translation is canonically the same' do
-    kept = create_term(phrase: 'Bank', meaning: "cafe\u0301", learnt_at: 1.day.ago)
+    kept = create_term(phrase: 'Bank', meaning: "cafe\u0301", learnt_at: 1.day.ago, automatic_translation: true)
     removed = create_term(phrase: 'BANK', meaning: 'café')
     original = kept.reload.attributes
 
@@ -151,7 +155,7 @@ RSpec.describe 'Source duplicates', type: :request do
   end
 
   it 'adopts a selected translation even when another account has the same card', :aggregate_failures do
-    kept = create_term(phrase: 'Bank', meaning: 'institution', learnt_at: 1.day.ago)
+    kept = create_term(phrase: 'Bank', meaning: 'institution', learnt_at: 1.day.ago, automatic_translation: true)
     removed = create_term(phrase: 'bank', meaning: 'shore')
     foreign_source = create(:user).sources.create!(title: 'Another account')
     foreign = foreign_source.terms.create!(phrase: 'BANK', meaning: 'shore', learnt_at: 1.day.ago)
@@ -160,7 +164,7 @@ RSpec.describe 'Source duplicates', type: :request do
     merge(kept, removed, translation_id: removed.id)
 
     expect(response).to have_http_status(:ok)
-    expect(kept.reload).to have_attributes(meaning: 'shore', learnt: false, content_version: 1)
+    expect(kept.reload).to have_attributes(meaning: 'shore', automatic_translation: false, learnt: false, content_version: 1)
     expect(source.terms.pluck(:id)).to eq([kept.id])
     expect(foreign.reload.attributes).to eq(original_foreign_attributes)
   end

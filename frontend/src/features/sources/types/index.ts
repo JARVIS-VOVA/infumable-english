@@ -2,6 +2,7 @@ export type SourceTerm = {
   id: number;
   phrase: string;
   meaning: string | null;
+  automaticTranslation?: boolean;
   priority?: number;
   observedFrequency?: number | null;
   sourceId: number;

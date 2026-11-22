@@ -77,6 +77,25 @@ it.each(['/terms?mark_learnt_term_id=7', '/terms?term_id=7'])('opens and reloads
   expect(api.post).not.toHaveBeenCalled()
 })
 
+it('labels only the automatic definition and opens it in the existing editor', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: {
+    data: [
+      { ...term, automaticTranslation: true, contentVersion: 1 },
+      { id: 8, phrase: 'manual', meaning: 'ручний', automaticTranslation: false, contentVersion: 0 },
+      { id: 9, phrase: 'blank', meaning: null, contentVersion: 0 },
+    ],
+    meta: { totalCount: 3 },
+  } })
+  const user = userEvent.setup()
+  renderTerms('/terms')
+
+  expect(await screen.findAllByText('Automatic translation')).toHaveLength(1)
+  const [edit] = screen.getAllByRole('button', { name: 'Edit term' })
+  await user.click(edit)
+
+  expect(screen.getByLabelText<HTMLInputElement>('Definition').value).toBe(term.meaning)
+})
+
 it('opens the selected push card and reveals its definition before an explicit answer', async () => {
   const selectedTerm = { ...term, learningScore: 1 }
   vi.mocked(api.get).mockResolvedValue({ data: selectedTerm })

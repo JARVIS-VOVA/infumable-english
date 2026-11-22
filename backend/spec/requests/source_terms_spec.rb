@@ -71,6 +71,61 @@ RSpec.describe 'Source terms pagination', type: :request do
     )
   end
 
+  it 'keeps automatic results available for practice and marked after an equivalent or phrase-only edit', :aggregate_failures do
+    card = create_term(phrase: 'Bank')
+    translate_card(card, 'café')
+    term_path = "/api/v1/terms/#{card.id}"
+
+    get "#{source_path}/terms"
+    expect(json_response.fetch(:data).sole).to include(automatic_translation: true, meaning: 'café', content_version: 1)
+
+    get '/api/v1/terms', params: { source_id: source.id }
+    expect(json_response.fetch(:data).sole).to include(automatic_translation: true)
+
+    post "#{source_path}/practice", as: :json
+    scheduled = json_response.fetch(:card)
+    expect(scheduled).to include(id: card.id, automatic_translation: true, next_review_at: be_present)
+
+    patch term_path, params: { term: { phrase: 'Bank', meaning: "  cafe\u0301  " }, expected_content_version: 1 }, as: :json
+    expect(response).to have_http_status(:accepted)
+    expect(json_response).to include(automatic_translation: true, content_version: 1, next_review_at: scheduled[:next_review_at])
+
+    patch term_path, params: { term: { phrase: 'River bank' }, expected_content_version: 1 }, as: :json
+    expect(response).to have_http_status(:accepted)
+    expect(json_response).to include(automatic_translation: true, content_version: 2)
+  end
+
+  it 'unmarks replaced and cleared definitions and keeps recreated cards available for practice', :aggregate_failures do
+    replaced = create_term(phrase: 'Bank')
+    cleared = create_term(phrase: 'Shore')
+    translate_card(replaced, 'банк')
+    translate_card(cleared, 'берег')
+
+    patch "/api/v1/terms/#{replaced.id}", params: { term: { meaning: 'установа', automatic_translation: true } }, as: :json
+    expect(response).to have_http_status(:accepted)
+    expect(json_response).to include(meaning: 'установа', automatic_translation: false, content_version: 2)
+
+    patch "/api/v1/terms/#{cleared.id}", params: { term: { meaning: '' } }, as: :json
+    expect(response).to have_http_status(:accepted)
+    expect(json_response).to include(meaning: nil, automatic_translation: false, content_version: 2)
+
+    delete "/api/v1/terms/#{replaced.id}"
+    expect(response).to have_http_status(:ok)
+    post '/api/v1/terms', params: { terms: [{ source_id: source.id, phrase: 'Bank', automatic_translation: true }] }, as: :json
+    expect(response).to have_http_status(:created)
+    reimport = json_response.sole
+    expect(reimport).to include(meaning: nil, automatic_translation: false, content_version: 0)
+
+    presented = Array.new(2) do
+      post "#{source_path}/practice", as: :json
+      json_response.fetch(:card)
+    end
+    expect(presented).to contain_exactly(
+      a_hash_including(id: reimport.fetch(:id), meaning: nil, automatic_translation: false),
+      a_hash_including(id: cleared.id, meaning: nil, automatic_translation: false)
+    )
+  end
+
   it 'clamps an out-of-range page after a removal and reports counts for both owner tabs', :aggregate_failures do
     remaining = Array.new(10) { create_term(phrase: 'word') }
     moved = create_term(phrase: 'word')
@@ -173,5 +228,11 @@ RSpec.describe 'Source terms pagination', type: :request do
 
   def create_term(**attributes)
     source.terms.create!(**attributes)
+  end
+
+  def translate_card(card, meaning)
+    source.update!(target_language: 'uk')
+    snapshot = TranslationBatch.capture(source: source, term_ids: [card.id])
+    TranslationBatch.new(source: source, snapshot: snapshot).call { { card.id => meaning } }
   end
 end

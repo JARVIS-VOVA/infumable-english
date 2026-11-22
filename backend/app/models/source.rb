@@ -75,15 +75,16 @@ class Source < ApplicationRecord
   end
 
   def copy_dictionary_to(new_user)
-    cards = terms.order(:id).pluck(:phrase, :meaning, :priority, :normalized_phrase)
+    cards = terms.order(:id).pluck(:phrase, :meaning, :priority, :normalized_phrase, :automatic_translation)
     keys = cards.filter_map { |phrase, meaning| Term.phrase_key(phrase) if meaning.present? }.uniq
     learnt_pairs = RecallMatches.learnt_pairs(new_user, keys)
     copied_source = new_user.sources.build(title: title, target_language: target_language, is_public: false)
     copied_source.save!(context: :dictionary_copy)
     copy_frequencies_to(copied_source, cards.filter_map(&:fourth).uniq)
 
-    cards.each do |phrase, meaning, priority|
-      copied_source.add_card!({ phrase: phrase, meaning: meaning, priority: priority }, known_pairs: learnt_pairs)
+    cards.each do |phrase, meaning, priority, _normalized_phrase, automatic_translation|
+      copied_source.add_card!({ phrase: phrase, meaning: meaning, priority: priority,
+                                automatic_translation: automatic_translation }, known_pairs: learnt_pairs)
     end
     copied_source
   end

@@ -23,7 +23,8 @@ class SourceDuplicateGroups
   def for_keys(keys)
     legacy_ids = keys.flat_map { |key| @legacy_ids.fetch(key) { [] } }
     cards = @cards.where(normalized_phrase: keys).or(@cards.where(id: legacy_ids))
-    cards = cards.order(:id).select(:id, :phrase, :meaning, :normalized_phrase, :learnt_at, :content_version)
+    cards = cards.order(:id).select(:id, :phrase, :meaning, :normalized_phrase, :learnt_at, :content_version,
+                                    :automatic_translation)
     by_key = cards.group_by do |card|
       card.normalized_phrase || Term.phrase_key(card.phrase)
     end
@@ -32,7 +33,7 @@ class SourceDuplicateGroups
     keys.map do |key|
       group = by_key.fetch(key)
       { phrase: group.first.phrase, phrase_key: key, observed_frequency: frequencies[key],
-        terms: group.map { |term| term.slice(:id, :phrase, :meaning, :learnt, :content_version) } }
+        terms: group.map { |term| term.slice(:id, :phrase, :meaning, :learnt, :content_version, :automatic_translation) } }
     end
   end
 end

@@ -85,7 +85,7 @@ class TranslationBatch
     with_current_source do
       current_cards(pending, lock: true).each do |snapshot, term|
         meaning = normalized_meaning(translations.fetch(snapshot.id, nil))
-        outcomes[snapshot.id] = meaning && term.update(meaning: meaning) ? :applied : :failed
+        outcomes[snapshot.id] = meaning && term.update(meaning: meaning, automatic_translation: true) ? :applied : :failed
       end
       outcomes
     end

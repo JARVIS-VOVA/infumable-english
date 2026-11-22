@@ -13,6 +13,7 @@ import api from 'src/lib/axios'
 import { sourceKey, useSource } from '../api/getSource'
 import { sourceTermsKey, useSourceTerms } from '../api/getSourceTerms'
 import { TermForm } from 'src/features/terms/components/TermForm'
+import { AutomaticTranslationLabel } from 'src/features/terms/components/AutomaticTranslationLabel'
 import { useUser } from 'src/features/auth/api/getUser'
 import { useUpdateSource } from '../api/updateSource'
 import { useDeleteSource } from '../api/deleteSource'
@@ -642,6 +643,7 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
                             <div className="min-w-0 flex-1">
                               <p className="font-semibold text-base text-slate-900 dark:text-white [overflow-wrap:anywhere]">{term.phrase || term.meaning}</p>
                               {term.phrase && term.meaning && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 [overflow-wrap:anywhere]">{term.meaning}</p>}
+                              {isOwner && term.automaticTranslation && <AutomaticTranslationLabel />}
                               <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                                 {term.observedFrequency == null
                                   ? 'Frequency unknown'

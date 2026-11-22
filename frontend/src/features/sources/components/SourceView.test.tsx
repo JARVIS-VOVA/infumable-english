@@ -344,6 +344,7 @@ describe('published dictionary', () => {
     const publishedTerms = numberedTerms(12).map((term, index) => ({
       ...term,
       observedFrequency: index === 0 ? 6 : null,
+      automaticTranslation: index === 0,
       learnt: index % 2 === 1,
       learningScore: index % 2 === 1 ? 3 : 1,
       learningThreshold: 3,
@@ -363,6 +364,7 @@ describe('published dictionary', () => {
       expect(screen.getByText('12 terms')).toBeTruthy()
       expect(screen.queryByRole('group', { name: 'Term views' })).toBeNull()
       expect(screen.queryByText(/\blearnt\b|\bunlearned\b|^Score |review scheduled|next review/i)).toBeNull()
+      expect(screen.queryByText('Automatic translation')).toBeNull()
       expect(screen.queryByRole('button', {
         name: /learnt|unlearned|learn again|already know|edit|delete|practice|reset progress|add term|analyze|import|duplicates/i,
       })).toBeNull()
@@ -1051,9 +1053,11 @@ describe('published dictionary', () => {
     currentUser = author
     source.targetLanguage = 'uk'
     const polishSource = { ...otherSource, title: 'Polish dictionary', targetLanguage: 'pl' }
-    const originalCard = { ...numberedTerms(1)[0], phrase: 'bank', meaning: 'берег' }
-    const originalPolishCard = { ...originalCard, id: 999, sourceId: polishSource.id, meaning: 'brzeg', contentVersion: 4 }
-    const editedCard = { ...originalCard, phrase: 'river bank', meaning: 'берег річки', contentVersion: 2 }
+    const originalCard = { ...numberedTerms(1)[0], phrase: 'bank', meaning: 'берег', automaticTranslation: true }
+    const originalPolishCard = { ...originalCard, id: 999, sourceId: polishSource.id, meaning: 'brzeg', contentVersion: 4,
+      automaticTranslation: false }
+    const editedCard = { ...originalCard, phrase: 'river bank', meaning: 'берег річки', contentVersion: 2,
+      automaticTranslation: false }
     const editedPolishCard = { ...originalPolishCard, phrase: 'river bank', meaning: 'brzeg rzeki', contentVersion: 5 }
     let polishCard = originalPolishCard
     terms = [originalCard]
@@ -1081,6 +1085,7 @@ describe('published dictionary', () => {
     const actions = userEvent.setup()
     const editCard = async (original: typeof originalCard, edited: typeof editedCard) => {
       await screen.findByText(original.meaning)
+      expect(Boolean(screen.queryByText('Automatic translation'))).toBe(original.automaticTranslation)
       await actions.click(screen.getByRole('button', { name: 'Edit' }))
       const phrase = screen.getByLabelText<HTMLInputElement>('Phrase')
       const definition = screen.getByLabelText<HTMLInputElement>('Definition')
@@ -1094,6 +1099,7 @@ describe('published dictionary', () => {
       await actions.type(definition, edited.meaning)
       await actions.click(screen.getByRole('button', { name: 'Save changes' }))
       await screen.findByText(edited.meaning)
+      expect(screen.queryByText('Automatic translation')).toBeNull()
     }
 
     renderSources()

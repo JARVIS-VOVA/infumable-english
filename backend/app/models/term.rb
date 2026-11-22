@@ -70,7 +70,7 @@ class Term < ApplicationRecord
   end
 
   def update_card(attributes, expected_content: nil, expected_content_version: nil)
-    return update(attributes) unless source
+    return save_manual_content(attributes) unless source
 
     source.with_learning_lock do
       reload(lock: true)
@@ -79,11 +79,19 @@ class Term < ApplicationRecord
         next false
       end
 
-      update(attributes)
+      save_manual_content(attributes)
     end
   end
 
   private
+
+  def save_manual_content(attributes)
+    assign_attributes(attributes)
+    if automatic_translation? && self.class.meaning_key(meaning) != self.class.meaning_key(meaning_in_database)
+      self.automatic_translation = false
+    end
+    save
+  end
 
   def stale_content?(expected_content, expected_content_version)
     return true if expected_content_version && content_version != expected_content_version

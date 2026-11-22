@@ -2,6 +2,7 @@ export type Term = {
   id: number;
   phrase: string;
   meaning: string | null;
+  automaticTranslation?: boolean;
   contentVersion: number;
   learnt?: boolean;
   learningScore?: number;
@@ -16,7 +17,7 @@ export type Term = {
 };
 
 export type CreateTermDTO = {
-  term: Omit<Term, 'id' | 'contentVersion'>;
+  term: Omit<Term, 'id' | 'contentVersion' | 'automaticTranslation'>;
 };
 
 export type UpdateTermDTO = {
