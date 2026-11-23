@@ -243,6 +243,81 @@ RSpec.describe 'Source translations', type: :request do
     expect(term.reload.meaning).to be_nil
   end
 
+  it 'uses a newly saved language after skipping an outdated response and isolates manual edits', :aggregate_failures do
+    sign_in_account(owner)
+    editor = open_session
+    sign_in_account(owner, session: editor)
+    connect('groq')
+    progress = {
+      learning_score: 3, success_count: 4, learning_threshold: 3, rules_version: 1, spacing_step: 2,
+      learnt_at: 2.days.ago, last_reviewed_at: 1.day.ago, last_notified_at: 3.hours.ago, next_review_at: 2.days.from_now
+    }
+    blank = source.terms.create!(phrase: 'Water')
+    manual = source.terms.create!(phrase: 'Bank', meaning: 'banco', **progress)
+    automatic = source.terms.create!(phrase: 'River', meaning: 'rio', automatic_translation: true, **progress)
+    unselected = source.terms.create!(phrase: 'Lake')
+    original_cards = [blank, manual, automatic, unselected].to_h { |card| [card.id, card.reload.attributes] }
+    dictionary_path = "/api/v1/sources/#{source.id}"
+
+    get "#{dictionary_path}/terms"
+    expect(response).to have_http_status(:ok)
+    cards = json_response.fetch(:data).index_by { |card| card.fetch(:id) }
+    selection = cards.values_at(blank.id, manual.id, automatic.id).map { |card| card.slice(:id, :phrase) }
+    provider_cards = selection.map { |card| { id: card.fetch(:id), text: card.fetch(:phrase) } }
+
+    allow(http).to receive(:request) do |request, &receive|
+      expect(prompt(request)).to eq(target_language: 'pt-br', cards: provider_cards)
+      editor.patch dictionary_path, params: { source: { target_language: 'uk' } }, as: :json
+      expect(editor.response).to have_http_status(:accepted)
+      expect(json_response(editor.response)).to include(target_language: 'uk')
+      receive.call(completion([[blank.id, 'água']]))
+    end
+
+    translate(cards: selection)
+
+    expect(response).to have_http_status(:ok)
+    expect(json_response.fetch(:results).pluck(:outcome)).to eq(%w[skipped skipped skipped])
+    expect(blank.reload.attributes).to eq(original_cards.fetch(blank.id))
+    expect(http).to have_received(:request).once
+
+    allow(http).to receive(:request) do |request, &receive|
+      expect(prompt(request)).to eq(target_language: 'uk', cards: provider_cards)
+      receive.call(completion([[blank.id, 'вода'], [manual.id, 'банк'], [automatic.id, 'річка'], [unselected.id, 'озеро']]))
+    end
+
+    translate(cards: selection)
+
+    expect(response).to have_http_status(:ok)
+    expect(json_response.fetch(:results)).to match([
+      a_hash_including(id: blank.id, outcome: 'applied',
+                       card: a_hash_including(meaning: 'вода', automatic_translation: true, content_version: 1)),
+      a_hash_including(id: manual.id, outcome: 'skipped', card: a_hash_including(meaning: 'banco')),
+      a_hash_including(id: automatic.id, outcome: 'skipped', card: a_hash_including(meaning: 'rio'))
+    ])
+    expect(http).to have_received(:request).twice
+    expect(blank.reload).to have_attributes(meaning: 'вода', automatic_translation: true, content_version: 1)
+    [manual, automatic, unselected].each do |card|
+      expect(card.reload.attributes).to eq(original_cards.fetch(card.id))
+    end
+    translated_blank = blank.attributes
+    edit_version = cards.fetch(manual.id).fetch(:content_version)
+
+    editor.patch "/api/v1/terms/#{manual.id}", params: {
+      term: { phrase: 'Bank', meaning: 'банк' }, expected_content_version: edit_version
+    }, as: :json
+
+    expect(editor.response).to have_http_status(:accepted)
+    expect(json_response(editor.response)).to include(meaning: 'банк', learnt: false, learning_score: 0,
+                                                      content_version: edit_version + 1)
+    expect(manual.reload).to have_attributes(
+      meaning: 'банк', content_version: edit_version + 1, learning_score: 0, success_count: 0, learnt_at: nil,
+      learning_threshold: nil, rules_version: nil, spacing_step: nil,
+      next_review_at: nil, last_reviewed_at: nil, last_notified_at: nil
+    )
+    expect(blank.reload.attributes).to eq(translated_blank)
+    [automatic, unselected].each { |card| expect(card.reload.attributes).to eq(original_cards.fetch(card.id)) }
+  end
+
   it 'rejects a changed target language detected before the paid OpenRouter POST', :aggregate_failures do
     sign_in_account(owner)
     connect('openrouter')
