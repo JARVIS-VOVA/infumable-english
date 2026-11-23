@@ -13,16 +13,18 @@ import {
 import type { SourceTerm } from '../types'
 
 export const PROVIDER_NAMES = { groq: 'Groq', openrouter: 'OpenRouter' } as const
-type TermsRead = { page?: PaginatedResponse<SourceTerm>; fallbackPage?: number }
+type TermsRead = { page?: PaginatedResponse<SourceTerm>; card?: SourceTerm | null }
 
 const updateDictionary = (client: QueryClient, queryKey: readonly unknown[], results: TranslationResult[]) => {
   const cards = new Map(results.map(({ id, card }) => [id, card]))
+  const updateCard = (term: SourceTerm) => {
+    const card = cards.get(term.id)
+    return card && (card.contentVersion ?? -1) > (term.contentVersion ?? -1) ? card : term
+  }
   client.setQueriesData<TermsRead>({ queryKey }, (previous) => {
+    if (previous?.card) return { card: updateCard(previous.card) }
     if (!previous?.page) return previous
-    const data = previous.page.data.map((term) => {
-      const card = cards.get(term.id)
-      return card && (card.contentVersion ?? -1) > (term.contentVersion ?? -1) ? card : term
-    })
+    const data = previous.page.data.map(updateCard)
     return { ...previous, page: { ...previous.page, data } }
   })
 }

@@ -1,5 +1,5 @@
 import React from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import {
   onlineManager, useMutation, useQueryClient, type QueryClient, type QueryFilters, type QueryKey,
@@ -11,7 +11,7 @@ import { PaginationControls } from 'src/features/shared/components/PaginationCon
 import ROUTES from 'src/constants/routes'
 import api from 'src/lib/axios'
 import { sourceKey, useSource } from '../api/getSource'
-import { sourceTermsKey, useSourceTerms } from '../api/getSourceTerms'
+import { sourceTermKey, sourceTermsKey, useSourceTerm, useSourceTerms } from '../api/getSourceTerms'
 import { TermForm } from 'src/features/terms/components/TermForm'
 import { AutomaticTranslationLabel } from 'src/features/terms/components/AutomaticTranslationLabel'
 import { useUser } from 'src/features/auth/api/getUser'
@@ -39,9 +39,13 @@ const isCurrentRead = (queryClient: QueryClient, key: QueryKey, renderedData: un
   return read?.status === 'success' && read.fetchStatus === 'idle' && !read.isInvalidated && read.data === renderedData
 }
 
-const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number }) => {
+const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewerId: number; termParam: string | null }) => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const cardHeading = React.useRef<HTMLHeadingElement>(null)
+  const showFocusedTerm = termParam !== null
+  const parsedTermId = Number(termParam)
+  const focusedTermId = termParam && /^[1-9]\d*$/.test(termParam) && Number.isSafeInteger(parsedTermId) ? parsedTermId : null
   const { data: source, isFetchedAfterMount, error, refetch, isFetching } = useSource(sourceId, viewerId)
   const updateSourceMutation = useUpdateSource()
   const deleteSourceMutation = useDeleteSource()
@@ -72,32 +76,43 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
     isSuccess: termsReadSucceeded,
     isFetching: isFetchingTerms,
     refetch: refetchTerms,
-  } = useSourceTerms(sourceId, viewerId, termsPage, learntFilter, canLoadTerms && !showDuplicates)
+  } = useSourceTerms(sourceId, viewerId, termsPage, learntFilter, canLoadTerms && !showDuplicates && !showFocusedTerm)
+  const focusedRead = useSourceTerm(sourceId, viewerId, focusedTermId, canLoadTerms && isOwner)
   const termsResponse = termsResult?.page
   const termsMeta = termsResponse?.meta
   const fallbackPage = termsResult?.fallbackPage
-  const termsAccessDenied = isApiAccessError(termsError)
+  const termsAccessDenied = !showFocusedTerm && isApiAccessError(termsError)
   const termsAccessLost = !showDuplicates && (termsAccessDenied || termsAccessBlocked)
   const accessLost = sourceAccessLost || termsAccessLost
   const canReadSource = canLoadTerms && !accessLost
-  const translation = useSourceTranslation(sourceId, viewerId, isOwner && canReadSource)
+  const cardUnavailable = showFocusedTerm && (
+    !isOwner || focusedTermId === null || isApiAccessError(focusedRead.error) ||
+    (focusedRead.isFetchedAfterMount && focusedRead.data?.card === null)
+  )
+  const focusedTerm = focusedRead.isFetchedAfterMount && !cardUnavailable ? focusedRead.data?.card : undefined
+  const isRefreshingTerms = showFocusedTerm ? focusedRead.isFetching && !!focusedTerm : isFetchingTerms && !!termsResponse
+  const translation = useSourceTranslation(sourceId, viewerId, isOwner && canReadSource && (!showFocusedTerm || !!focusedTerm))
   const translationResults = translation.feedback && 'results' in translation.feedback ? translation.feedback.results : []
   const translatedCount = translationResults.filter(({ outcome }) => outcome === 'applied').length
   const skippedCount = translationResults.filter(({ outcome }) => outcome === 'skipped').length
   const failedCount = translationResults.filter(({ outcome }) => outcome === 'failed').length
-  const activeEditor = isOwner ? editingTerm : null
-  const listedTerms = termsError ? [] : (termsResponse?.data ?? [])
+  const activeEditor = isOwner && !cardUnavailable ? editingTerm : null
+  const listedTerms = showFocusedTerm ? (focusedTerm ? [focusedTerm] : []) : (termsError ? [] : (termsResponse?.data ?? []))
   const displayedTerms = activeEditor && !listedTerms.some((term) => term.id === activeEditor.id)
     ? [activeEditor, ...listedTerms]
     : listedTerms
 
   if (termsAccessDenied && !termsAccessBlocked) setTermsAccessBlocked(true)
   if (termsReadSucceeded && termsAccessBlocked) setTermsAccessBlocked(false)
-  if (accessLost && editingTerm) setEditingTerm(null)
+  if ((accessLost || cardUnavailable) && editingTerm) setEditingTerm(null)
 
-  if (!showDuplicates && fallbackPage !== undefined && !accessLost && !termsError && !isFetchingTerms) {
+  if (!showFocusedTerm && !showDuplicates && fallbackPage !== undefined && !accessLost && !termsError && !isFetchingTerms) {
     setTermsPage(fallbackPage)
   }
+
+  React.useEffect(() => {
+    if (showFocusedTerm && canReadSource) cardHeading.current?.focus()
+  }, [showFocusedTerm, canReadSource])
 
   const clearImportState = React.useCallback(() => {
     setImportFileName('')
@@ -179,14 +194,20 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
     return onlineManager.subscribe(invalidateOnDisconnect)
   }, [isOwner, queryClient, sourceId, viewerId])
 
-  const hasCurrentLearningReads = () =>
-    isOwner && !accessLost && isOnline() && isCurrentRead(queryClient, sourceKey(sourceId, viewerId), source) &&
-    (showDuplicates || (!!termsResponse && isCurrentRead(queryClient, sourceTermsKey(sourceId, viewerId, termsPage, learntFilter), termsResult)))
+  const hasCurrentLearningReads = () => {
+    if (!isOwner || accessLost || !isOnline() || !isCurrentRead(queryClient, sourceKey(sourceId, viewerId), source)) return false
+    if (showDuplicates) return true
+    if (showFocusedTerm) return !!focusedTerm && isCurrentRead(queryClient, sourceTermKey(sourceId, viewerId, focusedTermId), focusedRead.data)
+    return !!termsResponse && isCurrentRead(queryClient, sourceTermsKey(sourceId, viewerId, termsPage, learntFilter), termsResult)
+  }
   const learning = useDictionaryLearning(sourceId, viewerId, hasCurrentLearningReads)
 
   const reloadTerms = async () => {
     const sourceResult = await refetch()
-    if (sourceResult.isSuccess && (showDuplicates || (await refetchTerms()).isSuccess)) learning.clearConflict()
+    if (!sourceResult.isSuccess) return
+    if (showFocusedTerm && (!focusedTermId || sourceResult.data.userId !== viewerId || sourceResult.data.learntCount === undefined)) return
+    const retryTerms = showFocusedTerm ? focusedRead.refetch : refetchTerms
+    if (showDuplicates || (await retryTerms()).isSuccess) learning.clearConflict()
   }
 
   const retrySourceAccess = async () => {
@@ -471,7 +492,7 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
               </div>
             )}
             {isOwner && !learning.online && <p role="status" className="mt-4 text-sm">Reconnect to update progress.</p>}
-            {isOwner && learning.online && (isFetching || (isFetchingTerms && termsResponse)) && (
+            {isOwner && learning.online && (isFetching || isRefreshingTerms) && (
               <p role="status" className="mt-4 text-sm">Refreshing learning progress…</p>
             )}
             {isOwner && learning.needsRetry && (
@@ -482,12 +503,12 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
             )}
             {isOwner && learning.hasConflict && (
               <div className="mt-4">
-                <RequestState isError title="Learning progress changed" message="Reload the source before updating your progress." action="Reload terms" onAction={() => { void reloadTerms() }} isLoading={isFetching || isFetchingTerms} />
+                <RequestState isError title="Learning progress changed" message="Reload the source before updating your progress." action="Reload terms" onAction={() => { void reloadTerms() }} isLoading={isFetching || (showFocusedTerm ? focusedRead.isFetching : isFetchingTerms)} />
               </div>
             )}
           </Card>
 
-          {isOwner && (
+          {isOwner && !showFocusedTerm && (
             <Card padding="lg">
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -587,7 +608,7 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
           )}
 
           <Card padding="lg">
-            {isOwner && (
+            {isOwner && !showFocusedTerm && (
               <div className="flex flex-wrap gap-3 mb-4" role="group" aria-label="Term views">
                 <Button
                   size="sm"
@@ -620,8 +641,17 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
               <SourceDuplicates sourceId={sourceId} viewerId={viewerId} />
             ) : (
               <>
-                <h4 className="text-2xl font-black italic uppercase tracking-tighter mb-4">Terms</h4>
-                {isOwner && (displayedTerms.length > 0 || translation.selected.length > 0) && (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <h4 ref={cardHeading} tabIndex={showFocusedTerm ? -1 : undefined} className="text-2xl font-black italic uppercase tracking-tighter">
+                    {showFocusedTerm ? 'Card details' : 'Terms'}
+                  </h4>
+                  {showFocusedTerm && (
+                    <Link to={`/sources/${sourceId}`} replace className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-700 hover:underline dark:text-primary-300">
+                      Back to all terms
+                    </Link>
+                  )}
+                </div>
+                {isOwner && !cardUnavailable && (displayedTerms.length > 0 || translation.selected.length > 0) && (
                   <div className="mb-4 space-y-2 border-b border-slate-200 pb-4 text-sm dark:border-white/10">
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                       <span className="tabular-nums text-slate-600 dark:text-slate-300">
@@ -689,11 +719,15 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
                     )}
                   </div>
                 )}
-                {termsError && (
+                {cardUnavailable && <RequestState isError title="Card unavailable" message="This card could not be found in this source." />}
+                {showFocusedTerm && !cardUnavailable && (focusedRead.error ? (
+                  <RequestState isError title="Could not load card" action="Try again" onAction={() => { void focusedRead.refetch() }} isLoading={focusedRead.isFetching} />
+                ) : !focusedTerm && <RequestState title="Loading card…" />)}
+                {!showFocusedTerm && termsError && (
                   <RequestState isError title="Could not load terms" action="Try again" onAction={() => { void refetchTerms() }} isLoading={isFetchingTerms} />
                 )}
-                {!termsError && !termsResponse && <RequestState title="Loading terms…" />}
-                {!termsError && termsResponse?.data.length === 0 && (
+                {!showFocusedTerm && !termsError && !termsResponse && <RequestState title="Loading terms…" />}
+                {!showFocusedTerm && !termsError && termsResponse?.data.length === 0 && (
                   <p className="text-slate-500">
                     {isOwner ? ownerEmptyMessage : 'This source has no terms.'}
                   </p>
@@ -754,7 +788,7 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
                                 >
                                   Delete
                                 </Button>
-                                {term.learningSnapshot && (
+                                {!showFocusedTerm && term.learningSnapshot && (
                                   <Button size="sm" variant="glass" disabled={learning.disabled} onClick={() => learning.answer(term)}>
                                     {term.learnt ? 'Learn again' : 'Already know'}
                                   </Button>
@@ -767,7 +801,7 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
                     )
                   })}
                 </div>
-                {!termsError && termsMeta && (
+                {!showFocusedTerm && !termsError && termsMeta && (
                   <PaginationControls
                     currentPage={termsMeta.currentPage}
                     totalPages={termsMeta.totalPages}
@@ -786,12 +820,14 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
 
 const SourceView = () => {
   const { id } = useParams()
+  const [searchParams] = useSearchParams()
   const { data: currentUser } = useUser()
   const sourceId = Number(id)
+  const termParam = searchParams.get('term_id')
 
   if (!currentUser) return null
 
-  return <SourcePage key={`${currentUser.id}:${sourceId}`} sourceId={sourceId} viewerId={currentUser.id} />
+  return <SourcePage key={JSON.stringify([currentUser.id, sourceId, termParam])} sourceId={sourceId} viewerId={currentUser.id} termParam={termParam} />
 }
 
 export default SourceView

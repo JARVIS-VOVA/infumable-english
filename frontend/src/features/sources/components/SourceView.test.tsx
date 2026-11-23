@@ -272,6 +272,143 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals())
 
+describe('opening a practice card in its source dictionary', () => {
+  beforeEach(() => {
+    currentUser = author
+    source.targetLanguage = 'uk'
+  })
+
+  it('accepts both answers for a saved card without a definition and translates the exact card only on request', async () => {
+    terms = numberedTerms(12)
+    const card = { ...terms[10], phrase: 'Banks', meaning: null, contentVersion: 11, learningThreshold: 3, learningScore: 0 }
+    terms[10] = card
+    terms[0] = { ...terms[0], phrase: card.phrase }
+    const practicePath = `/api/v1${sourcePath}/practice`
+    const cardPath = `/api/v1/terms/${card.id}`
+    const dictionaryReload = deferredRead()
+    const get = vi.mocked(api.get).getMockImplementation()!
+    let cardReads = 0
+    let shown = 0
+    let score = 0
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === cardPath && ++cardReads > 1) await dictionaryReload.promise
+      return get(url, config)
+    })
+    vi.mocked(api.post).mockImplementation(async (url, body) => {
+      if (url === practicePath) {
+        const { answeredSnapshot } = body as { answeredSnapshot?: string }
+        return { data: {
+          card: { ...terms[10], learningScore: score }, snapshot: `practice-${++shown}`,
+          progress: { unlearntCount: terms.length }, learningEpoch: 0, answeredSnapshotCurrent: !!answeredSnapshot,
+        } }
+      }
+      if (url === recallPath(card.id)) {
+        score = (body as { answer: string }).answer === 'remember' ? 1 : 0
+        return { data: { card: { ...card, learningScore: score } } }
+      }
+      if (url === sourceTranslatePath) {
+        const translatedCard = { ...card, meaning: 'банки', automaticTranslation: true, contentVersion: card.contentVersion + 1 }
+        terms[10] = translatedCard
+        return { data: { results: [{ id: card.id, outcome: 'applied', card: translatedCard }] } }
+      }
+      throw new Error(`Unexpected request to ${url}`)
+    })
+    const user = userEvent.setup()
+    renderSources()
+
+    await user.click(await screen.findByRole('button', { name: 'Add Term Manually' }))
+    await user.type(screen.getByRole('textbox', { name: 'Phrase' }), 'Unsaved draft')
+    expect(api.post).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Practice' }))
+    await screen.findByRole('heading', { name: card.phrase })
+    expect(screen.getByText('No definition yet.')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Unsaved draft' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Forgot' }))
+    expect(await screen.findByText('1 answered')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Remember' }))
+    expect(await screen.findByText('2 answered')).toBeTruthy()
+    expect(vi.mocked(api.post).mock.calls.filter(([url]) => url === recallPath(card.id))).toEqual([
+      [recallPath(card.id), { answer: 'forgot', snapshot: 'practice-1' }],
+      [recallPath(card.id), { answer: 'remember', snapshot: 'practice-2' }],
+    ])
+
+    await user.click(await screen.findByRole('link', { name: 'Open in dictionary' }))
+    const selectCard = await screen.findByRole<HTMLInputElement>('checkbox', { name: `Select for translation: ${card.phrase}` })
+    expect(api.get).toHaveBeenCalledWith(cardPath, { signal: expect.any(AbortSignal) })
+    expect(screen.queryByText('definition 1')).toBeNull()
+    expect(selectCard.checked).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Translate' })).toBeNull()
+    expect(vi.mocked(api.get).mock.calls.some(([url]) => url === '/api/v1/translation_provider_keys')).toBe(false)
+    expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([
+      practicePath, recallPath(card.id), practicePath, recallPath(card.id), practicePath,
+    ])
+
+    await user.click(selectCard)
+    await user.selectOptions(await screen.findByLabelText('Provider'), 'openrouter')
+    expect(vi.mocked(api.post).mock.calls.some(([url]) => url === sourceTranslatePath)).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Translate' }))
+
+    expect(await screen.findByText('банки')).toBeTruthy()
+    await waitFor(() => expect(cardReads).toBeGreaterThan(1))
+    expect(api.post).toHaveBeenLastCalledWith(sourceTranslatePath, {
+      expectedUserId: author.id, provider: 'openrouter', cards: [{ id: card.id, phrase: card.phrase }],
+    })
+    await act(async () => { dictionaryReload.release() })
+  })
+
+  it('edits a saved card directly in its source dictionary', async () => {
+    terms = numberedTerms(12)
+    const card = { ...terms[11], meaning: null, learnt: true, contentVersion: 12 }
+    terms[11] = card
+    vi.mocked(api.patch).mockImplementationOnce(async () => {
+      const updatedCard = { ...card, meaning: 'ручний переклад', learnt: false, contentVersion: card.contentVersion + 1 }
+      terms[11] = updatedCard
+      return { data: updatedCard }
+    })
+    const user = userEvent.setup()
+    renderSources(`${sourcePath}?term_id=${card.id}`)
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Phrase' }).value).toBe(card.phrase)
+    await user.type(screen.getByRole('textbox', { name: 'Definition' }), 'ручний переклад')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    expect(await screen.findByText('ручний переклад')).toBeTruthy()
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith(`/api/v1/terms/${card.id}`, {
+      term: { phrase: card.phrase, meaning: 'ручний переклад' }, expectedContentVersion: card.contentVersion,
+    })
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { termId: 'invalid', shouldRead: false },
+    { termId: '123', shouldRead: true },
+    { termId: '999', shouldRead: true },
+    { termId: '1', shouldRead: false, viewer: reader },
+  ])('handles an unavailable card ($termId) and returns to the dictionary', async ({ termId, shouldRead, viewer }) => {
+    if (viewer) currentUser = viewer
+    terms = numberedTerms(1)
+    const cardPath = `/api/v1/terms/${termId}`
+    const get = vi.mocked(api.get).getMockImplementation()!
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === '/api/v1/terms/999') return { data: { id: 999, sourceId: otherSource.id, phrase: 'another card' } }
+      if (url === '/api/v1/terms/123') throw { response: { status: 404 } }
+      return get(url, config)
+    })
+    renderSources(`${sourcePath}?term_id=${termId}`)
+
+    expect(await screen.findByRole('heading', { name: 'Card unavailable' })).toBeTruthy()
+    expect(vi.mocked(api.get).mock.calls.some(([url]) => url === cardPath)).toBe(shouldRead)
+    expect(screen.queryByText('another card')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+    expect(api.post).not.toHaveBeenCalled()
+
+    await userEvent.setup().click(screen.getByRole('link', { name: 'Back to all terms' }))
+    expect(await screen.findByText('word 1')).toBeTruthy()
+  })
+})
+
 describe('explicit source translation', () => {
   beforeEach(() => {
     currentUser = author

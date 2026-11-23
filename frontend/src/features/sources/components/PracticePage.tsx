@@ -349,6 +349,11 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm text-slate-600 dark:text-slate-300">No definition yet.</span>
                       <Button variant="ghost" disabled={blocked} onClick={() => setEditing(true)}>Add definition</Button>
+                      {!blocked && (
+                        <Link to={`/sources/${sourceId}?term_id=${card.id}`} className="inline-flex min-h-11 items-center px-2 text-sm font-semibold text-primary-700 hover:underline dark:text-primary-300">
+                          Open in dictionary
+                        </Link>
+                      )}
                     </div>
                   )}
                 </div>
