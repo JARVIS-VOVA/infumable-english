@@ -28,6 +28,8 @@ import { SourceDuplicates } from './SourceDuplicates'
 import { TextImportForm } from './TextImportForm'
 import { TermProgress } from 'src/features/terms/components/TermProgress'
 import { useDictionaryLearning } from './useDictionaryLearning'
+import { PROVIDER_NAMES, useSourceTranslation } from './useSourceTranslation'
+import { MAX_TRANSLATION_CARDS, TRANSLATION_MODEL } from '../api/translateSourceSelection'
 
 type TermsTab = 'unlearned' | 'learnt' | 'duplicates'
 type SourceSettings = { title: string; targetLanguage: string; isPublic: boolean; pushEnabled: boolean }
@@ -78,6 +80,11 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
   const termsAccessLost = !showDuplicates && (termsAccessDenied || termsAccessBlocked)
   const accessLost = sourceAccessLost || termsAccessLost
   const canReadSource = canLoadTerms && !accessLost
+  const translation = useSourceTranslation(sourceId, viewerId, isOwner && canReadSource)
+  const translationResults = translation.feedback && 'results' in translation.feedback ? translation.feedback.results : []
+  const translatedCount = translationResults.filter(({ outcome }) => outcome === 'applied').length
+  const skippedCount = translationResults.filter(({ outcome }) => outcome === 'skipped').length
+  const failedCount = translationResults.filter(({ outcome }) => outcome === 'failed').length
   const activeEditor = isOwner ? editingTerm : null
   const listedTerms = termsError ? [] : (termsResponse?.data ?? [])
   const displayedTerms = activeEditor && !listedTerms.some((term) => term.id === activeEditor.id)
@@ -614,6 +621,74 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
             ) : (
               <>
                 <h4 className="text-2xl font-black italic uppercase tracking-tighter mb-4">Terms</h4>
+                {isOwner && (displayedTerms.length > 0 || translation.selected.length > 0) && (
+                  <div className="mb-4 space-y-2 border-b border-slate-200 pb-4 text-sm dark:border-white/10">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                      <span className="tabular-nums text-slate-600 dark:text-slate-300">
+                        {translation.selected.length} / {MAX_TRANSLATION_CARDS} selected
+                      </span>
+                      {translation.selected.length > 0 && (
+                        <>
+                          {translation.provider && (
+                            <>
+                              <label className="flex items-center gap-2">
+                                Provider
+                                <select
+                                  className="min-h-9 rounded-lg border border-slate-300 bg-transparent px-2 dark:border-white/20"
+                                  value={translation.provider}
+                                  onChange={(event) => {
+                                    const provider = translation.providers.find((option) => option === event.target.value)
+                                    if (provider) translation.setProvider(provider)
+                                  }}
+                                >
+                                  {translation.providers.map((provider) => (
+                                    <option key={provider} value={provider}>{PROVIDER_NAMES[provider]}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <span className="text-slate-600 dark:text-slate-300">{TRANSLATION_MODEL}</span>
+                            </>
+                          )}
+                          <Button
+                            size="sm"
+                            disabled={!translation.online || !translation.provider || !source.targetLanguage}
+                            onClick={() => { void translation.submit() }}
+                          >
+                            Translate
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={translation.clear}>Clear selection</Button>
+                        </>
+                      )}
+                    </div>
+                    {!!translation.selected.length && (
+                      <div className="space-y-1 text-slate-600 dark:text-slate-300">
+                        {!translation.online && <p role="status">Reconnect to translate.</p>}
+                        {translation.online && !source.targetLanguage && <p>Set a target language in Edit source.</p>}
+                        {translation.online && translation.connections.isError && (
+                          <p role="alert">
+                            Could not check connected providers.{' '}
+                            <button type="button" className="underline" onClick={() => { void translation.connections.refetch() }}>Try again</button>
+                          </p>
+                        )}
+                        {translation.online && translation.connections.isFetching && !translation.provider && <p>Checking connected providers…</p>}
+                        {translation.online && translation.connections.isSuccess && !translation.provider && <p>Connect a Groq or OpenRouter key in Settings.</p>}
+                      </div>
+                    )}
+                    {translation.pending > 0 && (
+                      <p role="status">{translation.pending === 1 ? 'Translating…' : `${translation.pending} translation requests in progress…`}</p>
+                    )}
+                    {translation.feedback && 'error' in translation.feedback && (
+                      <p role="alert" className="text-red-700 dark:text-red-300">{translation.feedback.error}</p>
+                    )}
+                    {!!translationResults.length && (
+                      <p role="status">
+                        {translatedCount} translated
+                        {skippedCount > 0 && `, ${skippedCount} skipped (already translated or changed)`}
+                        {failedCount > 0 && `, ${failedCount} without a usable result`}.
+                      </p>
+                    )}
+                  </div>
+                )}
                 {termsError && (
                   <RequestState isError title="Could not load terms" action="Try again" onAction={() => { void refetchTerms() }} isLoading={isFetchingTerms} />
                 )}
@@ -626,6 +701,7 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
                 <div className="space-y-3">
                   {displayedTerms.map((term) => {
                     const { contentVersion } = term
+                    const selectedCard = translation.selected.find(({ id }) => id === term.id)
                     return (
                       <div key={term.id} className="border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3">
                         {activeEditor?.id === term.id ? (
@@ -641,7 +717,21 @@ const SourcePage = ({ sourceId, viewerId }: { sourceId: number; viewerId: number
                         ) : (
                           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
                             <div className="min-w-0 flex-1">
-                              <p className="font-semibold text-base text-slate-900 dark:text-white [overflow-wrap:anywhere]">{term.phrase || term.meaning}</p>
+                              <div className="flex items-start gap-2">
+                                {isOwner && term.phrase && contentVersion !== undefined && (
+                                  <label className="-my-1 -ml-1 grid size-8 shrink-0 place-items-center">
+                                    <input
+                                      type="checkbox"
+                                      className="size-4"
+                                      aria-label={`Select for translation: ${term.phrase}`}
+                                      checked={selectedCard?.phrase === term.phrase}
+                                      disabled={!selectedCard && translation.selected.length >= MAX_TRANSLATION_CARDS}
+                                      onChange={() => translation.toggle({ id: term.id, phrase: term.phrase })}
+                                    />
+                                  </label>
+                                )}
+                                <p className="font-semibold text-base text-slate-900 dark:text-white [overflow-wrap:anywhere]">{term.phrase || term.meaning}</p>
+                              </div>
                               {term.phrase && term.meaning && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 [overflow-wrap:anywhere]">{term.meaning}</p>}
                               {isOwner && term.automaticTranslation && <AutomaticTranslationLabel />}
                               <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">

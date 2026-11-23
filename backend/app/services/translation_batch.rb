@@ -3,8 +3,8 @@
 class TranslationBatch
   Snapshot = Data.define(:source_id, :user_id, :target_language, :target_language_revision, :cards)
   Card = Data.define(:id, :phrase, :content_version, :created_at) do
-    def self.capture(term)
-      return unless eligible?(term)
+    def self.capture(term, include_translated:)
+      return unless term.phrase.present? && (include_translated || eligible?(term))
 
       new(term.id, term.phrase.dup.freeze, term.content_version, term.created_at)
     end
@@ -14,15 +14,20 @@ class TranslationBatch
     end
 
     def current?(term)
-      self.class.eligible?(term) && term.phrase == phrase && term.content_version == content_version &&
-        term.created_at == created_at
+      self.class.eligible?(term) && same_phrase?(term) && term.content_version == content_version
+    end
+
+    def same_phrase?(term)
+      term && term.phrase == phrase && term.created_at == created_at
     end
   end
 
   # NOTE: Pass the source from the owner's association and the selected saved card IDs.
-  def self.capture(source:, term_ids:)
+  def self.capture(source:, term_ids:, include_translated: false)
     source.with_learning_lock do
-      cards = source.terms.in_order_of(:id, term_ids.uniq).filter_map { |term| Card.capture(term) }
+      cards = source.terms.in_order_of(:id, term_ids.uniq).filter_map do |term|
+        Card.capture(term, include_translated: include_translated)
+      end
       Snapshot.new(source.id, source.user_id, source.target_language&.dup&.freeze,
                    source.target_language_revision, cards.freeze)
     end
@@ -38,20 +43,44 @@ class TranslationBatch
   def call
     raise ArgumentError, 'Translate outside a database transaction' if Source.current_transaction.open?
 
-    outcomes = @snapshot.cards.to_h { |card| [card.id, :skipped] }
-    return outcomes if outcomes.empty?
+    target, phrases = current_phrases
+    return default_outcomes if phrases.empty?
 
-    language, pending = with_current_source do
+    sent_ids = phrases.keys
+    apply(yield(target, phrases), card_ids: sent_ids)
+  end
+
+  def current_phrases(include_translated: false)
+    return [nil, {}] if @snapshot.cards.empty?
+
+    with_current_source do
       target = @source.target_language_for_translation
-      [target, current_cards(@snapshot.cards).map(&:first)] if target
-    end
-    return outcomes unless pending&.any?
+      if target
+        cards = current_cards(@snapshot.cards, include_translated: include_translated)
+        [target, cards.to_h { |card, _term| [card.id, card.phrase] }]
+      end
+    end || [nil, {}]
+  end
 
-    translations = yield(language, pending.to_h { |card| [card.id, card.phrase] })
-    apply(pending, translations, outcomes) || outcomes
+  def apply(translations, card_ids:)
+    outcomes = default_outcomes
+    translations = {} unless translations.is_a?(Hash)
+    pending = @snapshot.cards.select { |card| card_ids.include?(card.id) }
+
+    with_current_source do
+      current_cards(pending, lock: true).each do |snapshot, term|
+        meaning = normalized_meaning(translations.fetch(snapshot.id, nil))
+        outcomes[snapshot.id] = meaning && term.update(meaning: meaning, automatic_translation: true) ? :applied : :failed
+      end
+    end
+    outcomes
   end
 
   private
+
+  def default_outcomes
+    @snapshot.cards.to_h { |card| [card.id, :skipped] }
+  end
 
   def with_current_source
     return unless @source.id == @snapshot.source_id && @source.user_id == @snapshot.user_id
@@ -69,25 +98,14 @@ class TranslationBatch
     raise if locked
   end
 
-  def current_cards(snapshots, lock: false)
+  def current_cards(snapshots, lock: false, include_translated: false)
     scope = @source.terms.where(id: snapshots.map(&:id)).order(:id)
     scope = scope.lock if lock
     cards = scope.index_by(&:id)
     snapshots.filter_map do |snapshot|
       term = cards[snapshot.id]
-      [snapshot, term] if snapshot.current?(term)
-    end
-  end
-
-  def apply(pending, translations, outcomes)
-    translations = {} unless translations.is_a?(Hash)
-
-    with_current_source do
-      current_cards(pending, lock: true).each do |snapshot, term|
-        meaning = normalized_meaning(translations.fetch(snapshot.id, nil))
-        outcomes[snapshot.id] = meaning && term.update(meaning: meaning, automatic_translation: true) ? :applied : :failed
-      end
-      outcomes
+      matching = include_translated ? snapshot.same_phrase?(term) : snapshot.current?(term)
+      [snapshot, term] if matching
     end
   end
 

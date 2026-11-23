@@ -27,6 +27,7 @@ const reader = { id: 2, username: 'reader' }
 const sourcePath = '/sources/10'
 const publicSourcesPath = '/api/v1/sources/public'
 const sourceTermsPath = `/api/v1${sourcePath}/terms`
+const sourceTranslatePath = `/api/v1${sourcePath}/translate`
 const recallPath = (termId: number) => `${sourceTermsPath}/${termId}/recall`
 const duplicatesPath = `/api/v1${sourcePath}/duplicates`
 const textImportsPath = '/api/v1/text_imports'
@@ -210,6 +211,9 @@ beforeEach(() => {
     const isOwner = currentUser.id === source.userId
     switch (url) {
       case '/api/v1/current_user': return { data: currentUser }
+      case '/api/v1/translation_provider_keys': return {
+        data: [{ provider: 'groq', connected: true }, { provider: 'openrouter', connected: true }],
+      }
       case '/api/v1/sources': return { data: { data: [{ ...source, termsCount: terms.length }] } }
       case publicSourcesPath: return { data: { data: source.isPublic ? [sourceSummary()] : [] } }
       case `/api/v1${sourcePath}`: {
@@ -267,6 +271,174 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.unstubAllGlobals())
+
+describe('explicit source translation', () => {
+  beforeEach(() => {
+    currentUser = author
+    source = { ...source, targetLanguage: 'uk' }
+    terms = numberedTerms(3).map((term) => ({ ...term, meaning: null }))
+  })
+
+  it('sends only the selected cards on Translate and shows the paid results before the dictionary reload completes', async () => {
+    const refetch = deferredRead()
+    const originalGet = vi.mocked(api.get).getMockImplementation()!
+    let refetching = false
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === sourceTermsPath && refetching) await refetch.promise
+      return originalGet(url, config)
+    })
+    vi.mocked(api.post).mockImplementation(async () => {
+      refetching = true
+      const [first, second, third] = terms
+      const applied = { ...first, meaning: 'переклад', automaticTranslation: true, contentVersion: first.contentVersion! + 1 }
+      terms = [applied, second, third]
+      return { data: { results: [
+        { id: first.id, outcome: 'applied', card: applied },
+        { id: second.id, outcome: 'failed', card: second },
+      ] } }
+    })
+    renderSources()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: word 1' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Select for translation: word 2' }))
+    await user.selectOptions(await screen.findByLabelText('Provider'), 'openrouter')
+    expect(screen.getByText('openai/gpt-oss-20b')).toBeTruthy()
+    expect(api.post).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Translate' }))
+
+    expect(await screen.findByText('переклад')).toBeTruthy()
+    expect(screen.getByText('1 translated, 1 without a usable result.')).toBeTruthy()
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(sourceTranslatePath, {
+      expectedUserId: author.id, provider: 'openrouter',
+      cards: [{ id: 1, phrase: 'word 1' }, { id: 2, phrase: 'word 2' }],
+    })
+    await act(async () => { refetch.release() })
+  })
+
+  it('keeps the exact selected phrase across pages and requires a new selection after a rename', async () => {
+    terms = numberedTerms(11).map((term) => ({ ...term, meaning: null }))
+    terms[0] = { ...terms[0], phrase: 'Banks' }
+    vi.mocked(api.post).mockRejectedValueOnce({
+      response: { status: 409, data: { errors: ['A selected card changed. Review the current words and select them again.'] } },
+    })
+    renderSources()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: Banks' }))
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('word 11')
+    terms[0] = { ...terms[0], phrase: 'River', contentVersion: 2 }
+    await screen.findByLabelText('Provider')
+    await user.click(screen.getByRole('button', { name: 'Translate' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'A selected card changed. Review the current words and select them again.',
+    )
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(sourceTranslatePath, {
+      expectedUserId: author.id, provider: 'groq', cards: [{ id: 1, phrase: 'Banks' }],
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Previous' }))
+    const current = await screen.findByRole('checkbox', { name: 'Select for translation: River' }) as HTMLInputElement
+    expect(current.checked).toBe(false)
+    expect(api.post).toHaveBeenCalledTimes(1)
+    await user.click(current)
+    expect(screen.getByText('1 / 20 selected')).toBeTruthy()
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { results: [{ id: 1, outcome: 'failed', card: terms[0] }] } })
+    await user.click(screen.getByRole('button', { name: 'Translate' }))
+    expect(api.post).toHaveBeenNthCalledWith(2, sourceTranslatePath, {
+      expectedUserId: author.id, provider: 'groq', cards: [{ id: 1, phrase: 'River' }],
+    })
+    expect(await screen.findByText('0 translated, 1 without a usable result.')).toBeTruthy()
+  })
+
+  it('allows overlapping clicks and keeps a newer result when replies arrive out of order', async () => {
+    const earlier = deferredRead()
+    const later = deferredRead()
+    const base = terms[0]
+    vi.mocked(api.post)
+      .mockImplementationOnce(async () => {
+        await earlier.promise
+        return { data: { results: [{ id: base.id, outcome: 'applied', card: { ...base, meaning: 'Older', contentVersion: 4 } }] } }
+      })
+      .mockImplementationOnce(async () => {
+        await later.promise
+        const authoritative = { ...base, meaning: 'Current', contentVersion: 5 }
+        terms = [authoritative, ...terms.slice(1)]
+        return { data: { results: [{ id: base.id, outcome: 'skipped', card: authoritative }] } }
+      })
+    renderSources()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: word 1' }))
+    await screen.findByLabelText('Provider')
+    const translate = screen.getByRole('button', { name: 'Translate' })
+    await user.click(translate)
+    await user.click(translate)
+    expect(screen.getByText('2 translation requests in progress…')).toBeTruthy()
+    expect(api.post).toHaveBeenCalledTimes(2)
+    for (const click of [1, 2]) {
+      expect(api.post).toHaveBeenNthCalledWith(click, sourceTranslatePath, {
+        expectedUserId: author.id, provider: 'groq', cards: [{ id: 1, phrase: 'word 1' }],
+      })
+    }
+
+    await act(async () => { later.release() })
+    expect(await screen.findByText('Current')).toBeTruthy()
+    expect(screen.getByText('0 translated, 1 skipped (already translated or changed).')).toBeTruthy()
+    await act(async () => { earlier.release() })
+    expect(screen.queryByText('Older')).toBeNull()
+    expect(screen.getByText('Current')).toBeTruthy()
+    expect(screen.getByText('0 translated, 1 skipped (already translated or changed).')).toBeTruthy()
+  })
+
+  it('keeps selection after a provider error and never replays translation on reconnect', async () => {
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 429, data: { errors: ['Groq rate limit reached.'] } } })
+      .mockResolvedValueOnce({ data: { results: [{ id: 1, outcome: 'failed', card: terms[0] }] } })
+    renderSources()
+    const user = userEvent.setup()
+    const selected = await screen.findByRole('checkbox', { name: 'Select for translation: word 1' }) as HTMLInputElement
+    await user.click(selected)
+    await screen.findByLabelText('Provider')
+    const translate = screen.getByRole('button', { name: 'Translate' }) as HTMLButtonElement
+    await user.click(translate)
+    expect(await screen.findByText('Groq rate limit reached.')).toBeTruthy()
+    expect(selected.checked).toBe(true)
+
+    try {
+      act(() => onlineManager.setOnline(false))
+      expect(translate.disabled).toBe(true)
+      await user.click(translate)
+      await act(async () => { onlineManager.setOnline(true) })
+      expect(api.post).toHaveBeenCalledTimes(1)
+      expect(selected.checked).toBe(true)
+      await user.click(translate)
+      expect(api.post).toHaveBeenCalledTimes(2)
+    } finally {
+      act(() => onlineManager.setOnline(true))
+    }
+  })
+
+  it('drops late feedback after an account switch and hides translation from readers', async () => {
+    const waiting = deferredRead()
+    vi.mocked(api.post).mockImplementation(async () => {
+      await waiting.promise
+      return { data: { results: [{ id: 1, outcome: 'applied', card: { ...terms[0], meaning: 'Owner only', contentVersion: 8 } }] } }
+    })
+    const client = renderSources()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: word 1' }))
+    await screen.findByLabelText('Provider')
+    await user.click(screen.getByRole('button', { name: 'Translate' }))
+    currentUser = reader
+    await act(async () => { client.setQueryData(['user'], reader) })
+    await act(async () => { waiting.release() })
+
+    expect(await screen.findByText('word 1')).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: 'Select for translation: word 1' })).toBeNull()
+    expect(screen.queryByText('Owner only')).toBeNull()
+    expect(screen.queryByText('1 translated.')).toBeNull()
+  })
+})
 
 describe('published dictionary', () => {
   it('checks publication again when the reader returns to the catalogue', async () => {

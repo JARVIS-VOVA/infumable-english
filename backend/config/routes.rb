@@ -35,6 +35,7 @@ Rails.application.routes.draw do
         end
         member do
           get :terms
+          post :translate, to: 'source_translations#create'
           post :practice, to: 'recall#practice'
           post 'terms/:term_id/recall', to: 'recall#answer'
           post :reset_progress, to: 'recall#reset'

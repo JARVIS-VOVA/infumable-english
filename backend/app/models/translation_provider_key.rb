@@ -14,6 +14,13 @@ class TranslationProviderKey < ApplicationRecord
   validates :provider, inclusion: { in: TranslationProviderKeyVerification::ENDPOINTS.keys }
   validates :api_key, format: { with: API_KEY_FORMAT }, allow_nil: true
 
+  def translation_api_key
+    value = api_key
+    value if API_KEY_FORMAT.match?(value)
+  rescue ActiveRecord::Encryption::Errors::Decryption
+    nil
+  end
+
   private
 
   def attribute_names_for_serialization

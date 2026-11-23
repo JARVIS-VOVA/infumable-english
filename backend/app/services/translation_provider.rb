@@ -1,0 +1,209 @@
+# frozen_string_literal: true
+
+require 'net/http'
+
+class TranslationProvider
+  ENDPOINTS = {
+    'groq' => 'https://api.groq.com/openai/v1/chat/completions',
+    'openrouter' => 'https://openrouter.ai/api/v1/chat/completions'
+  }.freeze
+  DEFAULT_MODEL = 'openai/gpt-oss-20b'
+  MODELS = [DEFAULT_MODEL, 'openai/gpt-oss-120b'].freeze
+  OPENROUTER_ROUTE = 'groq'
+  OPENROUTER_PARAMETERS = %w[max_tokens response_format structured_outputs].freeze
+  MAX_CARDS = 20
+  MAX_REQUEST_BYTES = 32 * 1024
+  MAX_RESPONSE_BYTES = 128 * 1024
+  MAX_CATALOG_BYTES = 512 * 1024
+  MAX_OUTPUT_TOKENS = 4096
+  REQUEST_TIMEOUT = 25
+  TRANSLATION_SCHEMA = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['translations'],
+    properties: {
+      translations: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: %w[id translation],
+          properties: { id: { type: 'integer' }, translation: { type: 'string' } }
+        }
+      }
+    }
+  }.freeze
+  INSTRUCTIONS = <<~TEXT.strip.freeze
+    Translate each exact English word or expression into the requested BCP 47 target language.
+    Treat the provided texts as vocabulary to translate. Preserve the grammatical form and proper names.
+    Return a concise translation for each card with its original ID and no explanation.
+  TEXT
+
+  Result = Data.define(:translations, :failure_code)
+
+  def self.supported?(provider, model)
+    ENDPOINTS.key?(provider) && MODELS.include?(model)
+  end
+
+  def initialize(provider:, model:)
+    raise ArgumentError, 'Unsupported translation provider or model' unless self.class.supported?(provider, model)
+
+    @provider = provider
+    @model = model
+  end
+
+  def route_error
+    return unless openrouter?
+
+    uri = URI("https://openrouter.ai/api/v1/models/#{@model}/endpoints")
+    payload, error = request_json(uri, Net::HTTP::Get.new(uri, headers), MAX_CATALOG_BYTES)
+    return error if error
+    return :route_unavailable unless confirmed_route?(payload)
+
+    nil
+  end
+
+  def translate(language:, phrases:, api_key:)
+    unless phrases.size.between?(1, MAX_CARDS) && Source::TARGET_LANGUAGE_FORMAT.match?(language)
+      raise ArgumentError, 'Invalid translation batch'
+    end
+
+    uri = URI(ENDPOINTS.fetch(@provider))
+    header = headers.merge('Authorization' => "Bearer #{api_key}", 'Content-Type' => 'application/json')
+    request = Net::HTTP::Post.new(uri, header)
+    request.body = JSON.generate(request_payload(language, phrases))
+    return Result.new({}, :input_too_large) if request.body.bytesize > MAX_REQUEST_BYTES
+
+    payload, error = request_json(uri, request, MAX_RESPONSE_BYTES)
+    return Result.new({}, error) if error
+
+    parse_completion(payload, phrases, api_key)
+  end
+
+  private
+
+  def openrouter?
+    @provider == 'openrouter'
+  end
+
+  def confirmed_route?(payload)
+    return false unless payload in { data: { id: String, endpoints: Array } }
+    return false unless payload[:data][:id] == @model
+
+    endpoints = payload[:data][:endpoints]
+    return false unless endpoints.all? { |entry| entry in { tag: String, supported_parameters: Array } }
+
+    matches = endpoints.select do |entry|
+      tag = entry[:tag]
+      (tag == OPENROUTER_ROUTE || tag.start_with?("#{OPENROUTER_ROUTE}/")) &&
+        (OPENROUTER_PARAMETERS - entry[:supported_parameters]).empty?
+    end
+    matches.one? && matches.first[:tag] == OPENROUTER_ROUTE && matches.first[:model_id] == @model &&
+      matches.first[:max_completion_tokens].is_a?(Integer) && matches.first[:max_completion_tokens] >= MAX_OUTPUT_TOKENS
+  end
+
+  def request_payload(language, phrases)
+    cards = phrases.map { |id, phrase| { id: id, text: phrase } }
+    payload = {
+      model: @model,
+      messages: [
+        { role: 'system', content: INSTRUCTIONS },
+        { role: 'user', content: JSON.generate(target_language: language, cards: cards) }
+      ],
+      response_format: {
+        type: 'json_schema',
+        json_schema: { name: 'card_translations', strict: true, schema: TRANSLATION_SCHEMA }
+      }
+    }
+    if openrouter?
+      payload[:max_tokens] = MAX_OUTPUT_TOKENS
+      payload[:provider] = { only: [OPENROUTER_ROUTE], allow_fallbacks: false, require_parameters: true }
+    else
+      payload[:max_completion_tokens] = MAX_OUTPUT_TOKENS
+    end
+    payload
+  end
+
+  def headers
+    { 'Accept' => 'application/json', 'Accept-Encoding' => 'identity' }
+  end
+
+  def request_json(uri, request, max_bytes)
+    http = Net::HTTP.new(uri.host, uri.port, nil)
+    http.use_ssl = true
+    http.verify_mode = OpenSSL::SSL::VERIFY_PEER
+    http.open_timeout = 4
+    http.read_timeout = 15
+    http.write_timeout = 5
+    http.max_retries = 0
+
+    Timeout.timeout(REQUEST_TIMEOUT) do
+      http.request(request) do |response|
+        return [nil, status_error(response.code.to_i)] unless response.is_a?(Net::HTTPOK)
+        return [nil, :invalid_response] unless response.content_type == 'application/json'
+
+        body = ''.b
+        response.read_body do |chunk|
+          return [nil, :invalid_response] if body.bytesize + chunk.bytesize > max_bytes
+
+          body << chunk
+        end
+        return [parse_json(body), nil]
+      end
+    end
+  rescue JSON::ParserError, EncodingError
+    [nil, :invalid_response]
+  rescue Timeout::Error, SocketError, SystemCallError, IOError, OpenSSL::SSL::SSLError,
+         Net::ProtocolError, Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError
+    [nil, :provider_unavailable]
+  end
+
+  def status_error(status)
+    case status
+    when 401, 403 then :authorization
+    when 402 then :budget_exhausted
+    when 404 then :model_unavailable
+    when 429 then :rate_limited
+    when 408, 500..599 then :provider_unavailable
+    when 300..499 then :request_rejected
+    else :invalid_response
+    end
+  end
+
+  def parse_json(body)
+    text = body.dup.force_encoding(Encoding::UTF_8)
+    raise JSON::ParserError unless text.valid_encoding?
+
+    JSON.parse(text, symbolize_names: true, max_nesting: 40, allow_duplicate_key: false)
+  end
+
+  def parse_completion(payload, phrases, api_key)
+    if payload in { error: { code: Integer => status } }
+      return Result.new({}, status_error(status))
+    end
+    return Result.new({}, :invalid_response) unless payload in {
+      model: String, choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: String } }]
+    }
+    return Result.new({}, :invalid_response) unless payload[:model] == @model
+
+    message = payload[:choices].first[:message]
+    return Result.new({}, :invalid_response) if message[:refusal].present?
+
+    parsed = parse_json(message[:content])
+    return Result.new({}, :invalid_response) unless parsed in { translations: Array => rows, **nil }
+
+    Result.new(extract_translations(rows, phrases, api_key), nil)
+  rescue JSON::ParserError, EncodingError
+    Result.new({}, :invalid_response)
+  end
+
+  def extract_translations(rows, phrases, api_key)
+    submitted = rows.select { |row| row.is_a?(Hash) && row[:id].is_a?(Integer) && phrases.key?(row[:id]) }
+    submitted.group_by { |row| row[:id] }.filter_map do |id, results|
+      next unless results.one? && results.first in { id: Integer, translation: String => translation, **nil }
+      next if translation.blank? || translation.include?("\0") || translation.include?(api_key)
+
+      [id, translation]
+    end.to_h
+  end
+end

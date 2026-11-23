@@ -15,11 +15,12 @@ export const translationProviderKeysQuery = (userId: number) => ({
   exact: true,
 })
 
-export const useTranslationProviderKeys = (userId: number) => useQuery({
+export const useTranslationProviderKeys = (userId: number, enabled = true) => useQuery({
   queryKey: translationProviderKeysQuery(userId).queryKey,
   queryFn: ({ signal }) => api.get<TranslationProviderConnection[]>(path, {
     params: { expectedUserId: userId }, signal,
   }).then((response) => response.data),
+  enabled,
   retry: false,
 })
 
