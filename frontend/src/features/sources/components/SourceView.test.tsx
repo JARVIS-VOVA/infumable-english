@@ -2284,22 +2284,29 @@ describe('published dictionary', () => {
       })
       .mockResolvedValueOnce({ data: {
         id: 'retry-preview',
-        words: [{ key: "don't", phrase: "Don't", existing: true, addedOccurrences: 2, totalOccurrences: 4 }],
+        words: [
+          { key: 'king', phrase: 'King', existing: false, addedOccurrences: 3, totalOccurrences: 3 },
+          { key: "don't", phrase: "Don't", existing: true, addedOccurrences: 2, totalOccurrences: 4 },
+        ],
       } })
+      .mockResolvedValueOnce({ data: source })
     renderSources()
     const user = userEvent.setup()
 
     await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
-    await user.type(screen.getByLabelText('Text to analyze'), `Don’t don't ${unsupportedWord}`)
+    await user.type(screen.getByLabelText('Text to analyze'), `King king KING Don’t don't ${unsupportedWord}`)
     await user.click(screen.getByRole('button', { name: 'Preview import' }))
 
     const localWord = await screen.findByRole('row', { name: /don't/ })
     expect(within(localWord).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(["don't", '2', '—'])
+    const localKing = screen.getByRole('row', { name: /king/ })
+    expect(within(localKing).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['king', '3', '—'])
     expect(screen.getByRole('row', { name: new RegExp(unsupportedWord) })).toBeTruthy()
     expect(screen.getByText('Checking the Source for existing words…')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Save import' })).toBeNull()
     expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
-      sourceId: source.id, frequencies: [{ key: "don't", occurrences: 2 }, { key: unsupportedWord, occurrences: 1 }],
+      sourceId: source.id,
+      frequencies: [{ key: 'king', occurrences: 3 }, { key: "don't", occurrences: 2 }, { key: unsupportedWord, occurrences: 1 }],
     })
 
     await act(async () => { request.release() })
@@ -2307,9 +2314,16 @@ describe('published dictionary', () => {
     await user.click(screen.getByRole('button', { name: 'Retry preview' }))
     const serverWord = await screen.findByRole('row', { name: /Don't.*In dictionary/ })
     expect(within(serverWord).getAllByRole('cell').slice(1).map((cell) => cell.textContent)).toEqual(['2', '4'])
+    const serverKing = screen.getByRole('row', { name: /King/ })
+    expect(within(serverKing).getAllByRole('cell').slice(1).map((cell) => cell.textContent)).toEqual(['3', '3'])
+    expect(within(serverKing).getByRole('button', { name: 'Remove King from preview' })).toBeTruthy()
     expect(screen.queryByRole('row', { name: new RegExp(unsupportedWord) })).toBeNull()
     expect(screen.getByText(/1 word form was skipped/)).toBeTruthy()
     expect(vi.mocked(api.post).mock.calls[0]).toEqual(vi.mocked(api.post).mock.calls[1])
+
+    await user.click(screen.getByRole('button', { name: 'Save import' }))
+    await screen.findByRole('button', { name: 'Preview import' })
+    expect(api.post).toHaveBeenLastCalledWith(`${textImportsPath}/retry-preview/confirm`, { selectedKeys: ['king'] })
   })
 
   it('lets the user edit local input after a failed preview request', async () => {

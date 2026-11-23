@@ -160,6 +160,69 @@ RSpec.describe 'Source translations', type: :request do
     end
   end
 
+  it 'keeps exact manual forms and shared import frequencies through AI and manual translation', :aggregate_failures do
+    sign_in_account(owner)
+    connect('groq')
+    translations = {
+      'dON’T' => { generated: 'Não faça', manual: 'Não faça isso' },
+      'tAKe Off!' => { generated: 'Decole!', manual: 'Levante voo!' }
+    }
+    manual_ids = translations.keys.map do |phrase|
+      post '/api/v1/terms', params: { term: { source_id: source.id, phrase: } }, as: :json
+      expect(response).to have_http_status(:created)
+      json_response.sole.fetch(:id)
+    end
+
+    frequencies = [{ key: 'king', occurrences: 3 }, { key: "don't", occurrences: 2 }]
+    post '/api/v1/text_imports', params: { source_id: source.id, frequencies: }, as: :json
+    expect(response).to have_http_status(:ok)
+    draft = json_response
+    expect(draft.fetch(:words).pluck(:key, :phrase, :existing, :added_occurrences, :total_occurrences)).to contain_exactly(
+      ['king', 'King', false, 3, 3], ["don't", "Don't", true, 2, 2]
+    )
+    post "/api/v1/text_imports/#{draft.fetch(:id)}/confirm",
+         params: { selected_keys: ['king'] }, as: :json
+    expect(response).to have_http_status(:ok)
+
+    terms_path = "/api/v1/sources/#{source.id}/terms"
+    get terms_path
+    expect(response).to have_http_status(:ok)
+    cards = json_response.fetch(:data)
+    expect(cards.pluck(:phrase, :observed_frequency, :meaning)).to contain_exactly(
+      ['King', 3, nil], ['dON’T', 2, nil], ['tAKe Off!', nil, nil]
+    )
+    selection = cards.index_by { |card| card.fetch(:id) }.values_at(*manual_ids).map { |card| card.slice(:id, :phrase) }
+    expect(http).not_to have_received(:request)
+    allow(http).to receive(:request) do |request, &receive|
+      expect(prompt(request)).to eq(target_language: 'pt-br',
+                                    cards: [{ id: manual_ids.first, text: 'dON’T' },
+                                            { id: manual_ids.last, text: 'tAKe Off!' }])
+      receive.call(completion(manual_ids.zip(translations.values.pluck(:generated))))
+    end
+
+    translate(cards: selection)
+    expect(response).to have_http_status(:ok)
+    results = json_response.fetch(:results).index_by { |result| result.fetch(:id) }
+    selection.each do |entry|
+      id, phrase = entry.values_at(:id, :phrase)
+      result = results.fetch(id)
+      translation = translations.fetch(phrase)
+      expect(result).to include(outcome: 'applied', card: a_hash_including(
+        phrase:, meaning: translation.fetch(:generated), automatic_translation: true
+      ))
+      patch "/api/v1/terms/#{id}", params: {
+        term: { meaning: translation.fetch(:manual) }, expected_content_version: result.fetch(:card).fetch(:content_version)
+      }, as: :json
+      expect(response).to have_http_status(:accepted)
+    end
+
+    get terms_path
+    expect(json_response.fetch(:data).pluck(:phrase, :observed_frequency, :meaning, :automatic_translation)).to contain_exactly(
+      ['King', 3, nil, false], ['dON’T', 2, 'Não faça isso', false], ['tAKe Off!', nil, 'Levante voo!', false]
+    )
+    expect(http).to have_received(:request).once
+  end
+
   it 'sends a separate generation POST when an overlapping click has already saved the term', :aggregate_failures do
     sign_in_account(owner)
     other_click = open_session
