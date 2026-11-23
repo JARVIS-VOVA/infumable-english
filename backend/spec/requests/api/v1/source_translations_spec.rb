@@ -3,7 +3,6 @@
 RSpec.describe 'Source translations', type: :request do
   let(:owner) { create(:user) }
   let(:source) { owner.sources.create!(title: 'Vocabulary', target_language: 'pt-BR', is_public: true) }
-  let(:path) { "/api/v1/sources/#{source.id}/translate" }
   let(:http) { instance_double(Net::HTTP).as_null_object }
   let(:secret) { 'stored-provider-key-secret' }
 
@@ -92,6 +91,73 @@ RSpec.describe 'Source translations', type: :request do
     ])
     expect(untouched.reload.meaning).to be_nil
     expect(http).to have_received(:request).once
+  end
+
+  it 'uses the saved language and exact English forms for each source while preserving manual translations',
+     :aggregate_failures do
+    sign_in_account(owner)
+    polish_source = owner.sources.create!(title: 'Polish vocabulary')
+    dictionaries = {
+      source => { language: 'uk', manual: 'береги', generated: 'Вони пішли, чи не так?' },
+      polish_source => { language: 'pl', manual: 'brzegi', generated: 'Poszli, prawda?' }
+    }
+    expression = "They Went, Didn't They?"
+    selections = dictionaries.to_h do |dictionary, translations|
+      dictionary_path = "/api/v1/sources/#{dictionary.id}"
+      manual = dictionary.terms.create!(phrase: 'BANKS')
+      untranslated = dictionary.terms.create!(phrase: expression)
+
+      patch dictionary_path, params: { source: { target_language: translations.fetch(:language) } }, as: :json
+      expect(response).to have_http_status(:accepted)
+
+      patch "/api/v1/terms/#{manual.id}", params: {
+        term: { phrase: 'BANKS', meaning: translations.fetch(:manual) }, expected_content_version: manual.content_version
+      }, as: :json
+      expect(response).to have_http_status(:accepted)
+      expect(json_response).to include(meaning: translations.fetch(:manual), automatic_translation: false)
+
+      get "#{dictionary_path}/terms"
+      expect(response).to have_http_status(:ok)
+      cards = json_response.fetch(:data).index_by { |card| card.fetch(:id) }
+      [dictionary, cards.values_at(manual.id, untranslated.id).map { |card| card.slice(:id, :phrase) }]
+    end
+    expect(http).not_to have_received(:request)
+
+    connect('groq')
+    translations_by_language = dictionaries.values.index_by { |translations| translations.fetch(:language) }
+    prompts = []
+    allow(http).to receive(:request) do |request, &receive|
+      payload = prompt(request)
+      prompts << payload
+      manual_id, generated_id = payload.fetch(:cards).pluck(:id)
+      generated = translations_by_language.fetch(payload.fetch(:target_language)).fetch(:generated)
+      receive.call(completion([[manual_id, 'Unrequested replacement'], [generated_id, generated]]))
+    end
+
+    dictionaries.each do |dictionary, translations|
+      selection = selections.fetch(dictionary)
+      manual_id, generated_id = selection.pluck(:id)
+      language = translations.fetch(:language)
+      translate(cards: selection, source_id: dictionary.id)
+
+      expect(response).to have_http_status(:ok)
+      expect(prompts.last).to eq(target_language: language,
+                                 cards: [{ id: manual_id, text: 'BANKS' }, { id: generated_id, text: expression }])
+      expect(json_response.fetch(:results)).to match([
+        a_hash_including(id: manual_id, outcome: 'skipped', card: a_hash_including(meaning: translations.fetch(:manual))),
+        a_hash_including(id: generated_id, outcome: 'applied',
+                         card: a_hash_including(meaning: translations.fetch(:generated), automatic_translation: true))
+      ])
+    end
+    expect(prompts.size).to eq(2)
+
+    dictionaries.each do |dictionary, translations|
+      manual_id, generated_id = selections.fetch(dictionary).pluck(:id)
+      expect(Term.find(manual_id)).to have_attributes(meaning: translations.fetch(:manual), automatic_translation: false)
+      expect(Term.find(generated_id))
+        .to have_attributes(meaning: translations.fetch(:generated), automatic_translation: true)
+      expect(dictionary.reload.target_language).to eq(translations.fetch(:language))
+    end
   end
 
   it 'sends a separate generation POST when an overlapping click has already saved the term', :aggregate_failures do
@@ -279,12 +345,13 @@ RSpec.describe 'Source translations', type: :request do
     owner.translation_provider_keys.create!(provider: provider, api_key: secret)
   end
 
-  def translate(ids = [], cards: nil, provider: 'groq', account: owner, session: self)
+  def translate(ids = [], cards: nil, provider: 'groq', account: owner, session: self, source_id: source.id)
     cards ||= begin
       phrases = Term.where(id: ids.grep(Integer)).pluck(:id, :phrase).to_h
       ids.map { |id| { id: id, phrase: phrases[id].presence || 'Unavailable' } }
     end
-    session.post path, params: { cards: cards, expected_user_id: account.id, provider: provider }, as: :json
+    session.post "/api/v1/sources/#{source_id}/translate",
+                 params: { cards: cards, expected_user_id: account.id, provider: provider }, as: :json
   end
 
   def prompt(request)
