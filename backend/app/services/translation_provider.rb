@@ -55,12 +55,16 @@ class TranslationProvider
   def route_error
     return unless openrouter?
 
-    uri = URI("https://openrouter.ai/api/v1/models/#{@model}/endpoints")
-    payload, error = request_json(uri, Net::HTTP::Get.new(uri, headers), MAX_CATALOG_BYTES)
-    return error if error
-    return :route_unavailable unless confirmed_route?(payload)
+    openrouter_endpoint.last
+  end
 
-    nil
+  def openrouter_endpoint(timeout: REQUEST_TIMEOUT)
+    uri = URI("https://openrouter.ai/api/v1/models/#{@model}/endpoints")
+    payload, error = request_json(uri, Net::HTTP::Get.new(uri, headers), MAX_CATALOG_BYTES, timeout: timeout)
+    return [nil, error] if error
+
+    endpoint = confirmed_endpoint(payload)
+    endpoint ? [endpoint, nil] : [nil, :route_unavailable]
   end
 
   def translate(language:, phrases:, api_key:)
@@ -78,28 +82,6 @@ class TranslationProvider
     return Result.new({}, error) if error
 
     parse_completion(payload, phrases, api_key)
-  end
-
-  private
-
-  def openrouter?
-    @provider == 'openrouter'
-  end
-
-  def confirmed_route?(payload)
-    return false unless payload in { data: { id: String, endpoints: Array } }
-    return false unless payload[:data][:id] == @model
-
-    endpoints = payload[:data][:endpoints]
-    return false unless endpoints.all? { |entry| entry in { tag: String, supported_parameters: Array } }
-
-    matches = endpoints.select do |entry|
-      tag = entry[:tag]
-      (tag == OPENROUTER_ROUTE || tag.start_with?("#{OPENROUTER_ROUTE}/")) &&
-        (OPENROUTER_PARAMETERS - entry[:supported_parameters]).empty?
-    end
-    matches.one? && matches.first[:tag] == OPENROUTER_ROUTE && matches.first[:model_id] == @model &&
-      matches.first[:max_completion_tokens].is_a?(Integer) && matches.first[:max_completion_tokens] >= MAX_OUTPUT_TOKENS
   end
 
   def request_payload(language, phrases)
@@ -124,11 +106,36 @@ class TranslationProvider
     payload
   end
 
+  private
+
+  def openrouter?
+    @provider == 'openrouter'
+  end
+
+  def confirmed_endpoint(payload)
+    return unless payload in { data: { id: String, endpoints: Array } }
+    return unless payload[:data][:id] == @model
+
+    endpoints = payload[:data][:endpoints]
+    return unless endpoints.all? { |entry| entry in { tag: String, supported_parameters: Array } }
+
+    matches = endpoints.select do |entry|
+      tag = entry[:tag]
+      (tag == OPENROUTER_ROUTE || tag.start_with?("#{OPENROUTER_ROUTE}/")) &&
+        (OPENROUTER_PARAMETERS - entry[:supported_parameters]).empty?
+    end
+    endpoint = matches.first
+    return unless matches.one? && endpoint[:tag] == OPENROUTER_ROUTE && endpoint[:model_id] == @model
+    return unless endpoint[:max_completion_tokens].is_a?(Integer) && endpoint[:max_completion_tokens] >= MAX_OUTPUT_TOKENS
+
+    endpoint
+  end
+
   def headers
     { 'Accept' => 'application/json', 'Accept-Encoding' => 'identity' }
   end
 
-  def request_json(uri, request, max_bytes)
+  def request_json(uri, request, max_bytes, timeout: REQUEST_TIMEOUT)
     http = Net::HTTP.new(uri.host, uri.port, nil)
     http.use_ssl = true
     http.verify_mode = OpenSSL::SSL::VERIFY_PEER
@@ -137,7 +144,7 @@ class TranslationProvider
     http.write_timeout = 5
     http.max_retries = 0
 
-    Timeout.timeout(REQUEST_TIMEOUT) do
+    Timeout.timeout(timeout) do
       http.request(request) do |response|
         return [nil, status_error(response.code.to_i)] unless response.is_a?(Net::HTTPOK)
         return [nil, :invalid_response] unless response.content_type == 'application/json'

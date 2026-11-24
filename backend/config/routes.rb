@@ -36,6 +36,7 @@ Rails.application.routes.draw do
         member do
           get :terms
           post :translate, to: 'source_translations#create'
+          get :translation_cost_estimate, to: 'source_translations#estimate'
           post :practice, to: 'recall#practice'
           post 'terms/:term_id/recall', to: 'recall#answer'
           post :reset_progress, to: 'recall#reset'

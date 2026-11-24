@@ -2,12 +2,9 @@
 
 class Api::V1::SourceTranslationsController < ApplicationController
   prepend_before_action :disable_caching_and_session_cookie
+  before_action :verify_account
 
   def create
-    unless params[:expected_user_id].to_s == current_user.id.to_s
-      return render_error('The signed-in account changed. Reload the page to continue.', :conflict)
-    end
-
     source = current_user.sources.find(params[:id])
     provider = params[:provider]
     unless TranslationProvider.supported?(provider, TranslationProvider::DEFAULT_MODEL)
@@ -26,7 +23,51 @@ class Api::V1::SourceTranslationsController < ApplicationController
     render_error(e.message, e.status)
   end
 
+  def estimate
+    source = current_user.sources.find(params[:id])
+    provider = params[:provider]
+    model = TranslationProvider::DEFAULT_MODEL
+    return render_error('Choose Groq or OpenRouter.') unless TranslationProvider.supported?(provider, model)
+
+    term_ids = estimate_term_ids
+    return render_error('Choose saved cards to estimate translation cost.') unless term_ids
+
+    route = TranslationProvider::OPENROUTER_ROUTE if provider == 'openrouter'
+    estimate = selection_estimate(source, provider, model, term_ids)
+    refreshing = estimate == TranslationCostEstimate::REFRESH_IN_PROGRESS
+    render json: { model: model, route: route, estimate: refreshing ? nil : estimate },
+           status: refreshing ? :accepted : :ok
+  end
+
   private
+
+  def verify_account
+    return if params[:expected_user_id].to_s == current_user.id.to_s
+
+    render_error('The signed-in account changed. Reload the page to continue.', :conflict)
+  end
+
+  def estimate_term_ids
+    ids = params[:term_ids]
+    return unless ids.is_a?(Array) && ids.size.between?(1, TranslationProvider::MAX_CARDS) && ids.uniq.size == ids.size
+    return unless ids.all? { |id| id.is_a?(String) && /\A[1-9][0-9]{0,18}\z/.match?(id) }
+
+    ids.map(&:to_i)
+  end
+
+  def selection_estimate(source, provider, model, term_ids)
+    language = source.target_language_for_translation
+    return unless language && current_user.translation_provider_keys.connected.exists?(provider: provider)
+
+    saved = source.terms.where(id: term_ids).pluck(:id, :phrase).to_h
+    return unless saved.size == term_ids.size && saved.values.all?(&:present?)
+
+    phrases = term_ids.index_with { |id| saved.fetch(id) }
+    estimate = TranslationCostEstimate.new(provider: provider, model: model).call(language: language, phrases: phrases)
+    return estimate if estimate == TranslationCostEstimate::REFRESH_IN_PROGRESS
+
+    estimate&.merge(target_language: language, cards: phrases.map { |id, phrase| { id: id, phrase: phrase } })
+  end
 
   def selected_cards
     return unless request.content_mime_type == Mime[:json]

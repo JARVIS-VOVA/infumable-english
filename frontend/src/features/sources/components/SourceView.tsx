@@ -30,6 +30,7 @@ import { TermProgress } from 'src/features/terms/components/TermProgress'
 import { useDictionaryLearning } from './useDictionaryLearning'
 import { PROVIDER_NAMES, useSourceTranslation } from './useSourceTranslation'
 import { MAX_TRANSLATION_CARDS, TRANSLATION_MODEL } from '../api/translateSourceSelection'
+import { formatTranslationCost, useTranslationCostEstimate } from '../api/translationCostEstimate'
 
 type TermsTab = 'unlearned' | 'learnt' | 'duplicates'
 type SourceSettings = { title: string; targetLanguage: string; isPublic: boolean; pushEnabled: boolean }
@@ -92,6 +93,14 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
   const focusedTerm = focusedRead.isFetchedAfterMount && !cardUnavailable ? focusedRead.data?.card : undefined
   const isRefreshingTerms = showFocusedTerm ? focusedRead.isFetching && !!focusedTerm : isFetchingTerms && !!termsResponse
   const translation = useSourceTranslation(sourceId, viewerId, isOwner && canReadSource && (!showFocusedTerm || !!focusedTerm))
+  const translationCost = useTranslationCostEstimate({
+    sourceId,
+    viewerId,
+    provider: translation.provider,
+    targetLanguage: source?.targetLanguage,
+    cards: translation.selected,
+    enabled: isOwner && canReadSource && !showDuplicates && !cardUnavailable && translation.online,
+  })
   const translationResults = translation.feedback && 'results' in translation.feedback ? translation.feedback.results : []
   const translatedCount = translationResults.filter(({ outcome }) => outcome === 'applied').length
   const skippedCount = translationResults.filter(({ outcome }) => outcome === 'skipped').length
@@ -676,7 +685,10 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                                   ))}
                                 </select>
                               </label>
-                              <span className="text-slate-600 dark:text-slate-300">{TRANSLATION_MODEL}</span>
+                              <span className="text-slate-600 dark:text-slate-300">{translationCost.model ?? TRANSLATION_MODEL}</span>
+                              {translationCost.route && (
+                                <span className="text-slate-600 dark:text-slate-300">Route {translationCost.route}</span>
+                              )}
                             </>
                           )}
                           <Button
@@ -692,6 +704,16 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                     </div>
                     {!!translation.selected.length && (
                       <div className="space-y-1 text-slate-600 dark:text-slate-300">
+                        <p role="status">
+                          {translationCost.estimate ? (
+                            <>
+                              <strong>Estimated cost {formatTranslationCost(translationCost.estimate)}</strong>
+                              <span className="block text-xs">
+                                Based on published rates, from estimated translation text to the output limit including reasoning.
+                              </span>
+                            </>
+                          ) : translationCost.pending ? 'Estimating translation cost…' : 'Translation cost estimate unavailable.'}
+                        </p>
                         {!translation.online && <p role="status">Reconnect to translate.</p>}
                         {translation.online && !source.targetLanguage && <p>Set a target language in Edit source.</p>}
                         {translation.online && translation.connections.isError && (
