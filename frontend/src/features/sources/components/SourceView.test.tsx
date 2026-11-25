@@ -357,6 +357,113 @@ describe('opening a practice card in its source dictionary', () => {
     await act(async () => { dictionaryReload.release() })
   })
 
+  it.each([
+    { current: 0, scenario: 'refreshes the current card' },
+    { current: 1, scenario: 'keeps the draft open on another card' },
+  ])('$scenario when translation finishes after returning to practice', async ({ current }) => {
+    const untranslated = numberedTerms(2).map((term) => ({ ...term, meaning: null, learningScore: 2, learningThreshold: 3 }))
+    terms = untranslated
+    const translated = untranslated[0]
+    const currentCard = untranslated[current]
+    const practicePath = `/api/v1${sourcePath}/practice`
+    const resumeSnapshot = 'before-translation'
+    const updatedSnapshot = 'after-translation'
+    const response = deferredRead()
+    vi.mocked(api.post).mockImplementation(async (url, body) => {
+      if (url === sourceTranslatePath) {
+        await response.promise
+        const receipt = { ...translated, meaning: 'API translation', contentVersion: translated.contentVersion + 1 }
+        terms[0] = { ...receipt, meaning: 'Current server definition', contentVersion: receipt.contentVersion + 1, learningScore: 0 }
+        return { data: { results: [{ id: receipt.id, outcome: 'applied', card: receipt }] } }
+      }
+      if (url === practicePath) {
+        const snapshot = terms[current].contentVersion === currentCard.contentVersion ? resumeSnapshot : updatedSnapshot
+        return { data: { card: terms[current], snapshot, learningEpoch: 0, progress: { unlearntCount: 2 } } }
+      }
+      if (url === recallPath(currentCard.id)) {
+        expect(body).toEqual({ snapshot: updatedSnapshot, answer: 'remember' })
+        return { data: { card: terms[current] } }
+      }
+      throw new Error(`Unexpected request to ${url}`)
+    })
+    const actions = userEvent.setup()
+    renderSources(`${sourcePath}?term_id=${translated.id}`)
+
+    await actions.click(await screen.findByRole('checkbox', { name: `Select for translation: ${translated.phrase}` }))
+    await screen.findByLabelText('Provider')
+    await actions.click(screen.getByRole('button', { name: 'Translate' }))
+    await actions.click(screen.getByRole('button', { name: 'Practice' }))
+    await screen.findByRole('heading', { name: currentCard.phrase })
+    expect(screen.getByText('Score 2 / 3')).toBeTruthy()
+
+    if (current !== 0) {
+      await actions.click(screen.getByRole('button', { name: 'Add definition' }))
+      await actions.type(screen.getByRole('textbox', { name: 'Definition' }), 'My ongoing draft')
+    }
+    await act(async () => { response.release() })
+
+    if (current !== 0) {
+      expect(api.post).toHaveBeenCalledTimes(2)
+      expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Definition' }).value).toBe('My ongoing draft')
+      expect(screen.getByText('Score 2 / 3')).toBeTruthy()
+      return
+    }
+
+    await actions.click(await screen.findByRole('button', { name: 'Reveal definition' }))
+    expect(screen.getByText('Current server definition').closest('[hidden]')).toBeNull()
+    expect(screen.queryByText('API translation')).toBeNull()
+    expect(screen.getByText('Score 0 / 3')).toBeTruthy()
+    expect(api.post).toHaveBeenCalledTimes(3)
+    expect(api.post).toHaveBeenLastCalledWith(practicePath, { previousSnapshot: resumeSnapshot }, { signal: expect.any(AbortSignal) })
+    await actions.click(screen.getByRole('button', { name: 'Remember' }))
+    expect(api.post).toHaveBeenCalledWith(recallPath(currentCard.id), { snapshot: updatedSnapshot, answer: 'remember' })
+  })
+
+  it('resumes the translated card as a preview when translation finishes in the dictionary', async () => {
+    const [first, next] = numberedTerms(2)
+    const blank = { ...first, meaning: null, learnt: true, learningScore: 3, learningThreshold: 3 }
+    const translated = {
+      ...blank, meaning: 'Translated before returning', automaticTranslation: true, learnt: false,
+      learningScore: 0, contentVersion: blank.contentVersion + 1,
+    }
+    terms = [blank, next]
+    const practicePath = `/api/v1${sourcePath}/practice`
+    const previousSnapshot = 'unanswered-learnt-card'
+    vi.mocked(api.post).mockImplementation(async (url, body) => {
+      if (url === sourceTranslatePath) {
+        terms[0] = translated
+        return { data: { results: [{ id: translated.id, outcome: 'applied', card: translated }] } }
+      }
+      if (url === practicePath) {
+        const resumed = (body as { previousSnapshot?: string }).previousSnapshot === previousSnapshot
+        const stillBlank = terms[0] === blank
+        const card = stillBlank ? blank : resumed ? translated : next
+        const snapshot = stillBlank ? previousSnapshot : resumed ? null : 'next-eligible-card'
+        return { data: { card, snapshot, learningEpoch: 0, progress: { unlearntCount: 21 } } }
+      }
+      throw new Error(`Unexpected request to ${url}`)
+    })
+    const actions = userEvent.setup()
+    renderSources(`${sourcePath}/practice`)
+
+    await actions.click(await screen.findByRole('link', { name: 'Open in dictionary' }))
+    await actions.click(await screen.findByRole('checkbox', { name: `Select for translation: ${blank.phrase}` }))
+    await screen.findByLabelText('Provider')
+    await actions.click(screen.getByRole('button', { name: 'Translate' }))
+    expect(await screen.findByText('1 translated.')).toBeTruthy()
+    expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([practicePath, sourceTranslatePath])
+
+    await actions.click(screen.getByRole('button', { name: 'Practice' }))
+    expect(await screen.findByText(translated.meaning)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
+    expect(api.post).toHaveBeenLastCalledWith(practicePath, { previousSnapshot }, { signal: expect.any(AbortSignal) })
+
+    await actions.click(screen.getByRole('button', { name: 'Continue practice' }))
+    await screen.findByRole('heading', { name: next.phrase })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Remember' }).disabled).toBe(false)
+    expect(api.post).toHaveBeenLastCalledWith(practicePath, {}, { signal: expect.any(AbortSignal) })
+  })
+
   it('edits a saved card directly in its source dictionary', async () => {
     terms = numberedTerms(12)
     const card = { ...terms[11], meaning: null, learnt: true, contentVersion: 12 }

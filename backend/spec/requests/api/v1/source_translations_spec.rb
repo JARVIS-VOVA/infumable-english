@@ -93,6 +93,115 @@ RSpec.describe 'Source translations', type: :request do
     expect(http).to have_received(:request).once
   end
 
+  it 'refreshes a shown card after translation and rejects its old practice answer', :aggregate_failures do
+    sign_in_account(owner)
+    connect('groq')
+    card = source.terms.create!(phrase: 'Banks', learning_score: 2, success_count: 2, next_review_at: 5.minutes.ago)
+    other_card = source.terms.create!(phrase: 'Tree', learning_score: 1, success_count: 1, next_review_at: 1.hour.from_now)
+    practice_path = "/api/v1/sources/#{source.id}/practice"
+    recall_path = "/api/v1/sources/#{source.id}/terms/#{card.id}/recall"
+    post practice_path, as: :json
+    before = json_response
+    expect(before[:card]).to include(id: card.id, content_version: 0, meaning: nil, learning_score: 2)
+
+    allow(http).to receive(:request).and_yield(completion([[card.id, 'bancos']]))
+    translate([card.id])
+    expect(response).to have_http_status(:ok)
+    expect(card.reload).to have_attributes(learning_score: 0, success_count: 0, next_review_at: nil)
+    expect(other_card.reload).to have_attributes(learning_score: 1, success_count: 1)
+
+    post practice_path, params: { previous_snapshot: before.fetch(:snapshot) }, as: :json
+    updated = json_response
+    expect(updated[:card]).to include(id: card.id, meaning: 'bancos', automatic_translation: true,
+                                      content_version: 1, learning_score: 0)
+    expect(updated[:snapshot]).not_to eq(before[:snapshot])
+
+    post recall_path, params: { snapshot: before.fetch(:snapshot), answer: 'remember' }, as: :json
+    expect(response).to have_http_status(:conflict)
+    expect(card.reload.learning_score).to eq(0)
+    post recall_path, params: { snapshot: updated.fetch(:snapshot), answer: 'remember' }, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(card.reload.learning_score).to eq(1)
+  end
+
+  it 'previews the exact translated card without adding it to a full practice set', :aggregate_failures do
+    sign_in_account(owner)
+    connect('groq')
+    card = source.terms.create!(phrase: 'Banks', learning_score: 3, success_count: 3, learnt_at: 1.day.ago,
+                                next_review_at: 5.minutes.ago)
+    active_cards = Array.new(PracticeQueue::WORKING_SET_SIZE) do |index|
+      source.terms.create!(phrase: "Tree #{index}", learning_score: 1, next_review_at: 1.hour.from_now)
+    end
+    practice_path = "/api/v1/sources/#{source.id}/practice"
+    recall_path = "/api/v1/sources/#{source.id}/terms/#{card.id}/recall"
+    post practice_path, as: :json
+    expect(json_response[:card]).to include(id: card.id, learnt: true, meaning: nil)
+    previous_snapshot = json_response.fetch(:snapshot)
+    verifier = Rails.application.message_verifier(:recall_snapshot)
+    legacy_fields = verifier.verified(previous_snapshot, purpose: RecallSnapshot::PURPOSE).first(8)
+    legacy_snapshot = verifier.generate(legacy_fields, purpose: RecallSnapshot::PURPOSE)
+    post practice_path, as: :json
+    answered_snapshot = json_response.fetch(:snapshot)
+    post recall_path, params: { snapshot: answered_snapshot, answer: 'remember' }, as: :json
+    expect(response).to have_http_status(:ok)
+
+    allow(http).to receive(:request).and_yield(completion([[card.id, 'bancos']]))
+    translate([card.id])
+    expect(response).to have_http_status(:ok)
+
+    post practice_path, params: { previous_snapshot: }, as: :json
+    preview = json_response
+    expect(preview[:card]).to include(id: card.id, meaning: 'bancos', content_version: 1, learnt: false, learning_score: 0)
+    expect(preview[:snapshot]).to be_nil
+    expect(preview[:progress]).to include(learning_count: PracticeQueue::WORKING_SET_SIZE, new_count: 1)
+
+    post recall_path, params: { snapshot: previous_snapshot, answer: 'remember' }, as: :json
+    expect(response).to have_http_status(:conflict)
+
+    post practice_path, params: { previous_snapshot: }, as: :json
+    expect(json_response).to eq(preview)
+    post practice_path, params: { previous_snapshot: 'invalid' }, as: :json
+    expect(response).to have_http_status(:bad_request)
+    [answered_snapshot, legacy_snapshot].each do |previous|
+      post practice_path, params: { previous_snapshot: previous }, as: :json
+      expect(active_cards.map(&:id)).to include(json_response.dig(:card, :id))
+      expect(json_response[:snapshot]).to be_present
+    end
+
+    post practice_path, as: :json
+    continuing = json_response
+    expect(active_cards.map(&:id)).to include(continuing.dig(:card, :id))
+    expect(continuing[:snapshot]).to be_present
+    post practice_path, params: { previous_snapshot: continuing.fetch(:snapshot) }, as: :json
+    expect(json_response.dig(:card, :id)).to eq(continuing.dig(:card, :id))
+    expect(json_response[:snapshot]).to be_present
+    expect(card.reload).to have_attributes(next_review_at: nil, last_reviewed_at: nil, learning_score: 0)
+    expect(http).to have_received(:request).once
+  end
+
+  it 'resumes the ordinary full practice set after renaming an already translated card', :aggregate_failures do
+    sign_in_account(owner)
+    card = source.terms.create!(phrase: 'Banks', meaning: 'bancos', automatic_translation: true, learning_score: 3,
+                                learnt_at: 1.day.ago, next_review_at: 5.minutes.ago)
+    active_cards = Array.new(PracticeQueue::WORKING_SET_SIZE) do |index|
+      source.terms.create!(phrase: "Tree #{index}", learning_score: 1, next_review_at: 1.hour.from_now)
+    end
+    practice_path = "/api/v1/sources/#{source.id}/practice"
+    post practice_path, as: :json
+    expect(json_response[:card]).to include(id: card.id, learnt: true, meaning: 'bancos')
+    previous_snapshot = json_response.fetch(:snapshot)
+
+    patch "/api/v1/terms/#{card.id}", params: { term: { phrase: 'Bank' }, expected_content_version: 0 }, as: :json
+    expect(response).to have_http_status(:accepted)
+    expect(json_response).to include(phrase: 'Bank', automatic_translation: true, content_version: 1, learning_score: 0)
+
+    post practice_path, params: { previous_snapshot: }, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(active_cards.map(&:id)).to include(json_response.dig(:card, :id))
+    expect(json_response[:snapshot]).to be_present
+    expect(card.reload.next_review_at).to be_nil
+  end
+
   it 'uses the saved language and exact English forms for each source while preserving manual translations',
      :aggregate_failures do
     sign_in_account(owner)

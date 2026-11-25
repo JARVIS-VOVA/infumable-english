@@ -11,6 +11,7 @@ import {
   MAX_TRANSLATION_CARDS, translateSourceSelection, type TranslationResult, type TranslationSelectionCard,
 } from '../api/translateSourceSelection'
 import type { SourceTerm } from '../types'
+import { publishTranslationUpdate } from './translationUpdates'
 
 export const PROVIDER_NAMES = { groq: 'Groq', openrouter: 'OpenRouter' } as const
 type TermsRead = { page?: PaginatedResponse<SourceTerm>; card?: SourceTerm | null }
@@ -47,7 +48,8 @@ export const useSourceTranslation = (sourceId: number, viewerId: number, canTran
     return () => { mounted.current = false }
   }, [])
 
-  const isCurrentViewer = () => mounted.current && client.getQueryData<AuthUser | null>(['user'])?.id === viewerId
+  const isSameViewer = () => client.getQueryData<AuthUser | null>(['user'])?.id === viewerId
+  const isCurrentViewer = () => mounted.current && isSameViewer()
 
   const toggle = (card: TranslationSelectionCard) => {
     setSelected((previous) => {
@@ -67,7 +69,12 @@ export const useSourceTranslation = (sourceId: number, viewerId: number, canTran
     setFeedback(undefined)
     try {
       const results = await translateSourceSelection(sourceId, viewerId, provider, selected)
-      if (!isCurrentViewer()) return
+      if (!isSameViewer()) return
+
+      const cards = results.flatMap(({ id, outcome, card }) => outcome === 'applied' && card?.contentVersion !== undefined
+        ? [{ id, contentVersion: card.contentVersion }] : [])
+      if (cards.length) publishTranslationUpdate({ viewerId, sourceId, cards })
+      if (!mounted.current) return
 
       const queryKey = [...sourceKey(sourceId, viewerId), 'terms']
       await client.cancelQueries({ queryKey })

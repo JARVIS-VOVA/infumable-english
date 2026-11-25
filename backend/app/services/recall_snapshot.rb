@@ -4,6 +4,7 @@ class RecallSnapshot
   PURPOSE = :recall_action
   UUID_FORMAT = /\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/
   CHANNELS = %w[web push dictionary source_reset].freeze
+  UNTRANSLATED_MARKER = 'untranslated'
 
   def self.issue(source:, channel:, term: nil)
     presentation_id = SecureRandom.uuid if %w[web push].include?(channel)
@@ -12,6 +13,7 @@ class RecallSnapshot
       term&.content_version, term&.learning_epoch, presentation_id
     ]
     snapshot << term.learnt_revision if channel == 'dictionary' && term&.learnt?
+    snapshot << UNTRANSLATED_MARKER if channel == 'web' && term && term.meaning.blank?
     verifier.generate(snapshot, purpose: PURPOSE)
   end
 
@@ -20,7 +22,7 @@ class RecallSnapshot
 
     data = verifier.verified(token, purpose: PURPOSE)
     return unless data.is_a?(Array) && CHANNELS.include?(data.first)
-    return unless data.size == 8 || dictionary_revision?(data)
+    return unless data.size == 8 || valid_extension?(data)
 
     new(*data)
   end
@@ -29,10 +31,13 @@ class RecallSnapshot
     value.is_a?(String) && UUID_FORMAT.match?(value)
   end
 
-  def self.dictionary_revision?(data)
-    data.size == 9 && data.first == 'dictionary' && data.last.is_a?(Integer) && data.last >= 0
+  def self.valid_extension?(data)
+    return false unless data.size == 9
+    return data.last == UNTRANSLATED_MARKER if data.first == 'web'
+
+    data.first == 'dictionary' && data.last.is_a?(Integer) && data.last >= 0
   end
-  private_class_method :dictionary_revision?
+  private_class_method :valid_extension?
 
   def self.verifier
     Rails.application.message_verifier(:recall_snapshot)
@@ -42,10 +47,11 @@ class RecallSnapshot
   attr_reader :channel, :presentation_id, :term_id
 
   def initialize(channel, owner_id, source_id, source_epoch, term_id, version, term_epoch, presentation_id,
-                 learnt_revision = nil)
+                 extension = nil)
     @channel, @owner_id, @source_id, @source_epoch = channel, owner_id, source_id, source_epoch
     @term_id, @version, @term_epoch, @presentation_id = term_id, version, term_epoch, presentation_id
-    @learnt_revision = learnt_revision
+    @learnt_revision = extension if channel == 'dictionary'
+    @untranslated = channel == 'web' && extension == UNTRANSLATED_MARKER
   end
 
   def matches?(user, source, term_id)
@@ -54,6 +60,10 @@ class RecallSnapshot
 
   def current?(source, term)
     same_learning_cycle?(source, term) && @version == term&.content_version
+  end
+
+  def earlier_untranslated_version?(term)
+    @untranslated && @version.is_a?(Integer) && @version < term.content_version
   end
 
   def same_learning_cycle?(source, term)

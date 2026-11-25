@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import api from 'src/lib/axios'
+import App from 'src/App'
 import type { Term } from 'src/features/terms/types'
 import PracticePage from './PracticePage'
+import { publishTranslationUpdate } from './translationUpdates'
 
 vi.mock('src/lib/axios', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
 vi.mock('src/features/shared/components/BaseLayout', () => ({ BaseLayout: ({ children }: { children: ReactNode }) => <main>{children}</main> }))
@@ -16,7 +18,7 @@ const answerPath = '/api/v1/sources/1/terms/1/recall'
 const firstCard = { id: 1, phrase: 'word one', meaning: 'first definition', contentVersion: 0, learningScore: 0, learningThreshold: 3 }
 const secondCard = { ...firstCard, id: 2, phrase: 'word two', meaning: null }
 const progress = { termsCount: 2, learntCount: 0, unlearntCount: 2, learningCount: 1, newCount: 1, reviewTodayCount: 1 }
-const present = (card: Term | null, snapshot: string, learningEpoch = 0, answeredSnapshotCurrent = false) =>
+const present = (card: Term | null, snapshot: string | null, learningEpoch = 0, answeredSnapshotCurrent = false) =>
   ({ data: { card, snapshot, learningEpoch, answeredSnapshotCurrent, answeredCardLearnt: false, progress } })
 
 const expectPresentationRequest = (context: { previousSnapshot?: string; answeredSnapshot?: string }) => {
@@ -33,19 +35,23 @@ const deferred = <T,>() => {
   return { promise, resolve, reject }
 }
 
-const renderPractice = () => {
+const renderAtPractice = (content: ReactNode) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/sources/1/practice']}>
-        <Routes>
-          <Route path="/sources/:id/practice" element={<PracticePage />} />
-          <Route path="/sources/:id" element={<Link to="/sources/1/practice">Practice this source</Link>} />
-        </Routes>
+        {content}
       </MemoryRouter>
     </QueryClientProvider>,
   )
 }
+
+const renderPractice = () => renderAtPractice(
+  <Routes>
+    <Route path="/sources/:id/practice" element={<PracticePage />} />
+    <Route path="/sources/:id" element={<Link to="/sources/1/practice">Practice this source</Link>} />
+  </Routes>,
+)
 
 let cards: Term[]
 let presented: number
@@ -68,6 +74,260 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.restoreAllMocks())
+
+describe('translation updates during practice', () => {
+  const blank = { ...secondCard, learningScore: 2 }
+  const translated = { ...blank, meaning: 'translated definition', learningScore: 0, contentVersion: 1 }
+  const update = { viewerId: 17, sourceId: 1, cards: [{ id: translated.id, contentVersion: 1 }] }
+
+  it('uses the open snapshot when another tab confirms translation', async () => {
+    cards = [blank, translated]
+    renderPractice()
+    await screen.findByText('No definition yet.')
+
+    act(() => {
+      publishTranslationUpdate({ ...update, viewerId: 18 })
+      publishTranslationUpdate({ ...update, sourceId: 2 })
+      publishTranslationUpdate({ ...update, cards: [{ id: blank.id, contentVersion: 0 }] })
+    })
+    expect(api.post).toHaveBeenCalledTimes(1)
+
+    const otherTab = new BroadcastChannel('source-translation-applied')
+    try {
+      otherTab.postMessage(update)
+      await userEvent.click(await screen.findByRole('button', { name: 'Reveal definition' }))
+      expect(screen.getByText(translated.meaning).closest('[hidden]')).toBeNull()
+      expect(screen.getByText('Score 0 / 3')).toBeTruthy()
+      expect(api.post).toHaveBeenCalledTimes(2)
+      expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
+    } finally {
+      otherTab.close()
+    }
+  })
+
+  it('does not display a stale initial practice response that crossed confirmation', async () => {
+    const stale = deferred<ReturnType<typeof present>>()
+    vi.mocked(api.post).mockReturnValueOnce(stale.promise).mockResolvedValueOnce(present(translated, 'current'))
+    renderPractice()
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+
+    await act(async () => {
+      publishTranslationUpdate(update)
+      stale.resolve(present(blank, 'superseded'))
+    })
+
+    expect(await screen.findByRole('button', { name: 'Reveal definition' })).toBeTruthy()
+    expect(screen.queryByText('No definition yet.')).toBeNull()
+    expect(api.post).toHaveBeenCalledTimes(2)
+    expectPresentationRequest({ previousSnapshot: 'superseded' })
+  })
+
+  it.each([true, false])('keeps an in-flight answer uncounted across confirmation (confirmed before conflict: %s)', async (early) => {
+    const answer = deferred<never>()
+    cards = [blank, translated]
+    renderPractice()
+    await screen.findByText('No definition yet.')
+    vi.mocked(api.post).mockReturnValueOnce(answer.promise)
+    await userEvent.click(screen.getByRole('button', { name: 'Remember' }))
+    if (early) act(() => publishTranslationUpdate(update))
+    expect(api.post).toHaveBeenCalledTimes(2)
+
+    await act(async () => { answer.reject({ response: { status: 409 } }) })
+    if (!early) act(() => publishTranslationUpdate(update))
+
+    expect(await screen.findByRole('button', { name: 'Reveal definition' })).toBeTruthy()
+    expect(screen.getByText('0 answered')).toBeTruthy()
+    expect(api.post).toHaveBeenCalledTimes(3)
+    expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
+  })
+
+  it.each(['retrying', 'reloading'])('resumes the translated blank card when %s before confirmation arrives', async (recovery) => {
+    const learntBlank = { ...blank, learnt: true, learningScore: 3 }
+    const recallPath = `/api/v1/sources/1/terms/${blank.id}/recall`
+    cards = [learntBlank, firstCard]
+    const page = renderPractice()
+    await screen.findByText('No definition yet.')
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 409 } })
+
+    const actions = userEvent.setup()
+    await actions.click(screen.getByRole('button', { name: 'Remember' }))
+    const retry = await screen.findByRole('button', { name: 'Load current card' })
+    expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
+    expect(api.post).toHaveBeenCalledTimes(2)
+
+    vi.mocked(api.post).mockImplementationOnce(async (_path, body) => (
+      (body as { previousSnapshot?: string }).previousSnapshot === 'snapshot-1'
+        ? present({ ...translated, automaticTranslation: true }, null)
+        : present(firstCard, 'other-eligible-card')
+    ))
+    if (recovery === 'retrying') {
+      await actions.click(retry)
+    } else {
+      page.unmount()
+      renderPractice()
+    }
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(3))
+    expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
+    expect(await screen.findByText(translated.meaning)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Continue practice' })).toBeTruthy()
+    expect(screen.getByText('0 answered')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
+    act(() => publishTranslationUpdate(update))
+    expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([startPath, recallPath, startPath])
+  })
+
+  it('shows a translation preview without answers and continues on an eligible card', async () => {
+    cards = [{ ...blank, learnt: true, learningScore: 3 }, firstCard]
+    renderPractice()
+    await screen.findByText('No definition yet.')
+    vi.mocked(api.post).mockResolvedValueOnce(present(translated, null))
+
+    act(() => publishTranslationUpdate(update))
+
+    expect(await screen.findByText(translated.meaning)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: blank.phrase })).toBe(document.activeElement)
+    expect(screen.getByText('Score 0 / 3')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Forgot' })).toBeNull()
+    expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
+    expect(window.sessionStorage.getItem('practice:17:1:snapshot')).toBe(JSON.stringify('snapshot-1'))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Continue practice' }))
+    await screen.findByRole('heading', { name: firstCard.phrase })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Remember' }).disabled).toBe(false)
+    expect(api.post).toHaveBeenLastCalledWith(startPath, {}, { signal: expect.any(AbortSignal) })
+    expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([startPath, startPath, startPath])
+  })
+
+  it('retries an interrupted translation refresh and resumes the preview after another disconnect', async () => {
+    const connection = vi.spyOn(window.navigator, 'onLine', 'get')
+    const interrupted = deferred<ReturnType<typeof present>>()
+    const preview = present(translated, null)
+    cards = [{ ...blank, learnt: true, learningScore: 3 }]
+    renderPractice()
+    await screen.findByText('No definition yet.')
+    vi.mocked(api.post).mockReturnValueOnce(interrupted.promise)
+
+    act(() => publishTranslationUpdate(update))
+    expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
+    const signal = vi.mocked(api.post).mock.calls.at(-1)?.[2]?.signal
+    connection.mockReturnValue(false)
+    fireEvent(window, new Event('offline'))
+    expect(signal?.aborted).toBe(true)
+    await act(async () => { interrupted.resolve(present(firstCard, 'dismissed')) })
+
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 503 } })
+    connection.mockReturnValue(true)
+    fireEvent(window, new Event('online'))
+    const retry = await screen.findByRole('button', { name: 'Load current card' })
+    expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
+    vi.mocked(api.post).mockResolvedValueOnce(preview)
+    await userEvent.click(retry)
+    expect(await screen.findByText(translated.meaning)).toBeTruthy()
+    expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
+
+    connection.mockReturnValue(false)
+    fireEvent(window, new Event('offline'))
+    expect(screen.queryByText(translated.meaning)).toBeNull()
+    vi.mocked(api.post).mockResolvedValueOnce(preview)
+    connection.mockReturnValue(true)
+    fireEvent(window, new Event('online'))
+    expect(await screen.findByText(translated.meaning)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
+    expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
+    expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual(Array(5).fill(startPath))
+  })
+
+  it.each(['offline', 'during the recheck'])('rechecks the original blank card after a reconnect conflict with confirmation %s', async (confirmation) => {
+    const connection = vi.spyOn(window.navigator, 'onLine', 'get')
+    const answer = deferred<never>()
+    const reconnect = deferred<ReturnType<typeof present>>()
+    const recheck = deferred<ReturnType<typeof present>>()
+    const learntBlank = { ...blank, learnt: true, learningScore: 3 }
+    const recallPath = `/api/v1/sources/1/terms/${blank.id}/recall`
+    cards = [learntBlank]
+    renderPractice()
+    await screen.findByText('No definition yet.')
+    vi.mocked(api.post).mockReturnValueOnce(answer.promise).mockReturnValueOnce(reconnect.promise).mockReturnValueOnce(recheck.promise)
+    const actions = userEvent.setup()
+    await actions.click(screen.getByRole('button', { name: 'Remember' }))
+
+    connection.mockReturnValue(false)
+    fireEvent(window, new Event('offline'))
+    if (confirmation === 'offline') act(() => publishTranslationUpdate(update))
+    expect(api.post).toHaveBeenCalledTimes(2)
+    connection.mockReturnValue(true)
+    fireEvent(window, new Event('online'))
+    expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
+    const reconnectSignal = vi.mocked(api.post).mock.calls.at(-1)?.[2]?.signal
+
+    await act(async () => { answer.reject({ response: { status: 409 } }) })
+    expect(reconnectSignal?.aborted).toBe(true)
+    expect(api.post).toHaveBeenCalledTimes(4)
+    expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
+    await act(async () => { reconnect.resolve(present(learntBlank, 'obsolete-reconnect-snapshot')) })
+    expect(screen.queryByText('No definition yet.')).toBeNull()
+    if (confirmation === 'during the recheck') act(() => publishTranslationUpdate(update))
+
+    await act(async () => { recheck.reject({ response: { status: 503 } }) })
+    expect(window.sessionStorage.getItem('practice:17:1:snapshot')).toBe(JSON.stringify('snapshot-1'))
+    expect(api.post).toHaveBeenCalledTimes(4)
+    vi.mocked(api.post).mockResolvedValueOnce(present(translated, null))
+    await actions.click(await screen.findByRole('button', { name: 'Load current card' }))
+
+    expect(await screen.findByText(translated.meaning)).toBeTruthy()
+    expect(screen.getByText('0 answered')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
+    expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
+    expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([startPath, recallPath, startPath, startPath, startPath])
+  })
+
+  it('resumes the translated card after the app reloads with an old answer still pending', async () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    const connection = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true)
+    const answer = deferred<never>()
+    const resumed = deferred<ReturnType<typeof present>>()
+    const retryConnection = vi.fn()
+    const app = <App retryConnection={retryConnection} />
+    const recallPath = `/api/v1/sources/1/terms/${blank.id}/recall`
+    cards = [{ ...blank, learnt: true, learningScore: 3 }]
+    const oldPage = renderAtPractice(app)
+    const actions = userEvent.setup()
+
+    try {
+      await screen.findByText('No definition yet.')
+      vi.mocked(api.post).mockReturnValueOnce(answer.promise)
+      await actions.click(screen.getByRole('button', { name: 'Remember' }))
+
+      connection.mockReturnValue(false)
+      act(() => onlineManager.setOnline(false))
+      await screen.findByRole('heading', { name: 'No internet connection' })
+      act(() => publishTranslationUpdate(update))
+
+      connection.mockReturnValue(true)
+      await actions.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(retryConnection).toHaveBeenCalledOnce()
+      expect(api.post).toHaveBeenCalledTimes(2)
+      expect(window.sessionStorage.getItem('practice:17:1:snapshot')).toBe(JSON.stringify('snapshot-1'))
+
+      oldPage.unmount()
+      onlineManager.setOnline(true)
+      vi.mocked(api.post).mockReturnValueOnce(resumed.promise)
+      renderAtPractice(app)
+      await waitFor(() => expectPresentationRequest({ previousSnapshot: 'snapshot-1' }))
+      await act(async () => { answer.reject({ response: { status: 409 } }) })
+      await act(async () => { resumed.resolve(present({ ...translated, automaticTranslation: true }, null)) })
+
+      expect(await screen.findByText(translated.meaning)).toBeTruthy()
+      expect(screen.getByText('0 answered')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
+      expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([startPath, recallPath, startPath])
+    } finally {
+      onlineManager.setOnline(true)
+    }
+  })
+})
 
 describe('scheduled practice', () => {
   it('reveals each bank definition without scoring and answers the displayed card', async () => {
@@ -570,6 +830,35 @@ describe('scheduled practice', () => {
     expect(screen.queryByRole('heading', { name: 'word one' })).toBeNull()
     expect(screen.getByText('1 answered')).toBeTruthy()
     expect(vi.mocked(api.post).mock.calls.filter(([url]) => url === answerPath)).toHaveLength(1)
+  })
+
+  it('keeps a verified same card available when its older answer returns a conflict after reconnect', async () => {
+    const connection = vi.spyOn(window.navigator, 'onLine', 'get')
+    cards = [{ ...firstCard, meaning: null, learningScore: 2 }]
+    renderPractice()
+    await screen.findByText('No definition yet.')
+    const answer = deferred<never>()
+    const current = { ...firstCard, meaning: 'new definition after reconnect', contentVersion: 1 }
+    vi.mocked(api.post).mockReturnValueOnce(answer.promise).mockResolvedValueOnce(present(current, 'reconnected'))
+    const actions = userEvent.setup()
+    await actions.click(screen.getByRole('button', { name: 'Remember' }))
+
+    connection.mockReturnValue(false)
+    fireEvent(window, new Event('offline'))
+    connection.mockReturnValue(true)
+    fireEvent(window, new Event('online'))
+    await screen.findByText(current.meaning)
+    expect(window.sessionStorage.getItem('practice:17:1:snapshot')).toBe(JSON.stringify('reconnected'))
+
+    await act(async () => { answer.reject({ response: { status: 409 } }) })
+
+    expect(window.sessionStorage.getItem('practice:17:1:snapshot')).toBe(JSON.stringify('reconnected'))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Load current card' })).toBeNull()
+    expect(screen.getByText('0 answered')).toBeTruthy()
+    expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([startPath, answerPath, startPath])
+    await actions.click(screen.getByRole('button', { name: 'Remember' }))
+    expect(api.post).toHaveBeenCalledWith(answerPath, { snapshot: 'reconnected', answer: 'remember' })
   })
 
   it.each([

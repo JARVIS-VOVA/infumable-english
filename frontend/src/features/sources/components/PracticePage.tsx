@@ -14,6 +14,7 @@ import {
   type PracticeAnswer, type PracticePresentation, type RecallResult,
 } from '../api/recall'
 import { readSession, saveSession } from './recallSession'
+import { subscribeToTranslationUpdates } from './translationUpdates'
 import { TermProgress } from 'src/features/terms/components/TermProgress'
 
 type SessionSummary = {
@@ -26,6 +27,9 @@ type SessionSummary = {
 }
 const unconfirmedAnswerError = 'Could not confirm your answer was saved.'
 const returnedToLearningFeedback = 'Returned to learning after this answer. Reach the threshold to mark it learnt again.'
+
+const hasNewTranslation = (card: PracticePresentation['card'] | undefined, versions: Map<number, number>) =>
+  card && (versions.get(card.id) ?? -1) > card.contentVersion
 
 const formatAnswerFeedback = ({ card, newlyLearnt, returnedToLearning }: RecallResult, answer: PracticeAnswer) => {
   const phrase = card.phrase || 'This card'
@@ -55,8 +59,12 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
   const [isReading, setIsReading] = React.useState(false)
   const busyGuard = React.useRef(false)
   const mounted = React.useRef(false)
+  const disconnectCount = React.useRef(0)
   const presentationRequest = React.useRef<AbortController | undefined>(undefined)
+  const resumeSnapshot = React.useRef<string | undefined>(undefined)
   const lastRead = React.useRef<PracticePresentation | undefined>(undefined)
+  const conflictedRead = React.useRef<PracticePresentation | undefined>(undefined)
+  const translatedVersions = React.useRef(new Map<number, number>())
   const cardHeading = React.useRef<HTMLHeadingElement>(null)
   const currentSummary = React.useRef(summary)
   const confirmedFeedback = React.useRef<{ details?: string; returnedToLearning?: boolean }>(undefined)
@@ -73,12 +81,20 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     request?.abort()
   }, [])
 
-  const loadCard = React.useCallback(async (previousSnapshot?: string, preserveDraft = false) => {
+  const getResumeSnapshot = React.useCallback(() => resumeSnapshot.current ?? readSession<string>(snapshotKey), [snapshotKey])
+  const rememberSnapshot = React.useCallback((snapshot?: string | null) => {
+    resumeSnapshot.current = snapshot ?? undefined
+    saveSession(snapshotKey, snapshot ?? null)
+  }, [snapshotKey])
+
+  const loadCard = React.useCallback(async function readCard(previousSnapshot?: string, preserveDraft = false) {
     if (!mounted.current || !navigator.onLine) return
 
     const request = new AbortController()
     cancelRead()
     presentationRequest.current = request
+    conflictedRead.current = undefined
+    rememberSnapshot(previousSnapshot)
     const { confirmedAnswer } = currentSummary.current
     setIsReading(true)
     setNeedsCard(false)
@@ -89,8 +105,17 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
       )
       if (presentationRequest.current !== request || !navigator.onLine) return
 
+      // NOTE: Keep the prior signed resume context for a read-only card without an answer snapshot.
+      const nextResumeSnapshot = next.snapshot ?? (next.card ? previousSnapshot : undefined)
+      rememberSnapshot(nextResumeSnapshot)
+      const translatedDuringRead = hasNewTranslation(next.card, translatedVersions.current)
+      translatedVersions.current.clear()
+      if (nextResumeSnapshot && translatedDuringRead) {
+        await readCard(nextResumeSnapshot, preserveDraft)
+        return
+      }
+
       setUnconfirmedAnswer((answer) => answer?.inFlight || answer?.snapshot === next.snapshot ? answer : undefined)
-      saveSession(snapshotKey, next.snapshot)
       const sameCycle = currentSummary.current.epoch === next.learningEpoch
       const currentAnswer = next.answeredSnapshotCurrent ? confirmedAnswer : undefined
       updateSummary({
@@ -123,10 +148,11 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     } catch (requestError) {
       if (presentationRequest.current !== request || !navigator.onLine) return
 
+      translatedVersions.current.clear()
       if (confirmedAnswer) setFeedback('Answer saved.')
       const accessError = isApiAccessError(requestError)
       if (accessError || (previousSnapshot && getApiErrorStatus(requestError) === 400)) {
-        saveSession(snapshotKey, null)
+        rememberSnapshot()
         lastRead.current = undefined
       }
       if (accessError) {
@@ -141,7 +167,18 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
         setIsReading(false)
       }
     }
-  }, [cancelRead, snapshotKey, sourceId, updateSummary])
+  }, [cancelRead, rememberSnapshot, sourceId, updateSummary])
+
+  const refreshTranslatedCard = React.useCallback(() => {
+    if (busyGuard.current || presentationRequest.current || currentSummary.current.paused || !navigator.onLine) return
+
+    const shown = lastRead.current ?? conflictedRead.current
+    const previousSnapshot = shown?.snapshot ?? getResumeSnapshot()
+    if (previousSnapshot && hasNewTranslation(shown?.card, translatedVersions.current)) {
+      translatedVersions.current.clear()
+      void loadCard(previousSnapshot, true)
+    }
+  }, [getResumeSnapshot, loadCard])
 
   const run = React.useCallback(async (request: () => Promise<void>) => {
     if (busyGuard.current || presentationRequest.current || !navigator.onLine) return
@@ -151,14 +188,19 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
       await request()
     } finally {
       busyGuard.current = false
-      if (mounted.current) setIsSaving(false)
+      if (mounted.current) {
+        setIsSaving(false)
+        refreshTranslatedCard()
+      }
     }
-  }, [])
+  }, [refreshTranslatedCard])
 
   React.useEffect(() => {
     mounted.current = true
     const disconnect = () => {
+      disconnectCount.current += 1
       cancelRead()
+      translatedVersions.current.clear()
       setOnline(false)
       setConnectionChecked(false)
       setIsReading(false)
@@ -168,36 +210,53 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
       setOnline(true)
       setConnectionChecked(false)
       if (!currentSummary.current.paused) {
-        const previousSnapshot = readSession<string>(snapshotKey) ?? lastRead.current?.snapshot ?? undefined
+        const previousSnapshot = getResumeSnapshot() ?? lastRead.current?.snapshot ?? undefined
         void loadCard(previousSnapshot, true)
       }
     }
 
     let active = true
+    const unsubscribe = subscribeToTranslationUpdates((update) => {
+      if (update?.viewerId !== viewerId || update.sourceId !== sourceId || !Array.isArray(update.cards)
+        || currentSummary.current.paused || !navigator.onLine) return
+
+      const shown = (lastRead.current ?? conflictedRead.current)?.card
+      const versions = translatedVersions.current
+      for (const change of update.cards) {
+        if (!change || !Number.isSafeInteger(change.id) || !Number.isSafeInteger(change.contentVersion)) continue
+        const { id, contentVersion } = change
+        if (!presentationRequest.current && (shown?.id !== id || shown.contentVersion >= contentVersion)) continue
+        if (contentVersion > (versions.get(id) ?? -1)) {
+          versions.set(id, contentVersion)
+        }
+      }
+      refreshTranslatedCard()
+    })
     window.addEventListener('offline', disconnect)
     window.addEventListener('online', reconnect)
     queueMicrotask(() => {
       if (active && navigator.onLine && !presentationRequest.current && !currentSummary.current.paused) {
-        void loadCard(readSession<string>(snapshotKey))
+        void loadCard(getResumeSnapshot())
       }
     })
     return () => {
       active = false
+      unsubscribe()
       window.removeEventListener('offline', disconnect)
       window.removeEventListener('online', reconnect)
       mounted.current = false
       cancelRead()
     }
-  }, [cancelRead, loadCard, snapshotKey])
+  }, [cancelRead, getResumeSnapshot, loadCard, refreshTranslatedCard, sourceId, viewerId])
 
   React.useLayoutEffect(() => {
-    if (presentation?.snapshot && !editing) cardHeading.current?.focus()
-  }, [presentation?.snapshot, editing])
+    if (presentation?.card && !editing) cardHeading.current?.focus()
+  }, [presentation, editing])
 
-  const invalidatePresentation = () => {
+  const invalidatePresentation = (previousSnapshot?: string) => {
     cancelRead()
     lastRead.current = undefined
-    saveSession(snapshotKey, null)
+    rememberSnapshot(previousSnapshot)
     setConnectionChecked(false)
     setIsReading(false)
     setPresentation(undefined)
@@ -212,6 +271,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
 
     const wasUnconfirmed = unconfirmedAnswer?.snapshot === snapshot
     void run(async () => {
+      const disconnectsBeforeAnswer = disconnectCount.current
       setError('')
       setUnconfirmedAnswer({ snapshot, inFlight: true })
       try {
@@ -229,7 +289,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
           ...currentSummary.current,
           confirmedAnswer: { snapshot, learnt: Boolean(result.newlyLearnt) },
         })
-        saveSession(snapshotKey, null)
+        rememberSnapshot()
         await loadCard()
       } catch (requestError) {
         if (!mounted.current) return
@@ -238,7 +298,19 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
         const accessError = isApiAccessError(requestError)
         if (status === 400 || status === 409 || accessError) {
           setUnconfirmedAnswer(undefined)
-          invalidatePresentation()
+          const conflictedPresentation = status === 409 ? lastRead.current : undefined
+          if (conflictedPresentation && conflictedPresentation.snapshot !== snapshot) return
+
+          // NOTE: A blank card may have been translated while the answer was in flight.
+          const previousSnapshot = conflictedPresentation && !card.meaning ? snapshot : undefined
+          const connectionInterrupted = !navigator.onLine || disconnectCount.current !== disconnectsBeforeAnswer
+          if (previousSnapshot && connectionInterrupted) {
+            setConnectionChecked(false)
+            await loadCard(previousSnapshot, true)
+            return
+          }
+          conflictedRead.current = conflictedPresentation
+          invalidatePresentation(previousSnapshot)
           setError(accessError ? 'Practice unavailable' : getApiErrorMessage(
             requestError, 'This card or learning cycle changed. Load the current card to continue.',
           ))
@@ -281,14 +353,14 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     updateSummary({ ...summary, paused: false })
     setConnectionChecked(false)
     setFeedback('')
-    void loadCard(readSession<string>(snapshotKey))
+    void loadCard(getResumeSnapshot())
   }
 
   const isBusy = isSaving || isReading
   const blocked = isBusy || needsCard
   const hideCard = summary.paused || !online || !connectionChecked
   const retryCard = () => {
-    void loadCard(readSession<string>(snapshotKey))
+    void loadCard(getResumeSnapshot())
   }
 
   return (
@@ -327,7 +399,13 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
             <h2 ref={cardHeading} tabIndex={-1} className="text-3xl font-black tracking-tight sm:text-5xl [overflow-wrap:anywhere]">{card.phrase || card.meaning}</h2>
             <TermProgress term={card} />
 
-            {editing ? (
+            {presentation?.snapshot === null ? (
+              <div className="space-y-4">
+                <p className="text-lg [overflow-wrap:anywhere]">{card.meaning}</p>
+                <p className="text-sm text-slate-700 dark:text-slate-300">This card will return when there’s room in the practice set.</p>
+                <Button disabled={blocked} onClick={() => { void loadCard() }}>Continue practice</Button>
+              </div>
+            ) : editing ? (
               <form className="space-y-4" onSubmit={saveDefinition}>
                 <Input label="Definition" value={definition} onChange={(event) => setDefinition(event.target.value)} autoFocus disabled={isBusy} readOnly={needsCard} />
                 <div className="flex flex-wrap gap-2">

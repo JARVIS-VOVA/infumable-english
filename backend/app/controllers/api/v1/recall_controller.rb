@@ -10,8 +10,8 @@ class Api::V1::RecallController < ApplicationController
     presentation = @source.with_learning_lock do
       at = Time.current
       queue = PracticeQueue.new(@source, at: at)
-      term = resume_card(queue) || queue.next_card
-      if term && term.next_review_at.nil?
+      term, preview = practice_card(queue)
+      if term && !preview && term.next_review_at.nil?
         RecallRules.new(term).introduce(term, at: at)
         term.save!
       end
@@ -19,7 +19,7 @@ class Api::V1::RecallController < ApplicationController
       answered_card = answered_card_in_current_context
       {
         card: term && TermBlueprint.render_as_hash(term),
-        snapshot: term && RecallSnapshot.issue(source: @source, term: term, channel: 'web'),
+        snapshot: !preview && term ? RecallSnapshot.issue(source: @source, term: term, channel: 'web') : nil,
         learning_epoch: @source.learning_epoch,
         answered_snapshot_current: answered_card.present?,
         answered_card_learnt: answered_card&.learnt? || false,
@@ -53,7 +53,17 @@ class Api::V1::RecallController < ApplicationController
     @source = current_user.sources.find(source_id)
   end
 
-  def resume_card(queue)
+  def practice_card(queue)
+    snapshot, card = unfinished_presentation
+    return [card, false] if card && queue.can_resume?(card)
+    if card&.automatic_translation? && card.meaning.present? && snapshot.earlier_untranslated_version?(card)
+      return [card, true]
+    end
+
+    [queue.next_card, false]
+  end
+
+  def unfinished_presentation
     return unless params.key?(:previous_snapshot)
 
     snapshot = RecallSnapshot.read(params[:previous_snapshot])
@@ -64,7 +74,7 @@ class Api::V1::RecallController < ApplicationController
     return if @source.learning_actions.exists?(action_id: snapshot.presentation_id)
 
     card = @source.terms.find_by(id: snapshot.term_id)
-    card if card && snapshot.same_learning_cycle?(@source, card) && queue.can_resume?(card)
+    [snapshot, card] if card && snapshot.same_learning_cycle?(@source, card)
   end
 
   def answered_card_in_current_context
