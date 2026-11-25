@@ -20,7 +20,8 @@ class Api::V1::SourceTranslationsController < ApplicationController
     results = TranslateSourceSelection.new(source: source, selection: selection, provider: provider).call
     render json: { results: results }
   rescue TranslateSourceSelection::Error => e
-    render_error(e.message, e.status)
+    kind = e.is_a?(TranslateSourceSelection::ProviderError) ? 'provider' : 'request'
+    render_error(e.message, e.status, kind: kind)
   end
 
   def estimate
@@ -95,7 +96,8 @@ class Api::V1::SourceTranslationsController < ApplicationController
     response.headers['Cache-Control'] = 'no-store'
   end
 
-  def render_error(message, status = :unprocessable_content)
+  def render_error(message, status = :unprocessable_content, kind: 'request')
+    response.set_header('Translation-Error', kind)
     render json: { errors: [message] }, status: status
   end
 end

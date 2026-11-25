@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { getTerm } from 'src/features/terms/api/getTerms'
+import { getTerm, isTermRead } from 'src/features/terms/api/getTerms'
 import api from 'src/lib/axios'
+import { readWithDeadline } from 'src/lib/readWithDeadline'
 import type { PaginatedResponse } from 'src/types/pagination'
 import type { SourceTerm } from '../types'
 import { sourceKey } from './getSource'
@@ -30,9 +31,15 @@ export const useSourceTerms = (id: number, viewerId: number, page: number, learn
   return useQuery({
     queryKey: sourceTermsKey(id, viewerId, page, learnt),
     queryFn: async ({ signal }) => {
-      const { data } = await api.get<PaginatedResponse<SourceTerm>>(`/api/v1/sources/${id}/terms`, {
-        params: learnt === undefined ? { page } : { page, learnt }, signal,
-      })
+      const { data } = await readWithDeadline(signal, (requestSignal) =>
+        api.get<PaginatedResponse<SourceTerm>>(`/api/v1/sources/${id}/terms`, {
+          params: learnt === undefined ? { page } : { page, learnt }, signal: requestSignal,
+        }),
+      )
+      if (!Array.isArray(data?.data) || !data.data.every(isTermRead) ||
+          !Number.isSafeInteger(data.meta?.currentPage) || !Number.isSafeInteger(data.meta.totalPages)) {
+        throw new Error('Invalid source terms response')
+      }
       return data.meta.currentPage === page ? { page: data } : { fallbackPage: data.meta.currentPage }
     },
     enabled,

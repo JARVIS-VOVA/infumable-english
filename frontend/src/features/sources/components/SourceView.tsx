@@ -69,6 +69,7 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
   const isSavingSource = updateSourceMutation.isPending
   const sourceAccessLost = isApiAccessError(error)
   const canLoadTerms = !isLoading && !sourceAccessLost && (isOwner || (!error && !!source?.isPublic))
+  const checkingPublishedSource = canLoadTerms && !isOwner && !isCurrentRead(queryClient, sourceKey(sourceId, viewerId), source)
   const showDuplicates = isOwner && activeTermsTab === 'duplicates'
   const learntFilter = isOwner ? activeTermsTab === 'learnt' : undefined
   const {
@@ -79,7 +80,8 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
     refetch: refetchTerms,
   } = useSourceTerms(sourceId, viewerId, termsPage, learntFilter, canLoadTerms && !showDuplicates && !showFocusedTerm)
   const focusedRead = useSourceTerm(sourceId, viewerId, focusedTermId, canLoadTerms && isOwner)
-  const termsResponse = termsResult?.page
+  const termsAreCurrent = isOwner || isCurrentRead(queryClient, sourceTermsKey(sourceId, viewerId, termsPage, learntFilter), termsResult)
+  const termsResponse = termsAreCurrent ? termsResult?.page : undefined
   const termsMeta = termsResponse?.meta
   const fallbackPage = termsResult?.fallbackPage
   const termsAccessDenied = !showFocusedTerm && isApiAccessError(termsError)
@@ -366,16 +368,16 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
   }
 
   return (
-    <BaseLayout title="Source" isLoading={isLoading}>
-      {isLoading && <RequestState title="Loading source…" />}
+    <BaseLayout title="Source" isLoading={isLoading || checkingPublishedSource}>
+      {(isLoading || checkingPublishedSource) && <RequestState title="Loading source…" />}
       {error && !termsAccessLost && (
-        <RequestState isError title="Could not load source" message="It may be unavailable, or your connection may be interrupted." action="Try again" onAction={() => { void refetch() }} isLoading={isFetching} />
+        <RequestState isError title="Could not load source" message={sourceAccessLost ? 'This source may be unavailable.' : 'The app server could not load this source.'} action="Try again" onAction={() => { void refetch() }} isLoading={isFetching} />
       )}
       {termsAccessLost && (
         <RequestState isError title="Could not load terms" message="This source may be unavailable. Try again to check your access." action="Try again" onAction={() => { void retrySourceAccess() }} isLoading={isFetching || isFetchingTerms} />
       )}
 
-      {source && canReadSource && (
+      {source && canReadSource && !checkingPublishedSource && (
         <div className="space-y-8">
           <Card padding="lg">
             {sourceEditor ? (

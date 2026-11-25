@@ -1,7 +1,6 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import React, { Suspense } from 'react'
-import { onlineManager } from '@tanstack/react-query'
-import { useUser } from 'src/features/auth/api/getUser'
+import { SESSION_READ_TIMEOUT_MS, useUser } from 'src/features/auth/api/getUser'
 import { Loader } from 'src/features/shared/components/Loader'
 import { ScrollToTop } from 'src/features/shared/components/ScrollToTop'
 import { RequestState } from 'src/features/shared/components/RequestState'
@@ -44,7 +43,7 @@ const ErrorFallback = () => (
 )
 
 const AppRoutes = () => {
-  const { data: user, isPending, error, refetch, isFetching } = useUser()
+  const { data: user, isPending, error, refetch, isFetching } = useUser(SESSION_READ_TIMEOUT_MS)
   const location = useLocation()
   const isAuthenticated = !!user
 
@@ -57,7 +56,7 @@ const AppRoutes = () => {
   }
 
   return (
-    <ErrorBoundary FallbackComponent={ErrorFallback}>
+    <ErrorBoundary key={user?.id ?? 'guest'} FallbackComponent={ErrorFallback}>
       <ScrollToTop />
       <Suspense fallback={<Loader isLoading={true} />}>
         <Routes>
@@ -97,7 +96,9 @@ const AppRoutes = () => {
 
 const focusOfflineState = (node: HTMLElement | null) => { node?.focus() }
 
-const OfflineState = () => {
+type ReconnectProps = { retryConnection: () => void }
+
+const OfflineState = ({ retryConnection }: ReconnectProps) => {
   const [triedAgain, setTriedAgain] = React.useState(false)
   return (
     <main ref={focusOfflineState} tabIndex={-1} className="fixed inset-0 z-[10000] overflow-y-auto bg-slate-50 dark:bg-[#0a0a0c]">
@@ -110,8 +111,8 @@ const OfflineState = () => {
             : 'Reconnect to continue. If you were saving, check whether your changes went through.'}
           action="Try again"
           onAction={() => {
-            onlineManager.setOnline(navigator.onLine)
-            setTriedAgain(true)
+            if (navigator.onLine) retryConnection()
+            else setTriedAgain(true)
           }}
         />
       </div>
@@ -119,17 +120,10 @@ const OfflineState = () => {
   )
 }
 
-const App = () => {
+const App = ({ retryConnection = () => window.location.reload() }: Partial<ReconnectProps>) => {
   const online = useOnline()
 
-  return (
-    <>
-      <div inert={!online}>
-        <AppRoutes />
-      </div>
-      {!online && <OfflineState />}
-    </>
-  )
+  return online ? <AppRoutes /> : <OfflineState retryConnection={retryConnection} />
 }
 
 export default App

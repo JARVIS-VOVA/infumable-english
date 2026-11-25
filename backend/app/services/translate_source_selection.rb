@@ -10,6 +10,8 @@ class TranslateSourceSelection
     end
   end
 
+  class ProviderError < Error; end
+
   PROVIDER_NAMES = { 'groq' => 'Groq', 'openrouter' => 'OpenRouter' }.freeze
   PROVIDER_ERRORS = {
     authorization: ['rejected the saved API key. Check the key in Settings.', :unprocessable_content],
@@ -115,6 +117,6 @@ class TranslateSourceSelection
 
   def raise_provider_error(code)
     message, status = PROVIDER_ERRORS.fetch(code)
-    raise Error.new("#{@provider_name} #{message}", status)
+    raise ProviderError.new("#{@provider_name} #{message}", status)
   end
 end

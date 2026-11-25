@@ -1,3 +1,5 @@
+export class ApiMessageError extends Error {}
+
 export const getApiErrorStatus = (error: unknown) => {
   if (typeof error !== 'object' || error === null) return undefined
   return (error as { response?: { status?: number } }).response?.status
@@ -9,6 +11,7 @@ export const isApiAccessError = (error: unknown) => {
 }
 
 export const getApiErrorMessage = (error: unknown, fallback: string): string => {
+  if (error instanceof ApiMessageError) return error.message
   if (typeof error !== 'object' || error === null) return fallback
   const payload = (error as { response?: { data?: { errors?: unknown; error?: unknown } } }).response?.data
   if (Array.isArray(payload?.errors)) {

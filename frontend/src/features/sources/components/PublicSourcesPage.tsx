@@ -39,7 +39,7 @@ const PublicSourcesPage: React.FC = () => {
       <Card padding="lg">
         <h3 className="text-2xl font-black italic uppercase tracking-tighter mb-4">Public Sources</h3>
         {!showError && !verifiedPage && <p role="status" className="text-slate-600 dark:text-slate-400">Loading sources…</p>}
-        {showError && <RequestState isError title="Could not load public sources" message="Check your connection and try again." action="Try again" onAction={() => { void refetch() }} isLoading={fetchStatus === 'fetching'} />}
+        {showError && <RequestState isError title="Could not load public sources" message={isError ? 'The app server could not load public sources.' : 'Check your connection and try again.'} action="Try again" onAction={() => { void refetch() }} isLoading={fetchStatus === 'fetching'} />}
         {verifiedPage && publicSources.length === 0 && (
           <p className="text-slate-500">No public sources yet.</p>
         )}

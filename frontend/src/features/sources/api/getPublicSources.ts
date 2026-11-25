@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import api from 'src/lib/axios'
-import type { PaginatedResponse } from 'src/types/pagination'
+import { readWithDeadline } from 'src/lib/readWithDeadline'
+import type { PaginationMeta } from 'src/types/pagination'
 import type { PublicSource } from '../types'
 
 type GetPublicSourcesParams = {
@@ -8,8 +9,25 @@ type GetPublicSourcesParams = {
   perPage: number
 }
 
-export const getPublicSources = ({ page, perPage }: GetPublicSourcesParams, signal?: AbortSignal): Promise<PaginatedResponse<PublicSource>> => {
-  return api.get('/api/v1/sources/public', { params: { page, perPage }, signal }).then((res) => res.data)
+type PublicSourcesResponse = { data: PublicSource[]; meta?: PaginationMeta }
+
+const isPublicSourceRow = (source: PublicSource) =>
+  Number.isSafeInteger(source?.id) && source.id > 0 && typeof source.title === 'string' && source.isPublic === true &&
+  (source.authorUsername === undefined || typeof source.authorUsername === 'string') &&
+  (source.termsCount === undefined || (Number.isSafeInteger(source.termsCount) && source.termsCount >= 0))
+
+export const getPublicSources = async ({ page, perPage }: GetPublicSourcesParams, signal?: AbortSignal): Promise<PublicSourcesResponse> => {
+  const { data } = await readWithDeadline(signal, (requestSignal) =>
+    api.get<PublicSourcesResponse>('/api/v1/sources/public', { params: { page, perPage }, signal: requestSignal }),
+  )
+  if (!Array.isArray(data?.data) || !data.data.every(isPublicSourceRow)) {
+    throw new Error('Invalid public sources response')
+  }
+  if (data.meta !== undefined && (!Number.isSafeInteger(data.meta?.currentPage) || data.meta.currentPage < 1 ||
+    !Number.isSafeInteger(data.meta.totalPages) || data.meta.totalPages < 0)) {
+    throw new Error('Invalid public sources pagination')
+  }
+  return data
 }
 
 export const usePublicSources = ({ page, perPage }: GetPublicSourcesParams) => {

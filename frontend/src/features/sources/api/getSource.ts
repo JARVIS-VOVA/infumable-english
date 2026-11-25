@@ -1,6 +1,7 @@
 import { replaceEqualDeep, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AuthUser } from 'src/features/auth/types'
 import api from 'src/lib/axios'
+import { readWithDeadline } from 'src/lib/readWithDeadline'
 import type { Source, SourceDetails } from '../types'
 
 export const sourceKey = (id: number, viewerId: number) => ['source', id, viewerId] as const
@@ -15,8 +16,15 @@ export type SourceSettings = ReturnType<typeof sourceSettings>
 export const isOwnedSourceDetails = (details: SourceDetails | undefined, viewerId: number): details is SourceDetails & Source =>
   details?.userId === viewerId && details.learntCount !== undefined && details.settingsRevision !== undefined
 
-export const getSource = (id: number, signal?: AbortSignal): Promise<SourceDetails> => {
-  return api.get(`/api/v1/sources/${id}`, { signal }).then((res) => res.data)
+export const getSource = async (id: number, signal?: AbortSignal): Promise<SourceDetails> => {
+  const { data } = await readWithDeadline(signal, (requestSignal) =>
+    api.get<SourceDetails>(`/api/v1/sources/${id}`, { signal: requestSignal }),
+  )
+  if (data?.id !== id || typeof data.title !== 'string' || typeof data.isPublic !== 'boolean' ||
+      !Number.isSafeInteger(data.userId) || !Number.isSafeInteger(data.termsCount)) {
+    throw new Error('Invalid source response')
+  }
+  return data
 }
 
 export const useSource = (id: number, viewerId: number) => {

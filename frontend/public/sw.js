@@ -13,14 +13,15 @@ self.addEventListener('fetch', (event) => {
   const { origin, pathname } = new URL(request.url)
   if (origin !== self.location.origin || pathname === '/api' || pathname.startsWith('/api/')) return
 
+  const startedOffline = !self.navigator.onLine
   event.respondWith(fetch(request, { cache: 'no-store' }).catch((error) => {
     if (request.signal.aborted) throw error
-    return offlineNavigation()
+    return offlineNavigation(startedOffline || !self.navigator.onLine)
   }))
 })
 
-function offlineNavigation() {
-  const title = self.navigator.onLine ? 'Could not reach Infumable English' : 'No internet connection'
+function offlineNavigation(wasOffline) {
+  const title = wasOffline ? 'No internet connection' : 'Could not reach Infumable English'
   return new Response(`<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -44,6 +45,18 @@ function offlineNavigation() {
   <p>Check your internet connection and try again.</p>
   <a href="">Try again</a>
 </main>
+<script>
+  let waitingForConnection = ${wasOffline} || !navigator.onLine
+  let reloadRequested = false
+  const reconnect = () => {
+    if (!waitingForConnection || !navigator.onLine || reloadRequested) return
+    reloadRequested = true
+    window.location.reload()
+  }
+  window.addEventListener('offline', () => { waitingForConnection = true })
+  window.addEventListener('online', reconnect)
+  reconnect()
+</script>
 </html>`, {
     status: 503,
     headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },

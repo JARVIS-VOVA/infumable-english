@@ -135,6 +135,48 @@ describe('document navigation', () => {
     expect(worker.fetch.mock.calls.map(([request]) => request.url)).toEqual([origin + path, origin + path])
   })
 
+  it.each([
+    { scenario: 'after the page starts offline', onlineAtStart: false, onlineAtFailure: false, onlineAtLoad: false },
+    { scenario: 'when connectivity returns before the script runs', onlineAtStart: false, onlineAtFailure: false, onlineAtLoad: true },
+    { scenario: 'when connectivity returns before the navigation fails', onlineAtStart: false, onlineAtFailure: true, onlineAtLoad: true },
+    { scenario: 'after the navigation loses connectivity', onlineAtStart: true, onlineAtFailure: false, onlineAtLoad: false },
+    { scenario: 'after a new disconnect on the backend error page', onlineAtStart: true, onlineAtFailure: true, onlineAtLoad: true },
+  ])('reloads the fallback document once $scenario', async ({ onlineAtStart, onlineAtFailure, onlineAtLoad }) => {
+    const worker = loadWorker()
+    worker.navigator.onLine = onlineAtStart
+    let rejectFetch!: (error: Error) => void
+    worker.fetch.mockReturnValueOnce(new Promise<Response>((_, reject) => { rejectFetch = reject }))
+    const navigation = worker.navigate(reviewPath)!
+    worker.navigator.onLine = onlineAtFailure
+    rejectFetch(new TypeError('network unavailable'))
+    const fallback = await navigation
+    const html = await fallback.text()
+    const fallbackScript = html.match(/<script>([\s\S]+?)<\/script>/)?.[1]
+    expect(fallbackScript).toBeDefined()
+
+    const page = new EventTarget()
+    const navigator = { onLine: onlineAtLoad }
+    const reload = vi.fn()
+    runInNewContext(fallbackScript!, {
+      navigator,
+      window: { addEventListener: page.addEventListener.bind(page), location: { reload } },
+    })
+    const navigationWasOffline = !onlineAtStart || !onlineAtFailure
+    if (onlineAtLoad && navigationWasOffline) expect(reload).toHaveBeenCalledExactlyOnceWith()
+    else expect(reload).not.toHaveBeenCalled()
+    if (!navigationWasOffline) {
+      page.dispatchEvent(new Event('online'))
+      expect(reload).not.toHaveBeenCalled()
+      navigator.onLine = false
+      page.dispatchEvent(new Event('offline'))
+    }
+    navigator.onLine = true
+    page.dispatchEvent(new Event('online'))
+    page.dispatchEvent(new Event('online'))
+    expect(reload).toHaveBeenCalledExactlyOnceWith()
+    expect(worker.fetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ url: origin + reviewPath }), { cache: 'no-store' })
+  })
+
   it.each([302, 404, 503])('passes through a real HTTP %i response', async (status) => {
     const worker = loadWorker()
     const serverResponse = new Response(null, { status })
