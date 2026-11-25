@@ -70,7 +70,7 @@ RSpec.describe 'Scheduled push reviews', type: :request do
     end
   end
 
-  it 'advances the long schedule from separate early push and web answers', :aggregate_failures do
+  it 'advances the long schedule from separate early push and web answers up to 30 days', :aggregate_failures do
     messages = []
     allow(WebPushConfig).to receive(:vapid).and_return({})
     allow(WebPush).to receive(:payload_send) { |message:, **| messages << JSON.parse(message, symbolize_names: true) }
@@ -109,6 +109,17 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       expect(response).to have_http_status(:ok)
       expect(json_response[:card]).to include(learning_score: 3, success_count: 5, learnt_at: learnt_at,
                                              next_review_at: 7.days.from_now.as_json)
+
+      [6, 7].each do |success_count|
+        travel 1.day
+        post practice_path, as: :json
+        expect(response).to have_http_status(:ok)
+        post recall_path, params: { snapshot: json_response.fetch(:snapshot), answer: 'remember' }, as: :json
+        expect(response).to have_http_status(:ok)
+        expect(json_response[:card]).to include(learning_score: 3, success_count:, learnt_at: learnt_at,
+                                               next_review_at: 30.days.from_now.as_json)
+      end
+      expect(term.reload).to have_attributes(success_count: 7, next_review_at: 30.days.from_now)
     end
   end
 
@@ -545,7 +556,8 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       end.not_to change { sibling.reload.attributes }
     end
 
-    it 'learns the same card with one success each from dictionary, web and push', :aggregate_failures do
+    it 'learns an untranslated card across dictionary, web and push and resets it after translation',
+       :aggregate_failures do
       term = source.terms.create!(phrase: 'bank')
       get "/api/v1/sources/#{source.id}/terms", params: { learnt: false }
       expect(response).to have_http_status(:ok)
@@ -591,6 +603,21 @@ RSpec.describe 'Scheduled push reviews', type: :request do
         [term.id, dictionary_action], [term.id, RecallSnapshot.read(web_snapshot).presentation_id],
         [term.id, push.fetch('push_review')]
       ])
+
+      learnt_card = present_in_practice
+      expect(learnt_card.fetch(:card)).to include(id: term.id, meaning: nil, learnt: true)
+      patch "/api/v1/terms/#{term.id}", params: {
+        term: { meaning: 'банк' }, expected_content_version: learnt_card.fetch(:card).fetch(:content_version)
+      }, as: :json
+      expect(response).to have_http_status(:accepted)
+      expect(json_response).to include(id: term.id, meaning: 'банк', learning_score: 0, success_count: 0,
+                                       learnt_at: nil, next_review_at: nil)
+
+      post "/api/v1/sources/#{source.id}/terms/#{term.id}/recall",
+           params: { snapshot: learnt_card.fetch(:snapshot), answer: 'remember' }, as: :json
+      expect(response).to have_http_status(:conflict)
+      expect(term.reload).to have_attributes(meaning: 'банк', learning_score: 0, success_count: 0,
+                                             learnt_at: nil, next_review_at: nil)
     end
 
     it 'includes a new push card in due web reviews even when the web working set is full', :aggregate_failures do

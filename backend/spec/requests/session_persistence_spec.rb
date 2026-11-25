@@ -33,14 +33,19 @@ RSpec.describe 'Session persistence', type: :request do
 
     get current_user_path, as: :json
     expect(json_response).to include(id: second_account.id, notification_interval_hours: 4, notifications_paused: false)
-    patch current_user_path,
-          params: { expected_user_id: second_account.id, user: { notifications_paused: true } }, as: :json
+    schedule = {
+      notifications_paused: true, notification_allowed_start_hour: 19, notification_allowed_end_hour: 7,
+      notification_time_zone: 'Europe/Kyiv'
+    }
+    patch current_user_path, params: { expected_user_id: second_account.id, user: schedule }, as: :json
     expect(response).to have_http_status(:ok)
     expect(response.headers.key?('Set-Cookie')).to be(false)
-    expect(second_account.reload).to have_attributes(notification_interval_hours: 4, notifications_paused: true)
+    expected_schedule = schedule.merge(id: second_account.id, notification_interval_hours: 4)
+    expect(json_response).to include(expected_schedule)
+    expect(second_account.reload).to have_attributes(expected_schedule)
 
     get current_user_path, as: :json
-    expect(json_response).to include(id: second_account.id, notifications_paused: true)
+    expect(json_response).to include(expected_schedule)
   end
 
   it 'persists an explicit interval after another write changes it during authentication', :aggregate_failures do

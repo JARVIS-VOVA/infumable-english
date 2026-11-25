@@ -23,7 +23,7 @@ RSpec.describe 'Source translations', type: :request do
     expect(Net::HTTP).not_to have_received(:new)
   end
 
-  it 'validates the provider, card limit, saved selection, target language and key', :aggregate_failures do
+  it 'validates the provider, saved selection, target language and key', :aggregate_failures do
     sign_in_account(owner)
     connect('groq')
     term = source.terms.create!(phrase: 'Banks')
@@ -33,7 +33,7 @@ RSpec.describe 'Source translations', type: :request do
     translate([term.id], provider: 'another')
     expect(response).to have_http_status(:unprocessable_content)
 
-    [[], [term.id, term.id], [term.id, nil], [term.id.to_s], (1..21).to_a].each do |ids|
+    [[], [term.id, term.id], [term.id, nil], [term.id.to_s]].each do |ids|
       translate(ids)
       expect(json_response).to eq(errors: ['Select 1 to 20 saved cards to translate.'])
     end
@@ -51,6 +51,29 @@ RSpec.describe 'Source translations', type: :request do
     translate([term.id])
     expect(json_response).to eq(errors: ['Set a target language for this source before translating.'])
     expect(Net::HTTP).not_to have_received(:new)
+  end
+
+  it 'translates exactly 20 selected cards and rejects 21 before generation', :aggregate_failures do
+    sign_in_account(owner)
+    connect('groq')
+    card_ids = Array.new(21) { |index| source.terms.create!(phrase: "Word #{index + 1}").id }
+    selected = card_ids.first(20)
+    translations = selected.index_with { |id| "Palavra #{id}" }
+    allow(http).to receive(:request) do |request, &receive|
+      expect(prompt(request).fetch(:cards).pluck(:id)).to match_array(selected)
+      receive.call(completion(translations.to_a))
+    end
+
+    translate(card_ids)
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(json_response).to eq(errors: ['Select 1 to 20 saved cards to translate.'])
+    expect(http).not_to have_received(:request)
+
+    translate(selected)
+    expect(response).to have_http_status(:ok)
+    expect(json_response.fetch(:results).pluck(:id, :outcome)).to match_array(selected.map { |id| [id, 'applied'] })
+    expect(source.terms.pluck(:id, :meaning).to_h).to eq(translations.merge(card_ids.last => nil))
+    expect(http).to have_received(:request).with(instance_of(Net::HTTP::Post)).once
   end
 
   it 'sends precisely the manual selection, saves valid partial results and returns authoritative cards',
