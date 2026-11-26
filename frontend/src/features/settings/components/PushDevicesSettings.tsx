@@ -4,7 +4,7 @@ import { formatDeviceDate, getCurrentBrowserDeviceName } from '../utils'
 import { RequestState } from 'src/features/shared/components/RequestState'
 
 const notificationActionBaseClass = 'min-h-11 px-3 py-2 rounded-xl text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2'
-const notificationActionIconClass = 'h-4 w-4'
+const notificationActionIconClass = 'h-4 w-4 shrink-0'
 
 export const PushDevicesSettings = ({ settings }: { settings: ReturnType<typeof usePushSettings> }) => {
   const {
@@ -73,7 +73,7 @@ export const PushDevicesSettings = ({ settings }: { settings: ReturnType<typeof 
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 pl-[52px]">
+            <div className="flex flex-wrap gap-1.5 sm:pl-[52px]">
               <button
                 type="button"
                 onClick={handleEnableNotifications}
@@ -133,7 +133,7 @@ export const PushDevicesSettings = ({ settings }: { settings: ReturnType<typeof 
                   </div>
                 </div>
 
-                <div className="space-y-2 pl-[52px]">
+                <div className="space-y-2 sm:pl-[52px]">
                   <div className="flex flex-wrap gap-1.5">
                     <input
                       type="text"

@@ -118,6 +118,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
                   label="Phrase"
                   placeholder="Enter term or phrase"
                   error={meta.touched && meta.error}
+                  autoFocus={!!termId}
                   fullWidth
                 />
               )}

@@ -13,7 +13,7 @@ export const Footer: React.FC = () => {
           <div className="flex-1 flex justify-center md:justify-start">
             <Link
               to={ROUTES.policy}
-              className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-primary-600 transition-colors italic"
+              className="inline-flex min-h-11 items-center px-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-primary-600 transition-colors italic"
             >
               Policy
             </Link>
@@ -30,7 +30,7 @@ export const Footer: React.FC = () => {
               href={OUTSIDE_ROUTES.urlGitHubRepository}
               target="_blank"
               rel="noopener noreferrer"
-              className="group w-10 h-10 bg-white dark:bg-white/5 hover:bg-primary-500 dark:hover:bg-primary-500 rounded-xl border border-primary-500/10 flex items-center justify-center transition-all duration-300 hover:-translate-y-1 shadow-lg shadow-black/5"
+              className="group size-11 bg-white dark:bg-white/5 hover:bg-primary-500 dark:hover:bg-primary-500 rounded-xl border border-primary-500/10 flex items-center justify-center transition-all duration-300 hover:-translate-y-1 shadow-lg shadow-black/5"
               aria-label="GitHub Repository"
             >
               <img src={gitHubSvg} alt="GitHub" className="w-5 h-5 opacity-40 group-hover:opacity-100 group-hover:invert transition-all dark:invert" />

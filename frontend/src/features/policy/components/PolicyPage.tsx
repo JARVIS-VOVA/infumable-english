@@ -67,10 +67,10 @@ const PolicyPage: React.FC = () => {
         {POLICY_SECTIONS.map((section, index) => (
           <div
             key={section.title}
-            className="glass-card rounded-3xl p-8 border border-primary-500/5 hover:border-primary-500/20 transition-all duration-500 group"
+            className="glass-card rounded-3xl p-5 border border-primary-500/5 hover:border-primary-500/20 transition-all duration-500 group sm:p-8"
             style={{ animationDelay: `${index * 80}ms` }}
           >
-            <div className="flex items-start gap-5">
+            <div className="flex items-start gap-3 sm:gap-5">
               <div className="w-10 h-10 shrink-0 rounded-2xl bg-gradient-to-br from-primary-500/20 to-accent-500/20 flex items-center justify-center text-primary-500 font-black text-sm italic group-hover:scale-110 group-hover:rotate-3 transition-all duration-500">
                 {String(index + 1).padStart(2, '0')}
               </div>
@@ -87,7 +87,7 @@ const PolicyPage: React.FC = () => {
         ))}
 
         {/* Contact footer */}
-        <div className="glass-card rounded-3xl p-8 border border-accent-500/10 mt-10">
+        <div className="glass-card rounded-3xl p-5 border border-accent-500/10 mt-10 sm:p-8">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 shrink-0 rounded-2xl bg-gradient-to-br from-accent-500 to-primary-500 flex items-center justify-center shadow-lg shadow-accent-500/20">
               <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">

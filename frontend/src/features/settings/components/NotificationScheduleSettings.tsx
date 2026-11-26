@@ -46,8 +46,8 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
 
       <form onSubmit={handleNotificationSettingsSubmit} className="space-y-5">
         <fieldset disabled={updateCurrentUserMutation.isPending} className="min-w-0 space-y-5 disabled:opacity-60">
-          <div className="flex flex-wrap gap-x-6 gap-y-3">
-            <label className="flex items-center gap-3 text-sm font-bold text-slate-700 dark:text-slate-200">
+          <div className="flex flex-wrap gap-x-6 gap-y-1">
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-bold text-slate-700 dark:text-slate-200">
               <input
                 type="checkbox"
                 checked={notificationsEnabled}
@@ -57,7 +57,7 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
               Scheduled reminders enabled
             </label>
 
-            <label className="flex items-center gap-3 text-sm font-bold text-slate-700 dark:text-slate-200">
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-bold text-slate-700 dark:text-slate-200">
               <input
                 type="checkbox"
                 checked={notificationsPaused}
@@ -84,7 +84,7 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
             </select>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
             <div className="space-y-2">
               <label htmlFor="allowed-start-hour" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
                 From
@@ -121,7 +121,7 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
               </select>
             </div>
 
-            <div className="space-y-2">
+            <div className="col-span-2 space-y-2 lg:col-span-1">
               <label htmlFor="notification-time-zone" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
                 Timezone
               </label>
@@ -137,7 +137,7 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
                 onClick={() => setDraft((draft) => ({
                   ...draft, notificationTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
                 }))}
-                className="text-xs font-bold text-primary-500 hover:underline"
+                className="inline-flex min-h-11 items-center text-left text-xs font-bold text-primary-500 hover:underline"
               >
                 Use browser timezone
               </button>

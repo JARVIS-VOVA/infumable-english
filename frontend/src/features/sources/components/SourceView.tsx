@@ -387,6 +387,7 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                   value={sourceEditor.draft.title}
                   onChange={(event) => updateSourceDraft({ title: event.target.value })}
                   disabled={isSavingSource}
+                  autoFocus
                   fullWidth
                 />
                 <Input
@@ -399,7 +400,7 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                   disabled={isSavingSource}
                   fullWidth
                 />
-                <label className="inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
                   <input
                     type="checkbox"
                     checked={sourceEditor.draft.isPublic}
@@ -408,7 +409,7 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                   />
                   Public source
                 </label>
-                <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
                   <input
                     type="checkbox"
                     checked={sourceEditor.draft.pushEnabled}
@@ -567,7 +568,7 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                   </p>
                   <div
                     {...getRootProps()}
-                    className={`rounded-2xl border border-dashed p-6 transition-colors ${isDragActive
+                    className={`rounded-2xl border border-dashed p-4 transition-colors sm:p-6 ${isDragActive
                       ? 'border-primary-500 bg-primary-500/5'
                       : 'border-slate-300 dark:border-white/15'
                       }`}
@@ -675,7 +676,7 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                               <label className="flex items-center gap-2">
                                 Provider
                                 <select
-                                  className="min-h-9 rounded-lg border border-slate-300 bg-transparent px-2 dark:border-white/20"
+                                  className="min-h-11 rounded-lg border border-slate-300 bg-transparent px-2 text-base dark:border-white/20"
                                   value={translation.provider}
                                   onChange={(event) => {
                                     const provider = translation.providers.find((option) => option === event.target.value)
@@ -777,7 +778,7 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                             <div className="min-w-0 flex-1">
                               <div className="flex items-start gap-2">
                                 {isOwner && term.phrase && contentVersion !== undefined && (
-                                  <label className="-my-1 -ml-1 grid size-8 shrink-0 place-items-center">
+                                  <label className="-my-1 -ml-1 grid size-8 shrink-0 cursor-pointer place-items-center pointer-coarse:-my-2 pointer-coarse:-ml-2 pointer-coarse:size-11">
                                     <input
                                       type="checkbox"
                                       className="size-4"

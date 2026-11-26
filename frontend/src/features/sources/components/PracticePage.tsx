@@ -440,8 +440,8 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
                     One correct meaning is enough to choose Remember.
                   </p>
                   <div className="grid grid-cols-2 gap-3">
-                    <Button aria-describedby={answerHintId} variant="outline" disabled={blocked} onClick={() => answer('forgot')}>Forgot</Button>
-                    <Button aria-describedby={answerHintId} disabled={blocked} onClick={() => answer('remember')}>Remember</Button>
+                    <Button aria-describedby={answerHintId} variant="outline" disabled={blocked} onClick={() => answer('forgot')} className="max-sm:px-3">Forgot</Button>
+                    <Button aria-describedby={answerHintId} disabled={blocked} onClick={() => answer('remember')} className="max-sm:px-3">Remember</Button>
                   </div>
                 </div>
               </>

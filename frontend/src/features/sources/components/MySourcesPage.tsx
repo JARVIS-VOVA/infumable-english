@@ -128,9 +128,10 @@ const MySourcesPage: React.FC = () => {
                       label="Title"
                       value={editTitle}
                       onChange={(event) => setEditTitle(event.target.value)}
+                      autoFocus
                       fullWidth
                     />
-                    <label className="inline-flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                    <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
                       <input
                         type="checkbox"
                         checked={editIsPublic}

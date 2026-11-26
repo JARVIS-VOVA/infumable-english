@@ -266,13 +266,32 @@ const TextImportAttempt = ({ sourceId, onSaved, hasAttemptedConfirmation, onReta
           Remove any new cards you don’t want to add. Frequencies include every word in the confirmed files and text that the server recognizes.
           {skippedWords > 0 && ` ${skippedWords} ${skippedWords === 1 ? 'word form was' : 'word forms were'} skipped because the server does not recognize the characters.`}
         </p>}
-        <div role="region" aria-label="Word frequencies" tabIndex={0} className={`max-h-80 overflow-y-auto rounded-xl border border-slate-200 dark:border-white/15 ${controlClass}`}>
+        {draftId && <p role="status" className="text-sm font-medium">{selected.size} {selected.size === 1 ? 'new card' : 'new cards'} selected</p>}
+        {action === 'preview' && <p role="status" className="text-sm">Checking the Source for existing words…</p>}
+        {errorMessage}
+        {draftId ? <div className="flex flex-wrap gap-2">
+          <Button ref={saveButton} type="submit" isLoading={action === 'save'} disabled={pending}>
+            {hasAttemptedConfirmation ? 'Retry save' : newSource ? 'Create source' : 'Save import'}
+          </Button>
+          <Button type="button" variant="outline" isLoading={action === 'cancel'} disabled={pending} onClick={cancel}>
+            Cancel preview
+          </Button>
+        </div> : !pending && <div className="flex flex-wrap gap-2">
+          <Button type="button" onClick={() => { void loadDraft(frequencies) }}>Retry preview</Button>
+          <Button type="button" variant="outline" onClick={() => {
+            setError('')
+            setFrequencies(undefined)
+            setInputResults([])
+            setRestoredFiles(files.length > 0)
+          }}>Back</Button>
+        </div>}
+        <div role="region" aria-label="Word frequencies" tabIndex={0} className={`max-h-[min(20rem,55dvh)] overflow-y-auto scroll-pt-10 scroll-pb-2 rounded-xl border border-slate-200 dark:border-white/15 ${controlClass}`}>
           <table className="w-full table-fixed text-left text-sm">
             <thead className="sticky top-0 bg-slate-100 text-slate-700 dark:bg-slate-900 dark:text-slate-300">
               <tr>
-                <th scope="col" className="px-3 py-2 font-semibold">Word</th>
-                <th scope="col" className="w-20 px-3 py-2 text-right font-semibold sm:w-28">Added</th>
-                <th scope="col" className="w-16 px-3 py-2 text-right font-semibold sm:w-28">Total</th>
+                <th scope="col" className="px-2 py-2 font-semibold sm:px-3">Word</th>
+                <th scope="col" className="w-[22%] px-2 py-2 text-right font-semibold sm:px-3 lg:w-28">Added</th>
+                <th scope="col" className="w-[22%] px-2 py-2 text-right font-semibold sm:px-3 lg:w-28">Total</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-white/10">
@@ -285,7 +304,7 @@ const TextImportAttempt = ({ sourceId, onSaved, hasAttemptedConfirmation, onReta
               )}
               {visibleWords.map((word) => (
                 <tr key={word.key}>
-                  <td className="px-3 py-2 [overflow-wrap:anywhere]">
+                  <td className="px-2 py-2 sm:px-3">
                     {word.existing ? (
                       <span>
                         {word.phrase}{' '}
@@ -306,32 +325,13 @@ const TextImportAttempt = ({ sourceId, onSaved, hasAttemptedConfirmation, onReta
                       </div>
                     ) : word.phrase}
                   </td>
-                  <td className="px-3 py-2 text-right tabular-nums">{word.addedOccurrences}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{word.totalOccurrences ?? '—'}</td>
+                  <td className="px-2 py-2 text-right tabular-nums sm:px-3">{word.addedOccurrences}</td>
+                  <td className="px-2 py-2 text-right tabular-nums sm:px-3">{word.totalOccurrences ?? '—'}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        {draftId && <p role="status" className="text-sm font-medium">{selected.size} {selected.size === 1 ? 'new card' : 'new cards'} selected</p>}
-        {action === 'preview' && <p role="status" className="text-sm">Checking the Source for existing words…</p>}
-        {errorMessage}
-        {draftId ? <div className="flex flex-wrap gap-2">
-          <Button ref={saveButton} type="submit" isLoading={action === 'save'} disabled={pending}>
-            {hasAttemptedConfirmation ? 'Retry save' : newSource ? 'Create source' : 'Save import'}
-          </Button>
-          <Button type="button" variant="outline" isLoading={action === 'cancel'} disabled={pending} onClick={cancel}>
-            Cancel preview
-          </Button>
-        </div> : !pending && <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={() => { void loadDraft(frequencies) }}>Retry preview</Button>
-          <Button type="button" variant="outline" onClick={() => {
-            setError('')
-            setFrequencies(undefined)
-            setInputResults([])
-            setRestoredFiles(files.length > 0)
-          }}>Back</Button>
-        </div>}
       </form>
     )
   }
@@ -359,7 +359,7 @@ const TextImportAttempt = ({ sourceId, onSaved, hasAttemptedConfirmation, onReta
           accept=".txt,.srt,.vtt,.epub"
           multiple
           disabled={pending}
-          className={`block max-w-full rounded-lg text-sm text-slate-700 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:font-semibold dark:text-slate-300 dark:file:bg-slate-800 dark:file:text-slate-100 ${controlClass}`}
+          className={`block max-w-full rounded-lg text-sm text-slate-700 file:mr-3 file:min-h-11 file:cursor-pointer file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:font-semibold dark:text-slate-300 dark:file:bg-slate-800 dark:file:text-slate-100 ${controlClass}`}
           onChange={(event) => {
             setFiles(Array.from(event.target.files ?? []))
             setRestoredFiles(false)
@@ -368,7 +368,7 @@ const TextImportAttempt = ({ sourceId, onSaved, hasAttemptedConfirmation, onReta
         {restoredFiles && <p className="text-sm [overflow-wrap:anywhere]">Selected files {files.map((file) => file.name).join(', ')}</p>}
       </div>
       {newSource && (
-        <label className="flex min-h-8 w-fit cursor-pointer items-center gap-3 text-sm">
+        <label className="flex min-h-11 w-fit cursor-pointer items-center gap-3 text-sm">
           <input type="checkbox" className={controlClass} checked={isPublic} disabled={pending} onChange={(event) => setIsPublic(event.target.checked)} />
           Make source public
         </label>

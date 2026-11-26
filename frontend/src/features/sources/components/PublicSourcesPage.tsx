@@ -47,7 +47,7 @@ const PublicSourcesPage: React.FC = () => {
           {publicSources.map((source) => (
             <div key={source.id} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 dark:border-white/10 px-4 py-4">
               <div className="min-w-0 flex-1 basis-44">
-                <Link to={`${ROUTES.sources}/${source.id}`} className="font-bold text-slate-900 underline underline-offset-2 hover:text-primary-700 dark:text-white dark:hover:text-primary-300 [overflow-wrap:anywhere]">
+                <Link to={`${ROUTES.sources}/${source.id}`} className="font-bold text-slate-900 underline underline-offset-2 hover:text-primary-700 dark:text-white dark:hover:text-primary-300 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">
                   {source.title}
                 </Link>
                 <p className="text-sm text-slate-500 dark:text-slate-400">

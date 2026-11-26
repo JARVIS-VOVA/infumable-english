@@ -48,6 +48,7 @@ export const PaginationControls: React.FC<PaginationControlsProps> = ({
           key={page}
           size="sm"
           variant={page === currentPage ? 'primary' : 'outline'}
+          aria-current={page === currentPage ? 'page' : undefined}
           onClick={() => onPageChange(page)}
         >
           {page}

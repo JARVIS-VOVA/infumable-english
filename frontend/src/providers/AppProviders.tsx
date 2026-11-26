@@ -53,7 +53,7 @@ export const AppProviders: React.FC<AppProvidersProps> = ({ children }) => {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeModeContext.Provider value={{ themeMode, toggleThemeMode }}>
-        <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0a0a0c] dark:text-slate-50 transition-colors duration-300">
+        <div className="min-h-dvh bg-slate-50 text-slate-900 dark:bg-[#0a0a0c] dark:text-slate-50 transition-colors duration-300">
           <Toaster position="top-right" />
           {children}
         </div>

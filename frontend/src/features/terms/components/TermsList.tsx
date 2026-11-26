@@ -140,7 +140,7 @@ export const TermsList: React.FC = () => {
                   padding="none"
                 >
                   {editingTerm?.id === term.id ? (
-                    <div className="p-8 md:p-10">
+                    <div className="p-5 sm:p-8 md:p-10">
                       <TermForm
                         initialValues={editingTerm}
                         onSuccess={() => {
