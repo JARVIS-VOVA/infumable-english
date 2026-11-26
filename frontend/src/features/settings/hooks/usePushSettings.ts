@@ -1,6 +1,7 @@
 import React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getApiErrorMessage } from 'src/lib/apiError'
+import { requiresHomeScreenForPush } from 'src/lib/appInstallation'
 import toast from 'react-hot-toast'
 import {
   deletePushSubscriptionDevice,
@@ -15,6 +16,9 @@ import {
   type PushSubscriptionDevice,
 } from 'src/features/notifications/api/pushNotifications'
 
+const getNotificationPermission = (): NotificationPermission | 'unsupported' =>
+  isPushNotificationSupported() ? Notification.permission : 'unsupported'
+
 export const usePushSettings = (userId: number) => {
   const queryClient = useQueryClient()
   const devicesKey = ['pushSubscriptions', userId]
@@ -23,9 +27,7 @@ export const usePushSettings = (userId: number) => {
   // Only local edits live here; fetched device names remain in the query cache.
   const [deviceNames, setDeviceNames] = React.useState<Record<number, string>>({})
   const [currentEndpoint, setCurrentEndpoint] = React.useState<string | null>(null)
-  const [notificationPermission, setNotificationPermission] = React.useState<NotificationPermission | 'unsupported'>(
-    () => isPushNotificationSupported() ? Notification.permission : 'unsupported'
-  )
+  const [notificationPermission, setNotificationPermission] = React.useState(getNotificationPermission)
   const [isCheckingBrowser, setIsCheckingBrowser] = React.useState(true)
   const [isEnablingNotifications, setIsEnablingNotifications] = React.useState(false)
   const [renamingDeviceId, setRenamingDeviceId] = React.useState<number | null>(null)
@@ -77,10 +79,9 @@ export const usePushSettings = (userId: number) => {
     setIsEnablingNotifications(true)
 
     try {
-      await queryClient.cancelQueries({ queryKey: devicesKey })
       const { browserSubscription, device } = await subscribeToPushNotifications()
+      await queryClient.cancelQueries({ queryKey: devicesKey })
       setCurrentEndpoint(browserSubscription.endpoint)
-      setNotificationPermission(Notification.permission)
       setPushDevices((devices) => {
         const nextDevices = devices.filter((item) => item.id !== device.id && item.endpoint !== currentEndpoint)
         return [device, ...nextDevices]
@@ -89,6 +90,7 @@ export const usePushSettings = (userId: number) => {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to enable notifications')
     } finally {
+      setNotificationPermission(getNotificationPermission())
       setIsEnablingNotifications(false)
     }
   }
@@ -166,7 +168,7 @@ export const usePushSettings = (userId: number) => {
         const subscription = await getCurrentPushSubscription()
         await subscription?.unsubscribe()
         setCurrentEndpoint(null)
-        setNotificationPermission(isPushNotificationSupported() ? Notification.permission : 'unsupported')
+        setNotificationPermission(getNotificationPermission())
       }
 
       setPushDevices((devices) => devices.filter((item) => item.id !== device.id))
@@ -188,6 +190,10 @@ export const usePushSettings = (userId: number) => {
   const shouldShowCurrentBrowserPlaceholder = !currentDevice && isNotificationsSupported
   const isCurrentDeviceEnabled = !!currentDevice?.enabled
   const notificationsStatus = (() => {
+    if (requiresHomeScreenForPush()) {
+      return 'Home Screen app required for notifications'
+    }
+
     if (isCheckingNotifications) {
       return 'Checking...'
     }

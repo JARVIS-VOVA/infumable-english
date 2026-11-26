@@ -2,6 +2,7 @@ import { Bell, BellOff, MonitorSmartphone, Power, PowerOff, Send, Trash2 } from 
 import type { usePushSettings } from '../hooks/usePushSettings'
 import { formatDeviceDate, getCurrentBrowserDeviceName } from '../utils'
 import { RequestState } from 'src/features/shared/components/RequestState'
+import { InstallAppSettings } from './InstallAppSettings'
 
 const notificationActionBaseClass = 'min-h-11 px-3 py-2 rounded-xl text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2'
 const notificationActionIconClass = 'h-4 w-4 shrink-0'
@@ -39,7 +40,7 @@ export const PushDevicesSettings = ({ settings }: { settings: ReturnType<typeof 
           <h3 className="text-2xl font-black italic uppercase tracking-tighter text-slate-900 dark:text-white">
             Notifications
           </h3>
-          <p className="mt-2 text-xs font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+          <p className="mt-2 text-xs font-bold uppercase tracking-widest text-slate-600 dark:text-slate-400">
             {notificationsStatus}
           </p>
         </div>
@@ -47,6 +48,8 @@ export const PushDevicesSettings = ({ settings }: { settings: ReturnType<typeof 
           {isCurrentDeviceEnabled ? <Bell className="h-5 w-5" /> : <BellOff className="h-5 w-5" />}
         </div>
       </div>
+
+      <InstallAppSettings />
 
       <div className="space-y-3">
         {!!devicesError && <RequestState isError title="Could not load your devices" action="Try again" onAction={() => { void refetchDevices() }} />}

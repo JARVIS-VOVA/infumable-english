@@ -1,4 +1,5 @@
 import api from 'src/lib/axios'
+import { requiresHomeScreenForPush } from 'src/lib/appInstallation'
 import { BACKEND_URL } from 'src/config/env'
 import type { PaginatedResponse } from 'src/types/pagination'
 
@@ -111,7 +112,10 @@ const APP_WORKER_SCOPE = '/'
 const isServiceWorkerSupported = () => window.isSecureContext && 'serviceWorker' in navigator
 
 export const isPushNotificationSupported = () =>
-  isServiceWorkerSupported() && 'PushManager' in window && 'Notification' in window
+  isServiceWorkerSupported() &&
+  typeof window.PushManager === 'function' &&
+  typeof window.Notification?.requestPermission === 'function' &&
+  !requiresHomeScreenForPush()
 
 export const getCurrentPushSubscription = async (): Promise<PushSubscription | null> => {
   if (!isPushNotificationSupported()) {

@@ -1,3 +1,5 @@
+import { getAppleMobileDevice } from 'src/lib/appInstallation'
+
 export const formatDeviceDate = (value: string) => {
   const date = new Date(value)
 
@@ -40,13 +42,8 @@ export const getCurrentBrowserDeviceName = () => {
   })()
 
   const platformName = (() => {
-    if (/iPhone/.test(userAgent)) {
-      return 'iPhone'
-    }
-
-    if (/iPad/.test(userAgent)) {
-      return 'iPad'
-    }
+    const appleDevice = getAppleMobileDevice()
+    if (appleDevice) return appleDevice
 
     if (/Android/.test(userAgent)) {
       return 'Android'
@@ -69,4 +66,3 @@ export const getCurrentBrowserDeviceName = () => {
 
   return platformName ? `${browserName} on ${platformName}` : browserName
 }
-

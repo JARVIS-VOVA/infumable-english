@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Term, UpdateTermDTO } from 'src/features/terms/types'
 import api from 'src/lib/axios'
 import App from './App'
@@ -13,8 +13,12 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
 })
+afterEach(() => vi.restoreAllMocks())
 
-it('preserves the intended word when authentication changes on the login route', async () => {
+it.each(['desktop', 'iPhone browser tab'])('opens the intended word after authentication in %s', async (browser) => {
+  if (browser === 'iPhone browser tab') {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)')
+  }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   client.setQueryData(['user'], { id: 1, username: 'Reader', email: 'reader@example.com' })
   vi.mocked(api.get).mockResolvedValue({ data: { id: 7, phrase: 'intended word', meaning: 'definition' } })
