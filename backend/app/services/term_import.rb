@@ -33,7 +33,7 @@ class TermImport
       changed_ids = @rows.filter_map do |row|
         import_row(sources.fetch(row.source_id), row, cards.fetch(row.source_id), known_pairs)&.id
       end.uniq
-      Term.with_observed_frequency.in_order_of(:id, changed_ids).to_a
+      Term.in_order_of(:id, changed_ids).to_a
     end
   end
 
@@ -102,7 +102,7 @@ class TermImport
     card = group.blank_cards.shift
     if card
       card.lock!
-      card.update!(meaning: row.meaning, normalized_phrase: phrase_key)
+      card.update!(meaning: row.meaning)
       group.meanings.delete(nil) if group.blank_cards.empty?
     else
       card = source.add_card!({ phrase: row.phrase, meaning: row.meaning }, known_pairs: known_pairs)

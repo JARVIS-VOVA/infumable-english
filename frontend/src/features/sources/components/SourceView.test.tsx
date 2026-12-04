@@ -8,8 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { utils, write } from 'xlsx'
 import api from 'src/lib/axios'
 import { AppProviders } from 'src/providers/AppProviders'
-import type { PublicSource, Source, SourceDetails, SourceTerm } from '../types'
-import { sourceKey, sourceSettingsKey } from '../api/getSource'
+import type { PublicSource, Source, SourceTerm } from '../types'
+import { sourceKey } from '../api/getSource'
 import { sourceDuplicatesKey, type SourceDuplicateGroup } from '../api/sourceDuplicates'
 import { epubCounts, epubFixture, epubFrequencies } from '../testFixtures/epubFixture'
 import { prepareTextImport } from '../textImport'
@@ -34,26 +34,24 @@ const textImportsPath = '/api/v1/text_imports'
 const uploadTextLabel = 'Upload TXT, SRT, VTT, or EPUB files'
 const otherSourcePath = '/sources/20'
 const otherSource: Source = {
-  id: 20, title: 'Another source', isPublic: false, userId: author.id, targetLanguage: null, settingsRevision: 0,
+  id: 20, title: 'Another source', userId: author.id,
 }
 let source: Source
 let terms: SourceTerm[]
 let duplicateGroups: SourceDuplicateGroup[]
-let currentUser: typeof reader
+let currentUser: typeof reader & { translationLanguage?: string | null }
 let importWorkers: TestTextImportWorker[]
 
 const sourceSummary = (): PublicSource => ({
   id: source.id,
   title: source.title,
-  isPublic: source.isPublic,
   userId: source.userId,
-  targetLanguage: source.targetLanguage,
   authorUsername: source.authorUsername,
   termsCount: terms.length,
 })
 
 const saveSourceSettings = (changes: Partial<Source>) => {
-  source = { ...source, ...changes, settingsRevision: source.settingsRevision + 1 }
+  source = { ...source, ...changes}
   return { data: source }
 }
 
@@ -83,7 +81,7 @@ const numberedTerms = (count: number) => Array.from({ length: count }, (_, index
   priority: 6,
   sourceId: source.id,
   learnt: false,
-  contentVersion: index + 1,
+
 }))
 
 const deferredRead = () => {
@@ -92,17 +90,13 @@ const deferredRead = () => {
   return { promise, release }
 }
 
-const failedConfirmation = (rollback: boolean) => rollback
-  ? { response: { status: 422, data: { errors: ['Could not confirm the import. Try saving again.'] } } }
-  : new Error('Connection lost before receiving confirmation')
-
 const duplicateGroup = (phrase: string, id: number): SourceDuplicateGroup => ({
   phrase,
   phraseKey: phrase.toLowerCase(),
   observedFrequency: 7,
   terms: [
-    { id, phrase, meaning: 'first translation', learnt: true, contentVersion: 2 },
-    { id: id + 1, phrase: phrase.toUpperCase(), meaning: 'second translation', learnt: false, contentVersion: 4 },
+    { id, phrase, meaning: 'first translation', learnt: true},
+    { id: id + 1, phrase: phrase.toUpperCase(), meaning: 'second translation', learnt: false},
   ],
 })
 
@@ -193,10 +187,8 @@ beforeEach(() => {
   source = {
     id: 10,
     title: 'Published dictionary',
-    isPublic: true,
     userId: author.id,
-    targetLanguage: null,
-    settingsRevision: 0,
+
     authorUsername: author.username,
   }
   terms = []
@@ -211,17 +203,16 @@ beforeEach(() => {
     const isOwner = currentUser.id === source.userId
     switch (url) {
       case '/api/v1/current_user': return { data: currentUser }
-      case '/api/v1/translation_provider_keys': return {
-        data: [{ provider: 'groq', connected: true }, { provider: 'openrouter', connected: true }],
+      case '/api/v1/ai_provider_keys': return {
+        data: [{ id: 1, provider: 'groq', name: 'Key 1', defaultModel: 'openai/gpt-oss-20b', connected: true }, { id: 2, provider: 'openrouter', name: 'Key 2', defaultModel: 'openai/gpt-oss-20b', connected: true }],
       }
       case '/api/v1/sources': return { data: { data: [{ ...source, termsCount: terms.length }] } }
-      case publicSourcesPath: return { data: { data: source.isPublic ? [sourceSummary()] : [] } }
+      case publicSourcesPath: return { data: { data: [sourceSummary()] } }
       case `/api/v1${sourcePath}`: {
         if (!isOwner) return { data: sourceSummary() }
 
         const learntCount = terms.filter((term) => term.learnt).length
-        const learningCount = terms.filter((term) => !term.learnt && term.nextReviewAt).length
-        const endOfToday = new Date().setHours(23, 59, 59, 999)
+        const learningCount = terms.filter((term) => !term.learnt && term.lastReviewedAt).length
         return { data: {
           ...source,
           termsCount: terms.length,
@@ -229,7 +220,6 @@ beforeEach(() => {
           unlearntCount: terms.length - learntCount,
           learningCount,
           newCount: terms.length - learntCount - learningCount,
-          reviewTodayCount: terms.filter((term) => term.nextReviewAt && Date.parse(term.nextReviewAt) <= endOfToday).length,
           untranslatedCount: terms.filter((term) => !term.meaning?.trim()).length,
           resetProgressSnapshot: 'reset-snapshot',
         } }
@@ -242,7 +232,7 @@ beforeEach(() => {
         return {
           data: {
             data: filtered.slice((currentPage - 1) * 10, currentPage * 10).map((term) => isOwner
-              ? { ...term, learningSnapshot: `snapshot-${term.id}-${term.contentVersion}` }
+              ? { ...term, learningSnapshot: `snapshot-${term.id}` }
               : term),
             meta: { currentPage, totalPages, totalCount: filtered.length, perPage: 10 },
           },
@@ -274,13 +264,12 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('opening a practice card in its source dictionary', () => {
   beforeEach(() => {
-    currentUser = author
-    source.targetLanguage = 'uk'
+    currentUser = { ...author, translationLanguage: 'uk' }
   })
 
   it('accepts both answers for a saved card without a definition and translates the exact card only on request', async () => {
     terms = numberedTerms(12)
-    const card = { ...terms[10], phrase: 'Banks', meaning: null, contentVersion: 11, learningThreshold: 3, learningScore: 0 }
+    const card = { ...terms[10], phrase: 'Banks', meaning: null, learningThreshold: 3, successCount: 0 }
     terms[10] = card
     terms[0] = { ...terms[0], phrase: card.phrase }
     const practicePath = `/api/v1${sourcePath}/practice`
@@ -298,16 +287,16 @@ describe('opening a practice card in its source dictionary', () => {
       if (url === practicePath) {
         const { answeredSnapshot } = body as { answeredSnapshot?: string }
         return { data: {
-          card: { ...terms[10], learningScore: score }, snapshot: `practice-${++shown}`,
+          card: { ...terms[10], successCount: score }, snapshot: `practice-${++shown}`,
           progress: { unlearntCount: terms.length }, learningEpoch: 0, answeredSnapshotCurrent: !!answeredSnapshot,
         } }
       }
       if (url === recallPath(card.id)) {
         score = (body as { answer: string }).answer === 'remember' ? 1 : 0
-        return { data: { card: { ...card, learningScore: score } } }
+        return { data: { card: { ...card, successCount: score } } }
       }
       if (url === sourceTranslatePath) {
-        const translatedCard = { ...card, meaning: 'банки', automaticTranslation: true, contentVersion: card.contentVersion + 1 }
+        const translatedCard = { ...card, meaning: 'банки'}
         terms[10] = translatedCard
         return { data: { results: [{ id: card.id, outcome: 'applied', card: translatedCard }] } }
       }
@@ -339,20 +328,20 @@ describe('opening a practice card in its source dictionary', () => {
     expect(screen.queryByText('definition 1')).toBeNull()
     expect(selectCard.checked).toBe(false)
     expect(screen.queryByRole('button', { name: 'Translate' })).toBeNull()
-    expect(vi.mocked(api.get).mock.calls.some(([url]) => url === '/api/v1/translation_provider_keys')).toBe(false)
+    expect((await screen.findByLabelText('Translation key') as HTMLSelectElement).value).toBe('')
     expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([
       practicePath, recallPath(card.id), practicePath, recallPath(card.id), practicePath,
     ])
 
     await user.click(selectCard)
-    await user.selectOptions(await screen.findByLabelText('Provider'), 'openrouter')
+    await user.selectOptions(await screen.findByLabelText('Translation key'), '2')
     expect(vi.mocked(api.post).mock.calls.some(([url]) => url === sourceTranslatePath)).toBe(false)
     await user.click(screen.getByRole('button', { name: 'Translate' }))
 
     expect(await screen.findByText('банки')).toBeTruthy()
     await waitFor(() => expect(cardReads).toBeGreaterThan(1))
     expect(api.post).toHaveBeenLastCalledWith(sourceTranslatePath, {
-      expectedUserId: author.id, provider: 'openrouter', cards: [{ id: card.id, phrase: card.phrase }],
+      expectedUserId: author.id, providerKeyId: 2, model: 'openai/gpt-oss-20b', cards: [{ id: card.id, phrase: card.phrase }],
     })
     await act(async () => { dictionaryReload.release() })
   })
@@ -361,7 +350,7 @@ describe('opening a practice card in its source dictionary', () => {
     { current: 0, scenario: 'refreshes the current card' },
     { current: 1, scenario: 'keeps the draft open on another card' },
   ])('$scenario when translation finishes after returning to practice', async ({ current }) => {
-    const untranslated = numberedTerms(2).map((term) => ({ ...term, meaning: null, learningScore: 2, learningThreshold: 3 }))
+    const untranslated = numberedTerms(2).map((term) => ({ ...term, meaning: null, successCount: 2, learningThreshold: 3 }))
     terms = untranslated
     const translated = untranslated[0]
     const currentCard = untranslated[current]
@@ -372,12 +361,12 @@ describe('opening a practice card in its source dictionary', () => {
     vi.mocked(api.post).mockImplementation(async (url, body) => {
       if (url === sourceTranslatePath) {
         await response.promise
-        const receipt = { ...translated, meaning: 'API translation', contentVersion: translated.contentVersion + 1 }
-        terms[0] = { ...receipt, meaning: 'Current server definition', contentVersion: receipt.contentVersion + 1, learningScore: 0 }
+        const receipt = { ...translated, meaning: 'API translation'}
+        terms[0] = { ...receipt, meaning: 'Current server definition', successCount: 0 }
         return { data: { results: [{ id: receipt.id, outcome: 'applied', card: receipt }] } }
       }
       if (url === practicePath) {
-        const snapshot = terms[current].contentVersion === currentCard.contentVersion ? resumeSnapshot : updatedSnapshot
+        const snapshot = terms[current].meaning === currentCard.meaning ? resumeSnapshot : updatedSnapshot
         return { data: { card: terms[current], snapshot, learningEpoch: 0, progress: { unlearntCount: 2 } } }
       }
       if (url === recallPath(currentCard.id)) {
@@ -390,7 +379,7 @@ describe('opening a practice card in its source dictionary', () => {
     renderSources(`${sourcePath}?term_id=${translated.id}`)
 
     await actions.click(await screen.findByRole('checkbox', { name: `Select for translation: ${translated.phrase}` }))
-    await screen.findByLabelText('Provider')
+    await actions.selectOptions(await screen.findByLabelText('Translation key'), '1')
     await actions.click(screen.getByRole('button', { name: 'Translate' }))
     await actions.click(screen.getByRole('button', { name: 'Practice' }))
     await screen.findByRole('heading', { name: currentCard.phrase })
@@ -421,10 +410,10 @@ describe('opening a practice card in its source dictionary', () => {
 
   it('resumes the translated card as a preview when translation finishes in the dictionary', async () => {
     const [first, next] = numberedTerms(2)
-    const blank = { ...first, meaning: null, learnt: true, learningScore: 3, learningThreshold: 3 }
+    const blank = { ...first, meaning: null, learnt: true, successCount: 3, learningThreshold: 3 }
     const translated = {
-      ...blank, meaning: 'Translated before returning', automaticTranslation: true, learnt: false,
-      learningScore: 0, contentVersion: blank.contentVersion + 1,
+      ...blank, meaning: 'Translated before returning', learnt: false,
+      successCount: 0,
     }
     terms = [blank, next]
     const practicePath = `/api/v1${sourcePath}/practice`
@@ -448,7 +437,7 @@ describe('opening a practice card in its source dictionary', () => {
 
     await actions.click(await screen.findByRole('link', { name: 'Open in dictionary' }))
     await actions.click(await screen.findByRole('checkbox', { name: `Select for translation: ${blank.phrase}` }))
-    await screen.findByLabelText('Provider')
+    await actions.selectOptions(await screen.findByLabelText('Translation key'), '1')
     await actions.click(screen.getByRole('button', { name: 'Translate' }))
     expect(await screen.findByText('1 translated.')).toBeTruthy()
     expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([practicePath, sourceTranslatePath])
@@ -466,10 +455,10 @@ describe('opening a practice card in its source dictionary', () => {
 
   it('edits a saved card directly in its source dictionary', async () => {
     terms = numberedTerms(12)
-    const card = { ...terms[11], meaning: null, learnt: true, contentVersion: 12 }
+    const card = { ...terms[11], meaning: null, learnt: true}
     terms[11] = card
     vi.mocked(api.patch).mockImplementationOnce(async () => {
-      const updatedCard = { ...card, meaning: 'ручний переклад', learnt: false, contentVersion: card.contentVersion + 1 }
+      const updatedCard = { ...card, meaning: 'ручний переклад', learnt: false}
       terms[11] = updatedCard
       return { data: updatedCard }
     })
@@ -483,7 +472,7 @@ describe('opening a practice card in its source dictionary', () => {
 
     expect(await screen.findByText('ручний переклад')).toBeTruthy()
     expect(api.patch).toHaveBeenCalledExactlyOnceWith(`/api/v1/terms/${card.id}`, {
-      term: { phrase: card.phrase, meaning: 'ручний переклад' }, expectedContentVersion: card.contentVersion,
+      term: { phrase: card.phrase, meaning: 'ручний переклад' },
     })
     expect(api.post).not.toHaveBeenCalled()
   })
@@ -518,9 +507,16 @@ describe('opening a practice card in its source dictionary', () => {
 
 describe('explicit source translation', () => {
   beforeEach(() => {
-    currentUser = author
-    source = { ...source, targetLanguage: 'uk' }
+    currentUser = { ...author, translationLanguage: 'uk' }
     terms = numberedTerms(3).map((term) => ({ ...term, meaning: null }))
+  })
+
+  it('directs the owner to Settings when the account translation language is unset', async () => {
+    currentUser = author
+    renderSources()
+
+    expect((await screen.findByRole('link', { name: 'Settings' })).getAttribute('href')).toBe('/settings')
+    expect(api.post).not.toHaveBeenCalled()
   })
 
   it('sends only the selected cards on Translate and shows the paid results before the dictionary reload completes', async () => {
@@ -534,7 +530,7 @@ describe('explicit source translation', () => {
     vi.mocked(api.post).mockImplementation(async () => {
       refetching = true
       const [first, second, third] = terms
-      const applied = { ...first, meaning: 'переклад', automaticTranslation: true, contentVersion: first.contentVersion! + 1 }
+      const applied = { ...first, meaning: 'переклад'}
       terms = [applied, second, third]
       return { data: { results: [
         { id: first.id, outcome: 'applied', card: applied },
@@ -545,8 +541,8 @@ describe('explicit source translation', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: word 1' }))
     await user.click(screen.getByRole('checkbox', { name: 'Select for translation: word 2' }))
-    await user.selectOptions(await screen.findByLabelText('Provider'), 'openrouter')
-    expect(screen.getByText('openai/gpt-oss-20b')).toBeTruthy()
+    await user.selectOptions(await screen.findByLabelText('Translation key'), '2')
+    expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('openai/gpt-oss-20b')
     expect(api.post).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: 'Translate' }))
@@ -554,10 +550,33 @@ describe('explicit source translation', () => {
     expect(await screen.findByText('переклад')).toBeTruthy()
     expect(screen.getByText('1 translated, 1 without a usable result.')).toBeTruthy()
     expect(api.post).toHaveBeenCalledExactlyOnceWith(sourceTranslatePath, {
-      expectedUserId: author.id, provider: 'openrouter',
+      expectedUserId: author.id, providerKeyId: 2, model: 'openai/gpt-oss-20b',
       cards: [{ id: 1, phrase: 'word 1' }, { id: 2, phrase: 'word 2' }],
     })
     await act(async () => { refetch.release() })
+  })
+
+  it('requires choosing a named key and sends its overridden model from a single-word button', async () => {
+    const originalGet = vi.mocked(api.get).getMockImplementation()!
+    const key = { provider: 'groq', name: 'Personal', defaultModel: 'openai/gpt-oss-20b', connected: true }
+    vi.mocked(api.get).mockImplementation((url, config) => url === '/api/v1/ai_provider_keys'
+      ? Promise.resolve({ data: [{ ...key, id: 1 }, { ...key, id: 2 }] })
+      : originalGet(url, config))
+    vi.mocked(api.post).mockResolvedValue({ data: { results: [] } })
+    renderSources()
+    const user = userEvent.setup()
+    const translate = await screen.findByRole<HTMLButtonElement>('button', { name: 'Translate word 1' })
+    expect(translate.disabled).toBe(true)
+    await screen.findByRole('option', { name: /Personal #1/ })
+    await user.selectOptions(await screen.findByLabelText('Translation key'), screen.getByRole('option', { name: /Personal #2/ }))
+    const model = screen.getByLabelText<HTMLSelectElement>('Model')
+    expect(model.value).toBe('openai/gpt-oss-20b')
+    await user.selectOptions(model, 'openai/gpt-oss-120b')
+    await user.click(translate)
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(sourceTranslatePath, {
+      expectedUserId: author.id, providerKeyId: 2, model: 'openai/gpt-oss-120b',
+      cards: [{ id: 1, phrase: 'word 1' }],
+    })
   })
 
   it('keeps the exact selected phrase across pages and requires a new selection after a rename', async () => {
@@ -571,15 +590,15 @@ describe('explicit source translation', () => {
     await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: Banks' }))
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await screen.findByText('word 11')
-    terms[0] = { ...terms[0], phrase: 'River', contentVersion: 2 }
-    await screen.findByLabelText('Provider')
+    terms[0] = { ...terms[0], phrase: 'River'}
+    await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
     await user.click(screen.getByRole('button', { name: 'Translate' }))
 
     expect((await screen.findByRole('alert')).textContent).toBe(
       'A selected card changed. Review the current words and select them again.',
     )
     expect(api.post).toHaveBeenCalledExactlyOnceWith(sourceTranslatePath, {
-      expectedUserId: author.id, provider: 'groq', cards: [{ id: 1, phrase: 'Banks' }],
+      expectedUserId: author.id, providerKeyId: 1, model: 'openai/gpt-oss-20b', cards: [{ id: 1, phrase: 'Banks' }],
     })
 
     await user.click(screen.getByRole('button', { name: 'Previous' }))
@@ -591,7 +610,7 @@ describe('explicit source translation', () => {
     vi.mocked(api.post).mockResolvedValueOnce({ data: { results: [{ id: 1, outcome: 'failed', card: terms[0] }] } })
     await user.click(screen.getByRole('button', { name: 'Translate' }))
     expect(api.post).toHaveBeenNthCalledWith(2, sourceTranslatePath, {
-      expectedUserId: author.id, provider: 'groq', cards: [{ id: 1, phrase: 'River' }],
+      expectedUserId: author.id, providerKeyId: 1, model: 'openai/gpt-oss-20b', cards: [{ id: 1, phrase: 'River' }],
     })
     expect(await screen.findByText('0 translated, 1 without a usable result.')).toBeTruthy()
   })
@@ -603,18 +622,18 @@ describe('explicit source translation', () => {
     vi.mocked(api.post)
       .mockImplementationOnce(async () => {
         await earlier.promise
-        return { data: { results: [{ id: base.id, outcome: 'applied', card: { ...base, meaning: 'Older', contentVersion: 4 } }] } }
+        return { data: { results: [{ id: base.id, outcome: 'applied', card: { ...base, meaning: 'Older'} }] } }
       })
       .mockImplementationOnce(async () => {
         await later.promise
-        const authoritative = { ...base, meaning: 'Current', contentVersion: 5 }
+        const authoritative = { ...base, meaning: 'Current'}
         terms = [authoritative, ...terms.slice(1)]
         return { data: { results: [{ id: base.id, outcome: 'skipped', card: authoritative }] } }
       })
     renderSources()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: word 1' }))
-    await screen.findByLabelText('Provider')
+    await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
     const translate = screen.getByRole('button', { name: 'Translate' })
     await user.click(translate)
     await user.click(translate)
@@ -622,7 +641,7 @@ describe('explicit source translation', () => {
     expect(api.post).toHaveBeenCalledTimes(2)
     for (const click of [1, 2]) {
       expect(api.post).toHaveBeenNthCalledWith(click, sourceTranslatePath, {
-        expectedUserId: author.id, provider: 'groq', cards: [{ id: 1, phrase: 'word 1' }],
+        expectedUserId: author.id, providerKeyId: 1, model: 'openai/gpt-oss-20b', cards: [{ id: 1, phrase: 'word 1' }],
       })
     }
 
@@ -642,7 +661,7 @@ describe('explicit source translation', () => {
     const user = userEvent.setup()
     const selected = await screen.findByRole('checkbox', { name: 'Select for translation: word 1' }) as HTMLInputElement
     await user.click(selected)
-    await screen.findByLabelText('Provider')
+    await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
     const translate = screen.getByRole('button', { name: 'Translate' }) as HTMLButtonElement
     await user.click(translate)
     expect(await screen.findByText('Groq rate limit reached.')).toBeTruthy()
@@ -666,12 +685,12 @@ describe('explicit source translation', () => {
     const waiting = deferredRead()
     vi.mocked(api.post).mockImplementation(async () => {
       await waiting.promise
-      return { data: { results: [{ id: 1, outcome: 'applied', card: { ...terms[0], meaning: 'Owner only', contentVersion: 8 } }] } }
+      return { data: { results: [{ id: 1, outcome: 'applied', card: { ...terms[0], meaning: 'Owner only'} }] } }
     })
     const client = renderSources()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: word 1' }))
-    await screen.findByLabelText('Provider')
+    await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
     await user.click(screen.getByRole('button', { name: 'Translate' }))
     currentUser = reader
     await act(async () => { client.setQueryData(['user'], reader) })
@@ -685,7 +704,7 @@ describe('explicit source translation', () => {
 })
 
 describe('published dictionary', () => {
-  it('checks publication again when the reader returns to the catalogue', async () => {
+  it('refreshes the catalogue after the author renames a source', async () => {
     const refresh = deferredRead()
     const respond = vi.mocked(api.get).getMockImplementation()!
     let reads = 0
@@ -698,18 +717,19 @@ describe('published dictionary', () => {
 
     await actions.click(await screen.findByRole('link', { name: source.title }))
     await screen.findByRole('heading', { name: source.title })
-    saveSourceSettings({ isPublic: false })
+    const oldTitle = source.title
+    saveSourceSettings({ title: 'Renamed dictionary' })
 
     await actions.click(screen.getByRole('link', { name: 'Open Public Sources' }))
     expect(await screen.findByText('Loading sources…')).toBeTruthy()
     expect(reads).toBe(2)
-    expect(screen.queryByRole('link', { name: source.title })).toBeNull()
+    expect(screen.queryByRole('link', { name: oldTitle })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Copy to My Sources' })).toBeNull()
 
     await act(async () => { refresh.release() })
-    expect(await screen.findByText('No public sources yet.')).toBeTruthy()
-    expect(screen.queryByRole('link', { name: source.title })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Copy to My Sources' })).toBeNull()
+    expect(await screen.findByRole('link', { name: 'Renamed dictionary' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: oldTitle })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Copy to My Sources' })).toBeTruthy()
   })
 
   it('hides a cached page during revalidation and after a failed read', async () => {
@@ -726,7 +746,7 @@ describe('published dictionary', () => {
         await refresh.promise
         throw new Error('Connection lost')
       }
-      const item = page === 1 ? firstPage : source.isPublic ? sourceSummary() : replacement
+      const item = page === 1 ? firstPage : secondPageReads === 1 ? sourceSummary() : replacement
       return { data: { data: [item], meta: { currentPage: page, totalPages: 2 } } }
     })
     renderProductionSource(undefined, '/sources/public')
@@ -737,22 +757,23 @@ describe('published dictionary', () => {
     await screen.findByRole('link', { name: source.title })
     await actions.click(screen.getByRole('button', { name: 'Previous' }))
     await screen.findByRole('link', { name: firstPage.title })
-    saveSourceSettings({ isPublic: false })
+    const oldTitle = source.title
+    saveSourceSettings({ title: replacement.title })
 
     await actions.click(screen.getByRole('button', { name: 'Next' }))
     expect(await screen.findByText('Loading sources…')).toBeTruthy()
     expect(secondPageReads).toBe(2)
-    expect(screen.queryByRole('link', { name: source.title })).toBeNull()
+    expect(screen.queryByRole('link', { name: oldTitle })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Copy to My Sources' })).toBeNull()
 
     await act(async () => { refresh.release() })
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load public sources')
-    expect(screen.queryByRole('link', { name: source.title })).toBeNull()
+    expect(screen.queryByRole('link', { name: oldTitle })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Copy to My Sources' })).toBeNull()
 
     await actions.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('link', { name: replacement.title })).toBeTruthy()
-    expect(screen.queryByRole('link', { name: source.title })).toBeNull()
+    expect(screen.queryByRole('link', { name: oldTitle })).toBeNull()
     expect(secondPageReads).toBe(3)
   })
 
@@ -760,11 +781,11 @@ describe('published dictionary', () => {
     const publishedTerms = numberedTerms(12).map((term, index) => ({
       ...term,
       observedFrequency: index === 0 ? 6 : null,
-      automaticTranslation: index === 0,
+
       learnt: index % 2 === 1,
-      learningScore: index % 2 === 1 ? 3 : 1,
+      successCount: index % 2 === 1 ? 3 : 1,
       learningThreshold: 3,
-      nextReviewAt: '2026-11-19T10:00:00Z',
+      lastReviewedAt: '2026-11-19T10:00:00Z',
       learningSnapshot: `snapshot-${term.id}`,
     }))
     terms = publishedTerms
@@ -780,7 +801,7 @@ describe('published dictionary', () => {
       expect(screen.getByText('12 terms')).toBeTruthy()
       expect(screen.queryByRole('group', { name: 'Term views' })).toBeNull()
       expect(screen.queryByText(/\blearnt\b|\bunlearned\b|^Score |review scheduled|next review/i)).toBeNull()
-      expect(screen.queryByText('Automatic translation')).toBeNull()
+
       expect(screen.queryByRole('button', {
         name: /learnt|unlearned|learn again|already know|edit|delete|practice|reset progress|add term|analyze|import|duplicates/i,
       })).toBeNull()
@@ -821,9 +842,9 @@ describe('published dictionary', () => {
   it('keeps the learning tabs for the owner and hides progress and edit state from a reader', async () => {
     currentUser = author
     terms = [
-      { id: 1, phrase: 'first card', meaning: null, sourceId: source.id, learnt: true, contentVersion: 0, nextReviewAt: '2020-01-01T12:00:00Z' },
-      { id: 2, phrase: 'second card', meaning: 'second definition', sourceId: source.id, learnt: false, contentVersion: 0, nextReviewAt: '2020-01-01T12:00:00Z' },
-      { id: 3, phrase: 'third card', meaning: 'third definition', sourceId: source.id, learnt: false, contentVersion: 0 },
+      { id: 1, phrase: 'first card', meaning: null, sourceId: source.id, learnt: true, lastReviewedAt: '2020-01-01T12:00:00Z' },
+      { id: 2, phrase: 'second card', meaning: 'second definition', sourceId: source.id, learnt: false, lastReviewedAt: '2020-01-01T12:00:00Z' },
+      { id: 3, phrase: 'third card', meaning: 'third definition', sourceId: source.id, learnt: false},
     ]
     const client = renderSources()
     const actions = userEvent.setup()
@@ -834,7 +855,6 @@ describe('published dictionary', () => {
     expect(screen.getByText('1 not started')).toBeTruthy()
     expect(screen.getByText('2 remaining')).toBeTruthy()
     expect(screen.getByText('33%')).toBeTruthy()
-    expect(screen.getByText('2 due by today')).toBeTruthy()
     expect(screen.getByText('1 without translation')).toBeTruthy()
     expect(await screen.findByText('second card')).toBeTruthy()
     expect(screen.queryByText('first card')).toBeNull()
@@ -852,7 +872,6 @@ describe('published dictionary', () => {
     expect(screen.queryByLabelText('Phrase')).toBeNull()
     expect(screen.queryByRole('button', { name: /learnt|learn again/i })).toBeNull()
     expect(screen.queryByText('33%')).toBeNull()
-    expect(screen.queryByText('2 due by today')).toBeNull()
     expect(screen.queryByText('1 without translation')).toBeNull()
     expect(api.get).toHaveBeenLastCalledWith(sourceTermsPath, expect.objectContaining({ params: { page: 1 } }))
   })
@@ -866,16 +885,15 @@ describe('published dictionary', () => {
     expect(screen.getByText('0%')).toBeTruthy()
   })
 
-  it('saves a new target language and resumes the same practice card with its translation and score', async () => {
-    currentUser = author
-    source.targetLanguage = 'uk'
-    const card = { ...numberedTerms(1)[0], meaning: 'банк', learningScore: 2, learningThreshold: 3 }
+  it('renames a source and resumes the same practice card with its translation and score', async () => {
+    currentUser = { ...author, translationLanguage: 'uk' }
+    const card = { ...numberedTerms(1)[0], meaning: 'банк', successCount: 2, learningThreshold: 3 }
     terms = [card]
     const sourceEndpoint = `/api/v1${sourcePath}`
     const practicePath = `${sourceEndpoint}/practice`
     vi.mocked(api.patch).mockImplementationOnce(async (_, data) => {
-      const { targetLanguage } = (data as { source: { targetLanguage: string } }).source
-      return saveSourceSettings({ targetLanguage })
+      const { title } = (data as { source: { title: string } }).source
+      return saveSourceSettings({ title })
     })
     vi.mocked(api.post).mockImplementation(async (url, data) => {
       if (url === practicePath) {
@@ -891,7 +909,7 @@ describe('published dictionary', () => {
           progress: { unlearntCount: answered ? 0 : 1 },
         } }
       }
-      if (url === recallPath(card.id)) return { data: { card: { ...card, learningScore: 3 }, newlyLearnt: true } }
+      if (url === recallPath(card.id)) return { data: { card: { ...card, successCount: 3 }, newlyLearnt: true } }
       throw new Error(`Unexpected request to ${url}`)
     })
     renderSources()
@@ -901,18 +919,15 @@ describe('published dictionary', () => {
     expect(await screen.findByText('Score 2 / 3')).toBeTruthy()
     await actions.click(screen.getByRole('link', { name: 'Back to source' }))
     await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
-    const language = screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' })
-    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Title' }))
-    await actions.tab()
-    expect(document.activeElement).toBe(language)
-    expect(language.value).toBe('uk')
-    await actions.clear(language)
-    await actions.type(language, 'pl')
+    const title = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' })
+    expect(document.activeElement).toBe(title)
+    await actions.clear(title)
+    await actions.type(title, 'Renamed dictionary')
     await actions.click(screen.getByRole('button', { name: 'Save' }))
-    expect(api.patch).toHaveBeenCalledWith(sourceEndpoint, { source: { targetLanguage: 'pl' } })
+    expect(api.patch).toHaveBeenCalledWith(sourceEndpoint, { source: { title: 'Renamed dictionary' } })
 
     await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
-    await waitFor(() => expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' }).value).toBe('pl'))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' }).value).toBe('Renamed dictionary')
     await actions.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.getByText('0 / 1 learnt')).toBeTruthy()
     await actions.click(screen.getByRole('button', { name: 'Practice' }))
@@ -928,14 +943,14 @@ describe('published dictionary', () => {
     expect(await screen.findByText('1 answered')).toBeTruthy()
   })
 
-  it('supports editing a source title while the target language is unset', async () => {
+  it('supports editing a source title while the account translation language is unset', async () => {
     currentUser = author
     vi.mocked(api.patch).mockImplementationOnce(async (_, data) => saveSourceSettings((data as { source: Partial<Source> }).source))
     renderSources()
     const actions = userEvent.setup()
 
     await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' }).value).toBe('')
+    expect(screen.queryByRole('textbox', { name: 'Target language' })).toBeNull()
     const title = screen.getByRole('textbox', { name: 'Title' })
     await actions.clear(title)
     await actions.type(title, 'Renamed source')
@@ -946,67 +961,10 @@ describe('published dictionary', () => {
     })
   })
 
-  it('saves the source push setting and reopens it even after an older detail response', async () => {
-    currentUser = author
-    source.pushEnabled = false
-    const endpoint = `/api/v1${sourcePath}`
-    const respond = vi.mocked(api.get).getMockImplementation()!
-    vi.mocked(api.get).mockImplementation(async (url, config) => {
-      if (url !== endpoint || source.settingsRevision !== 1) return respond(url, config)
-
-      const { data } = await respond(url, config) as { data: SourceDetails }
-      return { data: { ...data, pushEnabled: false, settingsRevision: 0 } }
-    })
-    vi.mocked(api.patch).mockImplementation(async (_, data) => saveSourceSettings((data as { source: Partial<Source> }).source))
-    renderSources()
-    const actions = userEvent.setup()
-    const name = 'Push reminders for this source'
-
-    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
-    const initial = screen.getByRole<HTMLInputElement>('checkbox', { name })
-    expect(initial.checked).toBe(false)
-    await actions.click(initial)
-    await actions.click(screen.getByRole('button', { name: 'Save' }))
-    expect(api.patch).toHaveBeenNthCalledWith(1, endpoint, { source: { pushEnabled: true } })
-
-    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
-    const saved = screen.getByRole<HTMLInputElement>('checkbox', { name })
-    expect(saved.checked).toBe(true)
-    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Public source' }).checked).toBe(true)
-    await actions.click(saved)
-    await actions.click(screen.getByRole('button', { name: 'Save' }))
-    expect(api.patch).toHaveBeenNthCalledWith(2, endpoint, { source: { pushEnabled: false } })
-  })
-
-  it('preserves a concurrent rename and change to private when saving only the language', async () => {
-    currentUser = author
-    source.targetLanguage = 'uk'
-    const originalTitle = source.title
-    vi.mocked(api.patch).mockImplementationOnce(async (_, data) => saveSourceSettings((data as { source: Partial<Source> }).source))
-    const client = renderSources()
-    const actions = userEvent.setup()
-    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
-
-    saveSourceSettings({ title: 'Private dictionary', isPublic: false })
-    await act(() => client.invalidateQueries({ queryKey: ['source', source.id] }))
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' }).value).toBe(originalTitle)
-    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Public source' }).checked).toBe(true)
-
-    const language = screen.getByRole('textbox', { name: 'Target language' })
-    await actions.clear(language)
-    await actions.type(language, 'pl')
-    await actions.click(screen.getByRole('button', { name: 'Save' }))
-
-    expect(api.patch).toHaveBeenCalledWith(`/api/v1${sourcePath}`, { source: { targetLanguage: 'pl' } })
-    expect(await screen.findByRole('heading', { name: 'Private dictionary' })).toBeTruthy()
-    expect(screen.getByText('Private')).toBeTruthy()
-    expect(source).toMatchObject({ title: 'Private dictionary', isPublic: false, targetLanguage: 'pl' })
-  })
-
-  it('refreshes Public Sources after a visibility save and refreshes My Sources on return', async () => {
+  it('refreshes Public Sources after a rename and refreshes My Sources on return', async () => {
     currentUser = author
     const title = source.title
-    const stillPublic = { ...otherSource, isPublic: true }
+    const stillPublic = { ...otherSource }
     const ownerEndpoint = '/api/v1/sources'
     const pendingSave = deferredRead()
     const preWriteRead = deferredRead()
@@ -1015,7 +973,7 @@ describe('published dictionary', () => {
     vi.mocked(api.get).mockImplementation(async (url, config) => {
       if (url !== publicSourcesPath) return respond(url, config)
 
-      const data = source.isPublic ? [source, stillPublic] : [stillPublic]
+      const data = [sourceSummary(), stillPublic]
       publicReads.push(config?.signal)
       if (publicReads.length === 1) await preWriteRead.promise
       return { data: { data } }
@@ -1028,9 +986,10 @@ describe('published dictionary', () => {
     const actions = userEvent.setup()
     await actions.click(await screen.findByRole('button', { name: 'Open' }))
     await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
-    await actions.click(screen.getByRole('checkbox', { name: 'Public source' }))
+    await actions.clear(screen.getByRole('textbox', { name: 'Title' }))
+    await actions.type(screen.getByRole('textbox', { name: 'Title' }), 'Renamed source')
     await actions.click(screen.getByRole('button', { name: 'Save' }))
-    expect(api.patch).toHaveBeenCalledWith(`/api/v1${sourcePath}`, { source: { isPublic: false } })
+    expect(api.patch).toHaveBeenCalledWith(`/api/v1${sourcePath}`, { source: { title: 'Renamed source' } })
 
     await actions.click(screen.getByRole('link', { name: 'Open Public Sources' }))
     expect(await screen.findByText('Loading sources…')).toBeTruthy()
@@ -1047,14 +1006,13 @@ describe('published dictionary', () => {
     const ownerReads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === ownerEndpoint).length
     expect(ownerReads()).toBe(1)
     await actions.click(screen.getByRole('link', { name: 'Open My Sources' }))
-    expect(await screen.findByText('Private')).toBeTruthy()
-    expect(screen.getByText(title)).toBeTruthy()
+    expect(await screen.findByText('Renamed source')).toBeTruthy()
+    expect(screen.getByText('Renamed source')).toBeTruthy()
     expect(ownerReads()).toBe(2)
   })
 
   it.each(['cached', 'uncached'])('uses a My Sources save when the %s detail read returns older settings', async (cache) => {
-    currentUser = author
-    source.targetLanguage = 'uk'
+    currentUser = { ...author, translationLanguage: 'uk' }
     terms = [{ ...numberedTerms(1)[0], learnt: true }]
     const ownerKey = sourceKey(source.id, author.id)
     const pendingSave = deferredRead()
@@ -1072,20 +1030,20 @@ describe('published dictionary', () => {
     })
     vi.mocked(api.patch).mockImplementationOnce(async (_, data) => {
       await pendingSave.promise
-      saveSourceSettings({ targetLanguage: 'pl' })
       return saveSourceSettings((data as { source: Partial<Source> }).source)
     })
     const client = renderSources(cache === 'cached' ? sourcePath : '/sources/my', author)
     const actions = userEvent.setup()
     if (cache === 'cached') {
-      expect(await screen.findByText('Public')).toBeTruthy()
+      expect(await screen.findByRole('heading', { name: source.title })).toBeTruthy()
       await actions.click(screen.getByRole('link', { name: 'Open My Sources' }))
     }
 
     await actions.click(await screen.findByRole('button', { name: 'Edit' }))
-    await actions.click(screen.getByRole('checkbox', { name: 'Public source' }))
+    await actions.clear(screen.getByRole('textbox', { name: 'Title' }))
+    await actions.type(screen.getByRole('textbox', { name: 'Title' }), 'Renamed source')
     await actions.click(screen.getByRole('button', { name: 'Save' }))
-    expect(api.patch).toHaveBeenCalledWith(`/api/v1${sourcePath}`, { source: { title: source.title, isPublic: false } })
+    expect(api.patch).toHaveBeenCalledWith(`/api/v1${sourcePath}`, { source: { title: 'Renamed source' } })
     delayRead = true
     await actions.click(screen.getByRole('link', { name: 'Open original source' }))
     await waitFor(() => expect(readStarted).toBe(true))
@@ -1098,12 +1056,11 @@ describe('published dictionary', () => {
     }
 
     await act(async () => { pendingRead.release() })
-    expect(await screen.findByText('Private')).toBeTruthy()
+    expect(await screen.findByText('Renamed source')).toBeTruthy()
     expect(screen.getByText('1 / 1 learnt')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Reset progress' })).toBeTruthy()
     await actions.click(screen.getByRole('button', { name: 'Edit source' }))
-    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Public source' }).checked).toBe(false)
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' }).value).toBe('pl')
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' }).value).toBe('Renamed source')
   })
 
   it('discards a late My Sources response after the owner signs out and signs back in', async () => {
@@ -1116,7 +1073,8 @@ describe('published dictionary', () => {
     const client = renderSources('/sources/my', author)
     const actions = userEvent.setup()
     await actions.click(await screen.findByRole('button', { name: 'Edit' }))
-    await actions.click(screen.getByRole('checkbox', { name: 'Public source' }))
+    await actions.clear(screen.getByRole('textbox', { name: 'Title' }))
+    await actions.type(screen.getByRole('textbox', { name: 'Title' }), 'Renamed source')
     await actions.click(screen.getByRole('button', { name: 'Save' }))
     const save = client.getMutationCache().getAll().find(({ state }) => state.status === 'pending')
     expect(save).toBeDefined()
@@ -1128,7 +1086,6 @@ describe('published dictionary', () => {
     await act(async () => { pendingSave.release() })
     await waitFor(() => expect(save?.state.status).toBe('success'))
 
-    expect(client.getQueryData(sourceSettingsKey(source.id, author.id))).toBeUndefined()
     expect(client.getQueryData(sourceKey(source.id, author.id))).toBeUndefined()
   })
 
@@ -1137,211 +1094,39 @@ describe('published dictionary', () => {
     const pendingSave = deferredRead()
     vi.mocked(api.patch).mockImplementationOnce(async () => {
       await pendingSave.promise
-      throw { response: { status: 422, data: { errors: ['Invalid target language'] } } }
+      throw { response: { status: 422, data: { errors: ['Invalid title'] } } }
     })
     renderSources()
     const actions = userEvent.setup()
     await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
 
     const title = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' })
-    const language = screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' })
-    const visibility = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Public source' })
     const cancel = screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' })
-    await actions.type(language, 'Polish')
+    await actions.clear(title)
+    await actions.type(title, 'Draft title')
     await actions.click(screen.getByRole('button', { name: 'Save' }))
 
-    expect([title, language, visibility, cancel].every((control) => control.disabled)).toBe(true)
+    expect([title, cancel].every((control) => control.disabled)).toBe(true)
     await actions.click(cancel)
     expect(screen.queryByRole('button', { name: 'Edit source' })).toBeNull()
 
     await act(async () => { pendingSave.release() })
-    await waitFor(() => expect([title, language, visibility, cancel].every((control) => !control.disabled)).toBe(true))
-    expect(language.value).toBe('Polish')
+    await waitFor(() => expect([title, cancel].every((control) => !control.disabled)).toBe(true))
+    expect(title.value).toBe('Draft title')
     await actions.click(cancel)
     expect(screen.getByRole('button', { name: 'Edit source' })).toBeTruthy()
   })
 
-  it('reopens with the confirmed settings while a refresh is pending and keeps them after a refresh failure', async () => {
-    currentUser = author
-    source.targetLanguage = 'uk'
-    terms = [{ ...numberedTerms(1)[0], learnt: true }]
-    const endpoint = `/api/v1${sourcePath}`
-    const staleRead = deferredRead()
-    const refresh = deferredRead()
-    const respond = vi.mocked(api.get).getMockImplementation()!
-    let sourceReads = 0
-    let staleSignal: { aborted: boolean } | undefined
-    vi.mocked(api.get).mockImplementation(async (url, config) => {
-      if (url !== endpoint) return respond(url, config)
-      const read = ++sourceReads
-      const response = await respond(url, config)
-      if (read === 2) {
-        staleSignal = config?.signal
-        await staleRead.promise
-      }
-      if (read === 3) {
-        await refresh.promise
-        throw { response: { status: 503 } }
-      }
-      return response
-    })
-    vi.mocked(api.patch).mockImplementation(async (_, data) => {
-      const { targetLanguage } = (data as { source: { targetLanguage: string } }).source
-      return saveSourceSettings({ targetLanguage: targetLanguage.toLowerCase() })
-    })
-    const client = renderSources()
-    const actions = userEvent.setup()
-    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
-
-    const ownerKey = sourceKey(source.id, author.id)
-    const otherViewerKey = sourceKey(source.id, reader.id)
-    const publicDetails = { ...source, termsCount: 1 }
-    act(() => {
-      client.setQueryData(otherViewerKey, publicDetails)
-      void client.invalidateQueries({ queryKey: ownerKey, exact: true })
-    })
-    await waitFor(() => expect(staleSignal).toBeDefined())
-    saveSourceSettings({ title: 'Private dictionary', isPublic: false })
-    const language = screen.getByRole('textbox', { name: 'Target language' })
-    await actions.clear(language)
-    await actions.type(language, 'PL')
-    await actions.click(screen.getByRole('button', { name: 'Save' }))
-
-    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
-    expect(sourceReads).toBe(2)
-    expect(staleSignal?.aborted).toBe(false)
-    expect(client.getQueryData(otherViewerKey)).toEqual(publicDetails)
-    expect(screen.getByText('1 / 1 learnt')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Reset progress' })).toBeTruthy()
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' }).value).toBe('Private dictionary')
-    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Public source' }).checked).toBe(false)
-    const reopenedLanguage = screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' })
-    expect(reopenedLanguage.value).toBe('pl')
-
-    await act(async () => { staleRead.release() })
-    await waitFor(() => expect(client.getQueryState(ownerKey)?.fetchStatus).toBe('idle'))
-    expect(client.getQueryData(ownerKey)).toMatchObject({ title: 'Private dictionary', isPublic: false, targetLanguage: 'pl' })
-
-    act(() => { void client.invalidateQueries({ queryKey: ownerKey, exact: true }) })
-    await waitFor(() => expect(sourceReads).toBe(3))
-    await act(async () => { refresh.release() })
-    expect(await screen.findByRole('heading', { name: 'Could not load source' })).toBeTruthy()
-    await actions.clear(reopenedLanguage)
-    await actions.type(reopenedLanguage, 'uk')
-    await actions.click(screen.getByRole('button', { name: 'Save' }))
-
-    expect(api.patch).toHaveBeenNthCalledWith(2, endpoint, { source: { targetLanguage: 'uk' } })
-    expect(await screen.findByRole('heading', { name: 'Private dictionary' })).toBeTruthy()
-    expect(screen.getByText('Private')).toBeTruthy()
-  })
-
-  it('keeps the newer settings when PATCH responses arrive in reverse order and the refresh fails', async () => {
-    currentUser = author
-    source.targetLanguage = 'uk'
-    const endpoint = `/api/v1${sourcePath}`
-    const olderSave = deferredRead()
-    const newerRefresh = deferredRead()
-    const respond = vi.mocked(api.get).getMockImplementation()!
-    let failRefresh = false
-    let refreshSignal: { aborted: boolean } | undefined
-    vi.mocked(api.get).mockImplementation(async (url, config) => {
-      if (url === endpoint && failRefresh) {
-        refreshSignal = config?.signal
-        await newerRefresh.promise
-        throw { response: { status: 503 } }
-      }
-      return respond(url, config)
-    })
-    vi.mocked(api.patch)
-      .mockImplementationOnce(async (_, data) => {
-        const response = saveSourceSettings((data as { source: Partial<Source> }).source)
-        await olderSave.promise
-        return response
-      })
-      .mockImplementationOnce(async (_, data) => {
-        failRefresh = true
-        return saveSourceSettings((data as { source: Partial<Source> }).source)
-      })
-    const client = renderSources()
-    const actions = userEvent.setup()
-
-    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
-    const initialLanguage = screen.getByRole('textbox', { name: 'Target language' })
-    await actions.clear(initialLanguage)
-    await actions.type(initialLanguage, 'es')
-    await actions.click(screen.getByRole('button', { name: 'Save' }))
-    expect(api.patch).toHaveBeenCalledTimes(1)
-
-    await actions.click(screen.getByRole('link', { name: 'Open another source' }))
-    await screen.findByRole('heading', { name: otherSource.title })
-    await actions.click(screen.getByRole('link', { name: 'Open original source' }))
-    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
-    const title = screen.getByRole('textbox', { name: 'Title' })
-    const language = screen.getByRole('textbox', { name: 'Target language' })
-    await actions.clear(title)
-    await actions.type(title, 'Private dictionary')
-    await actions.clear(language)
-    await actions.type(language, 'pl')
-    await actions.click(screen.getByRole('checkbox', { name: 'Public source' }))
-    await actions.click(screen.getByRole('button', { name: 'Save' }))
-    expect(api.patch).toHaveBeenNthCalledWith(2, endpoint, {
-      source: { title: 'Private dictionary', isPublic: false, targetLanguage: 'pl' },
-    })
-    await waitFor(() => expect(refreshSignal).toBeDefined())
-
-    await act(async () => { olderSave.release() })
-    await waitFor(() => expect(client.isMutating()).toBe(0))
-    expect(refreshSignal?.aborted).toBe(false)
-    await act(async () => { newerRefresh.release() })
-    expect(await screen.findByRole('heading', { name: 'Could not load source' })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Private dictionary' })).toBeTruthy()
-    expect(screen.getByText('Private')).toBeTruthy()
-    await actions.click(screen.getByRole('button', { name: 'Edit source' }))
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' }).value).toBe('pl')
-    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Public source' }).checked).toBe(false)
-  })
-
-  it('ignores an older successful PATCH after a newer owner read', async () => {
-    currentUser = author
-    const pendingSave = deferredRead()
-    vi.mocked(api.patch).mockImplementationOnce(async (_, data) => {
-      const response = saveSourceSettings((data as { source: Partial<Source> }).source)
-      await pendingSave.promise
-      return response
-    })
-    const client = renderSources()
-    const actions = userEvent.setup()
-    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
-    await actions.type(screen.getByRole('textbox', { name: 'Target language' }), 'es')
-    await actions.click(screen.getByRole('button', { name: 'Save' }))
-    expect(api.patch).toHaveBeenCalledTimes(1)
-
-    saveSourceSettings({ title: 'Private dictionary', isPublic: false, targetLanguage: 'pl' })
-    const ownerKey = sourceKey(source.id, author.id)
-    await act(() => client.refetchQueries({ queryKey: ownerKey, exact: true }))
-    const readsBefore = vi.mocked(api.get).mock.calls.length
-
-    await act(async () => { pendingSave.release() })
-    expect(await screen.findByRole('heading', { name: 'Private dictionary' })).toBeTruthy()
-    expect(screen.getByText('Private')).toBeTruthy()
-    expect(api.get).toHaveBeenCalledTimes(readsBefore)
-    await actions.click(screen.getByRole('button', { name: 'Edit source' }))
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Target language' }).value).toBe('pl')
-  })
-
   it('closes the source editor without a request when values return to their original settings', async () => {
     currentUser = author
-    source.targetLanguage = 'pt-BR'
     renderSources()
     const actions = userEvent.setup()
     await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
 
-    const visibility = screen.getByRole('checkbox', { name: 'Public source' })
-    await actions.click(visibility)
-    await actions.click(visibility)
-    const language = screen.getByRole('textbox', { name: 'Target language' })
-    await actions.clear(language)
-    await actions.type(language, 'PT-br')
+    const originalTitle = source.title
+    const title = screen.getByRole('textbox', { name: 'Title' })
+    await actions.clear(title)
+    await actions.type(title, originalTitle)
     await actions.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(screen.getByRole('button', { name: 'Edit source' })).toBeTruthy()
@@ -1371,20 +1156,20 @@ describe('published dictionary', () => {
     const termEndpoint = `${termsEndpoint}/${termId}`
     const keeper = {
       id: 41, phrase: 'Take a break', meaning: 'зробити перерву', sourceId: source.id,
-      contentVersion: 1, learnt: true, learningScore: 3, learningThreshold: 3,
+      learnt: true, successCount: 3, learningThreshold: 3,
     }
     terms = [keeper]
     vi.mocked(api.post).mockImplementation(async (url, data) => {
       if (url === termsEndpoint) {
         const { term } = data as { term: Pick<SourceTerm, 'phrase' | 'meaning' | 'sourceId'> }
-        const card = { ...term, id: termId, contentVersion: 0, learnt: false, learningScore: 0, learningThreshold: 3 }
+        const card = { ...term, id: termId, learnt: false, successCount: 0, learningThreshold: 3 }
         terms = [...terms, card]
         return { data: [card] }
       }
       if (url === recallPath(termId)) {
         const currentCard = terms.find((term) => term.id === termId)
         if (!currentCard) throw new Error('Card not found')
-        const card = { ...currentCard, learningScore: 1, nextReviewAt: new Date(Date.now() + 5 * 60_000).toISOString() }
+        const card = { ...currentCard, successCount: 1, lastReviewedAt: new Date(Date.now() + 5 * 60_000).toISOString() }
         terms = terms.map((term) => term.id === termId ? card : term)
         return { data: { card, newlyLearnt: false } }
       }
@@ -1392,10 +1177,10 @@ describe('published dictionary', () => {
     })
     vi.mocked(api.patch).mockImplementation(async (url, data) => {
       if (url !== termEndpoint) throw new Error(`Unexpected PATCH to ${url}`)
-      const { term, expectedContentVersion } = data as { term: Pick<SourceTerm, 'phrase' | 'meaning'>; expectedContentVersion: number }
+      const { term } = data as { term: Pick<SourceTerm, 'phrase' | 'meaning'> }
       const currentCard = terms.find((term) => term.id === termId)
-      if (!currentCard || currentCard.contentVersion !== expectedContentVersion) throw new Error('Unexpected card version')
-      const card = { ...currentCard, ...term, contentVersion: currentCard.contentVersion + 1 }
+      if (!currentCard) throw new Error('Unexpected card')
+      const card = { ...currentCard, ...term}
       terms = terms.map((term) => term.id === termId ? card : term)
       return { data: card }
     })
@@ -1428,7 +1213,7 @@ describe('published dictionary', () => {
     await actions.type(blankDefinition, firstDefinition)
     await actions.click(screen.getByRole('button', { name: 'Save changes' }))
     await screen.findByText(firstDefinition)
-    expect(api.patch).toHaveBeenCalledExactlyOnceWith(termEndpoint, { term: { phrase, meaning: firstDefinition }, expectedContentVersion: 0 })
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith(termEndpoint, { term: { phrase, meaning: firstDefinition }})
 
     await actions.click(screen.getByRole('button', { name: 'Edit' }))
     const definition = screen.getByLabelText<HTMLInputElement>('Definition')
@@ -1438,7 +1223,7 @@ describe('published dictionary', () => {
     await actions.click(screen.getByRole('button', { name: 'Save changes' }))
     await screen.findByText(correctedDefinition)
     expect(screen.queryByText(firstDefinition)).toBeNull()
-    expect(api.patch).toHaveBeenNthCalledWith(2, termEndpoint, { term: { phrase, meaning: correctedDefinition }, expectedContentVersion: 1 })
+    expect(api.patch).toHaveBeenNthCalledWith(2, termEndpoint, { term: { phrase, meaning: correctedDefinition }})
     expect(screen.getByText('Score 0 / 3')).toBeTruthy()
     expect(api.post).toHaveBeenCalledTimes(1)
 
@@ -1446,7 +1231,7 @@ describe('published dictionary', () => {
     await waitFor(() => expect(alreadyKnow.disabled).toBe(false))
     await actions.click(alreadyKnow)
     expect(await screen.findByText('Score 1 / 3')).toBeTruthy()
-    expect(api.post).toHaveBeenNthCalledWith(2, recallPath(termId), { answer: 'remember', snapshot: `snapshot-${termId}-2`, actionId: expect.any(String) })
+    expect(api.post).toHaveBeenNthCalledWith(2, recallPath(termId), { answer: 'remember', snapshot: `snapshot-${termId}`, actionId: expect.any(String) })
     expect(api.post).toHaveBeenCalledTimes(2)
 
     await actions.click(screen.getByRole('button', { name: 'Delete' }))
@@ -1469,15 +1254,12 @@ describe('published dictionary', () => {
   })
 
   it('edits matching phrases independently in two dictionaries without offering to move either card', async () => {
-    currentUser = author
-    source.targetLanguage = 'uk'
-    const polishSource = { ...otherSource, title: 'Polish dictionary', targetLanguage: 'pl' }
-    const originalCard = { ...numberedTerms(1)[0], phrase: 'bank', meaning: 'берег', automaticTranslation: true }
-    const originalPolishCard = { ...originalCard, id: 999, sourceId: polishSource.id, meaning: 'brzeg', contentVersion: 4,
-      automaticTranslation: false }
-    const editedCard = { ...originalCard, phrase: 'river bank', meaning: 'берег річки', contentVersion: 2,
-      automaticTranslation: false }
-    const editedPolishCard = { ...originalPolishCard, phrase: 'river bank', meaning: 'brzeg rzeki', contentVersion: 5 }
+    currentUser = { ...author, translationLanguage: 'uk' }
+    const polishSource = { ...otherSource, title: 'Polish dictionary' }
+    const originalCard = { ...numberedTerms(1)[0], phrase: 'bank', meaning: 'берег'}
+    const originalPolishCard = { ...originalCard, id: 999, sourceId: polishSource.id, meaning: 'brzeg' }
+    const editedCard = { ...originalCard, phrase: 'river bank', meaning: 'берег річки' }
+    const editedPolishCard = { ...originalPolishCard, phrase: 'river bank', meaning: 'brzeg rzeki'}
     let polishCard = originalPolishCard
     terms = [originalCard]
 
@@ -1504,7 +1286,7 @@ describe('published dictionary', () => {
     const actions = userEvent.setup()
     const editCard = async (original: typeof originalCard, edited: typeof editedCard) => {
       await screen.findByText(original.meaning)
-      expect(Boolean(screen.queryByText('Automatic translation'))).toBe(original.automaticTranslation)
+
       await actions.click(screen.getByRole('button', { name: 'Edit' }))
       const phrase = screen.getByLabelText<HTMLInputElement>('Phrase')
       const definition = screen.getByLabelText<HTMLInputElement>('Definition')
@@ -1518,13 +1300,13 @@ describe('published dictionary', () => {
       await actions.type(definition, edited.meaning)
       await actions.click(screen.getByRole('button', { name: 'Save changes' }))
       await screen.findByText(edited.meaning)
-      expect(screen.queryByText('Automatic translation')).toBeNull()
+
     }
 
     renderSources()
     await editCard(originalCard, editedCard)
     expect(api.patch).toHaveBeenCalledExactlyOnceWith(`/api/v1/terms/${originalCard.id}`, {
-      term: { phrase: editedCard.phrase, meaning: editedCard.meaning }, expectedContentVersion: originalCard.contentVersion,
+      term: { phrase: editedCard.phrase, meaning: editedCard.meaning },
     })
 
     await actions.click(screen.getByRole('link', { name: 'Open another source' }))
@@ -1532,7 +1314,7 @@ describe('published dictionary', () => {
     await editCard(originalPolishCard, editedPolishCard)
     expect(api.patch).toHaveBeenNthCalledWith(2, `/api/v1/terms/${originalPolishCard.id}`, {
       term: { phrase: editedPolishCard.phrase, meaning: editedPolishCard.meaning },
-      expectedContentVersion: originalPolishCard.contentVersion,
+
     })
 
     await actions.click(screen.getByRole('link', { name: 'Open original source' }))
@@ -1543,11 +1325,11 @@ describe('published dictionary', () => {
 
   it('keeps an untranslated card available for three separate Already know actions', async () => {
     currentUser = author
-    terms = [{ ...numberedTerms(1)[0], meaning: null, learningScore: 0, learningThreshold: 3 }]
+    terms = [{ ...numberedTerms(1)[0], meaning: null, successCount: 0, learningThreshold: 3 }]
     vi.mocked(api.post).mockImplementation(async () => {
       const term = terms[0]
-      const learningScore = (term.learningScore ?? 0) + 1
-      terms = [{ ...term, learningScore, learnt: learningScore === 3 }]
+      const successCount = (term.successCount ?? 0) + 1
+      terms = [{ ...term, successCount, learnt: successCount === 3 }]
       return { data: { card: terms[0] } }
     })
     renderSources()
@@ -1575,7 +1357,7 @@ describe('published dictionary', () => {
     expect(requests).toHaveLength(3)
     const actionIds = requests.map(([path, data]) => {
       expect(path).toBe(recallPath(1))
-      expect(data).toEqual({ answer: 'remember', snapshot: 'snapshot-1-1', actionId: expect.any(String) })
+      expect(data).toEqual({ answer: 'remember', snapshot: 'snapshot-1', actionId: expect.any(String) })
       return (data as { actionId: string }).actionId
     })
     expect(new Set(actionIds).size).toBe(3)
@@ -1601,7 +1383,7 @@ describe('published dictionary', () => {
     await screen.findByText('word 11')
     await actions.click(screen.getByRole('button', { name: 'Already know' }))
     await screen.findByText('word 1')
-    expect(api.post).toHaveBeenLastCalledWith(recallPath(11), { answer: 'remember', snapshot: 'snapshot-11-11', actionId: expect.any(String) })
+    expect(api.post).toHaveBeenLastCalledWith(recallPath(11), { answer: 'remember', snapshot: 'snapshot-11', actionId: expect.any(String) })
     expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Unlearned (10)' })).toBeTruthy()
 
@@ -1609,7 +1391,7 @@ describe('published dictionary', () => {
     await screen.findByText('word 11')
     await actions.click(screen.getByRole('button', { name: 'Learn again' }))
     await screen.findByText('No learnt terms yet.')
-    expect(api.post).toHaveBeenLastCalledWith(recallPath(11), { answer: 'learn_again', snapshot: 'snapshot-11-11', actionId: expect.any(String) })
+    expect(api.post).toHaveBeenLastCalledWith(recallPath(11), { answer: 'learn_again', snapshot: 'snapshot-11', actionId: expect.any(String) })
 
     await actions.click(screen.getByRole('button', { name: 'Unlearned (11)' }))
     await screen.findByText('word 1')
@@ -1624,10 +1406,10 @@ describe('published dictionary', () => {
 
   it('keeps practice tied to the selected source and continues after learning its last card', async () => {
     currentUser = author
-    const originalCard = { ...numberedTerms(1)[0], learningScore: 2, learningThreshold: 3 }
-    const learntCard = { ...originalCard, learningScore: 3, learnt: true }
-    const otherCard = { ...originalCard, id: 999, phrase: 'another card', sourceId: otherSource.id, learningScore: 1 }
-    const forgottenCard = { ...otherCard, learningScore: 0 }
+    const originalCard = { ...numberedTerms(1)[0], successCount: 2, learningThreshold: 3 }
+    const learntCard = { ...originalCard, successCount: 3, learnt: true }
+    const otherCard = { ...originalCard, id: 999, phrase: 'another card', sourceId: otherSource.id, successCount: 1 }
+    const forgottenCard = { ...otherCard, successCount: 0 }
     const originalPracticePath = `/api/v1${sourcePath}/practice`
     const otherPracticePath = `/api/v1${otherSourcePath}/practice`
     const otherRecallPath = `/api/v1${otherSourcePath}/terms/${otherCard.id}/recall`
@@ -1717,7 +1499,7 @@ describe('published dictionary', () => {
 
   it('refreshes both affected sources when a practice answer is confirmed after navigation', async () => {
     currentUser = author
-    const card = { ...numberedTerms(1)[0], learningScore: 2, learningThreshold: 3 }
+    const card = { ...numberedTerms(1)[0], successCount: 2, learningThreshold: 3 }
     terms = [card]
     const saved = deferredRead()
     const respond = vi.mocked(api.get).getMockImplementation()!
@@ -1733,7 +1515,7 @@ describe('published dictionary', () => {
       }
       if (url === recallPath(card.id)) {
         await saved.promise
-        terms = [{ ...card, learningScore: 3, learnt: true }]
+        terms = [{ ...card, successCount: 3, learnt: true }]
         return { data: { card: terms[0], newlyLearnt: true } }
       }
       throw new Error(`Unexpected request to ${url}`)
@@ -1761,7 +1543,7 @@ describe('published dictionary', () => {
     renderSources()
     const actions = userEvent.setup()
     await screen.findByText('word 1')
-    terms = [{ ...terms[0], meaning: 'new definition', contentVersion: 3 }]
+    terms = [{ ...terms[0], meaning: 'new definition'}]
     vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 409 } })
     vi.mocked(api.post).mockResolvedValueOnce({ data: { card: terms[0] } })
     const reads = vi.mocked(api.get).mock.calls.length
@@ -1771,13 +1553,13 @@ describe('published dictionary', () => {
     expect(screen.getByText('definition 1')).toBeTruthy()
     expect(api.get).toHaveBeenCalledTimes(reads)
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Already know' }).disabled).toBe(true)
-    expect(api.post).toHaveBeenLastCalledWith(recallPath(1), { answer: 'remember', snapshot: 'snapshot-1-1', actionId: expect.any(String) })
+    expect(api.post).toHaveBeenLastCalledWith(recallPath(1), { answer: 'remember', snapshot: 'snapshot-1', actionId: expect.any(String) })
 
     await actions.click(screen.getByRole('button', { name: 'Reload terms' }))
     await screen.findByText('new definition')
     expect(api.post).toHaveBeenCalledTimes(1)
     await actions.click(screen.getByRole('button', { name: 'Already know' }))
-    expect(api.post).toHaveBeenLastCalledWith(recallPath(1), { answer: 'remember', snapshot: 'snapshot-1-3', actionId: expect.any(String) })
+    expect(api.post).toHaveBeenLastCalledWith(recallPath(1), { answer: 'remember', snapshot: 'snapshot-1', actionId: expect.any(String) })
   })
 
   it.each([401, 403, 404].flatMap((status) => [
@@ -1800,7 +1582,7 @@ describe('published dictionary', () => {
     expect(screen.getByText('definition 1')).toBeTruthy()
     expect(screen.getByRole('button', { name: `Learnt (${learnt ? 1 : 2})` })).toBeTruthy()
     expect(update.disabled).toBe(true)
-    expect(api.post).toHaveBeenCalledWith(recallPath(1), { answer, snapshot: 'snapshot-1-1', actionId: expect.any(String) })
+    expect(api.post).toHaveBeenCalledWith(recallPath(1), { answer, snapshot: 'snapshot-1', actionId: expect.any(String) })
     expect(api.post).toHaveBeenCalledTimes(1)
     expect(api.get).toHaveBeenCalledTimes(reads)
   })
@@ -1809,7 +1591,7 @@ describe('published dictionary', () => {
     currentUser = author
     terms = numberedTerms(1)
     vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 503 } })
-    vi.mocked(api.post).mockResolvedValue({ data: { card: { ...terms[0], learningScore: 1, learningThreshold: 3 } } })
+    vi.mocked(api.post).mockResolvedValue({ data: { card: { ...terms[0], successCount: 1, learningThreshold: 3 } } })
     renderSources()
     const actions = userEvent.setup()
 
@@ -1828,7 +1610,7 @@ describe('published dictionary', () => {
 
   it('refreshes the current dictionary after receiving a historical receipt', async () => {
     currentUser = author
-    terms = [{ ...numberedTerms(1)[0], learningScore: 2, learningThreshold: 3 }]
+    terms = [{ ...numberedTerms(1)[0], successCount: 2, learningThreshold: 3 }]
     vi.mocked(api.post).mockRejectedValueOnce(new Error('The response was lost'))
     const feedback = vi.spyOn(toast, 'success')
     renderSources()
@@ -1836,8 +1618,8 @@ describe('published dictionary', () => {
     await actions.click(await screen.findByRole('button', { name: 'Already know' }))
     const retry = await screen.findByRole('button', { name: 'Retry update' })
 
-    vi.mocked(api.post).mockResolvedValueOnce({ data: { card: { ...terms[0], learnt: true, learningScore: 3 } } })
-    terms = [{ ...terms[0], learningScore: 0 }]
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { card: { ...terms[0], learnt: true, successCount: 3 } } })
+    terms = [{ ...terms[0], successCount: 0 }]
     await actions.click(retry)
 
     expect(await screen.findByText('Score 0 / 3')).toBeTruthy()
@@ -1850,7 +1632,7 @@ describe('published dictionary', () => {
   it('requires fresh source details and the active page after reconnecting, even when the active tab changes', async () => {
     currentUser = author
     terms = numberedTerms(2)
-    terms[0] = { ...terms[0], learnt: true, learningScore: 3, learningThreshold: 3 }
+    terms[0] = { ...terms[0], learnt: true, successCount: 3, learningThreshold: 3 }
     const actions = userEvent.setup()
     const respond = vi.mocked(api.get).getMockImplementation()!
     const late = deferredRead()
@@ -1903,7 +1685,7 @@ describe('published dictionary', () => {
       expect(learnAgain().disabled).toBe(true)
       expect(reset().disabled).toBe(true)
 
-      terms[0] = { ...terms[0], learnt: false, learningScore: 2 }
+      terms[0] = { ...terms[0], learnt: false, successCount: 2 }
       phase = 'refresh'
       act(() => onlineManager.setOnline(true))
       await waitFor(() => expect(refreshed).toMatchObject({ details: true, learnt: true }))
@@ -1993,10 +1775,10 @@ describe('published dictionary', () => {
   it('keeps progress on cancellation and shows zero progress after a confirmed reset', async () => {
     currentUser = author
     terms = numberedTerms(3)
-    terms[0] = { ...terms[0], learnt: true, learningScore: 3, nextReviewAt: '2020-01-01T12:00:00Z' }
-    terms[1] = { ...terms[1], learningScore: 1, nextReviewAt: '2020-01-01T12:00:00Z' }
+    terms[0] = { ...terms[0], learnt: true, successCount: 3, lastReviewedAt: '2020-01-01T12:00:00Z' }
+    terms[1] = { ...terms[1], successCount: 1, lastReviewedAt: '2020-01-01T12:00:00Z' }
     vi.mocked(api.post).mockImplementationOnce(async () => {
-      terms = terms.map((term) => ({ ...term, learnt: false, learningScore: 0, nextReviewAt: null }))
+      terms = terms.map((term) => ({ ...term, learnt: false, successCount: 0, lastReviewedAt: null }))
       return { data: { learningEpoch: 1 } }
     })
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
@@ -2020,7 +1802,6 @@ describe('published dictionary', () => {
       expect(screen.getByText('0 / 3 learnt')).toBeTruthy()
       expect(screen.getByText('0 learning')).toBeTruthy()
       expect(screen.getByText('3 not started')).toBeTruthy()
-      expect(screen.getByText('0 due by today')).toBeTruthy()
       expect(await screen.findByText('word 1')).toBeTruthy()
     } finally {
       confirm.mockRestore()
@@ -2038,24 +1819,25 @@ describe('published dictionary', () => {
     await actions.clear(definition)
     await actions.type(definition, 'my draft')
 
-    terms = [{ ...terms[0], meaning: 'new definition', learnt: false, contentVersion: 2 }]
+    terms = [{ ...terms[0], meaning: 'new definition', learnt: false}]
     await act(() => client.invalidateQueries({ queryKey: ['source', source.id] }))
-    vi.mocked(api.patch).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
-    await actions.click(screen.getByRole('button', { name: 'Save changes' }))
-    const reload = await screen.findByRole('button', { name: 'Reload card' })
-    expect(definition.value).toBe('my draft')
-    expect(api.patch).toHaveBeenLastCalledWith('/api/v1/terms/1', {
-      term: { phrase: 'word 1', meaning: 'my draft' }, expectedContentVersion: 1,
+    vi.mocked(api.patch).mockImplementationOnce(async (_, data) => {
+      const { term } = data as { term: Pick<SourceTerm, 'phrase' | 'meaning'> }
+      terms[0] = { ...terms[0], ...term }
+      return { data: terms[0] }
     })
-
-    await actions.click(reload)
-    expect(await screen.findByDisplayValue('new definition')).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(api.patch).toHaveBeenLastCalledWith('/api/v1/terms/1', {
+      term: { phrase: 'word 1', meaning: 'my draft' },
+    })
+    await actions.click(screen.getByRole('button', { name: 'Unlearned (1)' }))
+    expect(await screen.findByText('my draft')).toBeTruthy()
   })
 
   it.each([
     { resource: 'source', endpoint: `/api/v1${sourcePath}` },
     { resource: 'terms', endpoint: sourceTermsPath },
-  ])('keeps an editor conflict and draft through a failed background $resource refresh and retry', async ({ resource, endpoint }) => {
+  ])('keeps an editor draft through a failed background $resource refresh and retry', async ({ resource, endpoint }) => {
     currentUser = author
     terms = numberedTerms(2)
     const respond = vi.mocked(api.get).getMockImplementation()!
@@ -2067,7 +1849,6 @@ describe('published dictionary', () => {
       }
       return respond(url, config)
     })
-    vi.mocked(api.patch).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
     vi.mocked(api.post).mockImplementationOnce(async () => {
       terms[1] = { ...terms[1], learnt: true }
       failNextRefresh = true
@@ -2081,22 +1862,18 @@ describe('published dictionary', () => {
     const definition = screen.getByLabelText<HTMLInputElement>('Definition')
     await actions.clear(definition)
     await actions.type(definition, 'my draft')
-    await actions.click(screen.getByRole('button', { name: 'Save changes' }))
-    const reloadCard = await screen.findByRole('button', { name: 'Reload card' })
 
     await actions.click(screen.getByRole('button', { name: 'Already know' }))
     const errorHeading = await screen.findByRole('heading', { name: `Could not load ${resource}` })
     expect(screen.getByLabelText('Definition')).toBe(definition)
     expect(definition.value).toBe('my draft')
-    expect(screen.getByRole('button', { name: 'Reload card' })).toBe(reloadCard)
 
     await actions.click(screen.getByRole('button', { name: 'Try again' }))
     await screen.findByRole('button', { name: 'Unlearned (1)' })
     await waitFor(() => expect(errorHeading.isConnected).toBe(false))
     expect(screen.getByLabelText('Definition')).toBe(definition)
     expect(definition.value).toBe('my draft')
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save changes' }).disabled).toBe(true)
-    expect(screen.getByRole('button', { name: 'Reload card' })).toBe(reloadCard)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save changes' }).disabled).toBe(false)
   })
 
   it.each([
@@ -2245,7 +2022,7 @@ describe('published dictionary', () => {
 
     await screen.findByText('another card')
     expect(screen.queryByLabelText('Phrase')).toBeNull()
-    expect(api.get).toHaveBeenLastCalledWith(`/api/v1${otherSourcePath}/terms`, expect.objectContaining({ params: { page: 1, learnt: false } }))
+    expect(api.get).toHaveBeenCalledWith(`/api/v1${otherSourcePath}/terms`, expect.objectContaining({ params: { page: 1, learnt: false } }))
   })
 
   it('retries the failed term page without displaying cards from the previous page', async () => {
@@ -2266,7 +2043,7 @@ describe('published dictionary', () => {
   it('refreshes counts and pages after creating a card and analyzing text', async () => {
     currentUser = author
     terms = numberedTerms(11)
-    terms[0] = { ...terms[0], learnt: true, learningScore: 3, learningThreshold: 3 }
+    terms[0] = { ...terms[0], learnt: true, successCount: 3, learningThreshold: 3 }
     const manual = { id: 12, phrase: 'manual card', meaning: null, sourceId: source.id }
     const analyzed = { id: 13, phrase: 'Analyzed', meaning: null, sourceId: source.id }
     const respond = vi.mocked(api.get).getMockImplementation()!
@@ -2284,12 +2061,6 @@ describe('published dictionary', () => {
         return { data: [manual] }
       }
       if (url === textImportsPath) {
-        return { data: {
-          id: 'preview-1',
-          words: [{ key: 'analyzed', phrase: analyzed.phrase, existing: false, addedOccurrences: 1, totalOccurrences: 1 }],
-        } }
-      }
-      if (url === `${textImportsPath}/preview-1/confirm`) {
         terms.push(analyzed)
         return { data: source }
       }
@@ -2309,13 +2080,14 @@ describe('published dictionary', () => {
     await actions.type(screen.getByLabelText('Text to analyze'), analyzed.phrase)
     await actions.click(screen.getByRole('button', { name: 'Preview import' }))
     await screen.findByRole('heading', { name: 'Review import' })
-    expect(api.post).toHaveBeenLastCalledWith(textImportsPath, {
-      sourceId: source.id, frequencies: [{ key: 'analyzed', occurrences: 1 }],
-    })
+    expect(vi.mocked(api.post).mock.calls.filter(([url]) => url === textImportsPath)).toHaveLength(0)
     expect(screen.getByRole('button', { name: 'Unlearned (11)' })).toBeTruthy()
     expect(screen.getByText('1 / 12 learnt')).toBeTruthy()
     expect(screen.getByText('8%')).toBeTruthy()
     await actions.click(screen.getByRole('button', { name: 'Save import' }))
+    expect(api.post).toHaveBeenLastCalledWith(textImportsPath, {
+      sourceId: source.id, frequencies: [{ key: 'analyzed', occurrences: 1 }],
+    })
     await screen.findByRole('button', { name: 'Unlearned (12)' })
 
     await screen.findByText(manual.phrase)
@@ -2331,49 +2103,27 @@ describe('published dictionary', () => {
     expect(screen.getByText('Score 3 / 3')).toBeTruthy()
   })
 
-  it('cancels an append preview without changing the saved dictionary', async () => {
+  it('discards a local preview without sending a request', async () => {
     currentUser = author
-    terms = [{ id: 1, phrase: 'King', meaning: 'monarch', sourceId: source.id, observedFrequency: 2 }]
-    vi.mocked(api.post).mockResolvedValueOnce({ data: {
-      id: 'discarded-append',
-      words: [
-        { key: 'king', phrase: 'King', existing: true, addedOccurrences: 3, totalOccurrences: 5 },
-        { key: 'jon', phrase: 'Jon', existing: false, addedOccurrences: 1, totalOccurrences: 1 },
-      ],
-    } })
-    vi.mocked(api.delete).mockResolvedValueOnce({ status: 204 })
     renderSources()
     const user = userEvent.setup()
 
     await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
     await user.type(screen.getByLabelText('Text to analyze'), 'King king king Jon')
     await user.click(screen.getByRole('button', { name: 'Preview import' }))
-    const king = await screen.findByRole('row', { name: /King.*In dictionary/ })
-    expect(within(king).getAllByRole('cell').slice(1).map((cell) => cell.textContent)).toEqual(['3', '5'])
-    expect(screen.getByText('Observed occurrences: 2')).toBeTruthy()
+    const king = await screen.findByRole('row', { name: /king.*3/ })
+    expect(within(king).getAllByRole('cell').at(-1)?.textContent).toBe('3')
 
     await user.click(screen.getByRole('button', { name: 'Cancel preview' }))
-    await screen.findByRole('button', { name: 'Preview import' })
-    expect(api.delete).toHaveBeenCalledExactlyOnceWith(`${textImportsPath}/discarded-append`)
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
-      sourceId: source.id, frequencies: [{ key: 'king', occurrences: 3 }, { key: 'jon', occurrences: 1 }],
-    })
-    expect(screen.queryByRole('button', { name: 'Save import' })).toBeNull()
-    expect(screen.queryByText('Jon')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Unlearned (1)' })).toBeTruthy()
-    expect(screen.getByText('Observed occurrences: 2')).toBeTruthy()
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Text to analyze').value).toBe('King king king Jon')
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
   })
 
   it.each([true, false])('previews and confirms EPUB using only word counts (new source: %s)', async (newSource) => {
     currentUser = author
     const title = 'Imported book'
-    const previewId = 'epub-preview'
-    vi.mocked(api.post).mockResolvedValueOnce({ data: {
-      id: previewId,
-      words: epubFrequencies.map(({ key, occurrences }) => ({
-        key, phrase: key, existing: false, addedOccurrences: occurrences, totalOccurrences: occurrences,
-      })),
-    } }).mockResolvedValueOnce({ data: source })
+    vi.mocked(api.post).mockResolvedValueOnce({ data: source })
     renderSources(newSource ? '/sources/my' : sourcePath)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: newSource ? 'Create from text' : 'Analyze Text' }))
@@ -2388,98 +2138,33 @@ describe('published dictionary', () => {
     const files = within(screen.getByRole('list', { name: 'Import files' }))
     expect(within(files.getByText(broken.name).closest('li')!).getByText(/Could not read the EPUB/)).toBeTruthy()
     expect(within(files.getByText(file.name).closest('li')!).getByText(`${epubCounts.wordCount} unique words · ${epubCounts.occurrences} occurrences`)).toBeTruthy()
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
-      ...(newSource ? { source: { title, isPublic: false } } : { sourceId: source.id }),
-      frequencies: epubFrequencies,
-    })
-
+    expect(api.post).not.toHaveBeenCalled()
     await user.click(await screen.findByRole('button', { name: newSource ? 'Create source' : 'Save import' }))
-    expect(api.post).toHaveBeenLastCalledWith(`${textImportsPath}/${previewId}/confirm`, {
-      selectedKeys: epubFrequencies.map(({ key }) => key),
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
+      ...(newSource ? { source: { title } } : { sourceId: source.id }),
+      frequencies: epubFrequencies,
     })
   })
 
-  it('shows the damaged file and retries confirmation of the four valid files without a new preview', async () => {
+  it('sends only selected words and lets the user retry a failed save', async () => {
     currentUser = author
-    const kingCard = { id: 1, phrase: 'King', meaning: null, sourceId: source.id, observedFrequency: 2 }
-    terms = [kingCard]
-    const subtitle = new File(['1\n00:00:01,000 --> 00:00:03,000\nKing king Jon'], 'episode.srt')
-    const vtt = new File(['WEBVTT\n\n00:01.000 --> 00:03.000\nKing'], 'another.vtt')
-    const badFile = new File(['broken'], 'broken.vtt')
-    const third = new File(['1\n00:00:01,000 --> 00:00:03,000\nKing Jon'], 'third.srt')
-    const fourth = new File(['WEBVTT\n\n00:01.000 --> 00:03.000\nKing Jon Jon'], 'fourth.vtt')
-    const remainingRead = deferredRead()
-    const readThird = third.arrayBuffer.bind(third)
-    vi.spyOn(third, 'arrayBuffer').mockImplementation(async () => {
-      await remainingRead.promise
-      return readThird()
-    })
-    vi.mocked(api.post)
-      .mockResolvedValueOnce({ data: {
-        id: 'preview-2',
-        words: [
-          { key: 'king', phrase: 'King', existing: true, addedOccurrences: 5, totalOccurrences: 7 },
-          { key: 'jon', phrase: 'Jon', existing: false, addedOccurrences: 4, totalOccurrences: 4 },
-        ],
-      } })
-      .mockRejectedValueOnce(new Error('Network disconnected'))
-      .mockImplementationOnce(async () => {
-        kingCard.observedFrequency = 7
-        return { data: source }
-      })
+    vi.mocked(api.post).mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ data: source })
     renderSources()
     const user = userEvent.setup()
 
     await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
-    const batch = [subtitle, vtt, badFile, third, fourth]
-    await user.upload(screen.getByLabelText(uploadTextLabel), batch)
+    await user.type(screen.getByLabelText('Text to analyze'), 'King king Jon')
     await user.click(screen.getByRole('button', { name: 'Preview import' }))
-
-    expect(await screen.findByText('Processing locally… 3 of 5 processed.')).toBeTruthy()
-    const partialResults = within(screen.getByRole('list', { name: 'Import files' }))
-    expect(partialResults.getAllByRole('listitem')).toHaveLength(3)
-    expect(within(partialResults.getByText(badFile.name).closest('li')!).getByText(/Could not read the subtitle cues/)).toBeTruthy()
+    await user.click(await screen.findByRole('button', { name: 'Remove jon from preview' }))
     expect(api.post).not.toHaveBeenCalled()
-    expect(importWorkers).toHaveLength(1)
-    expect(importWorkers[0].url.pathname).toMatch(/textImport\.worker\.ts$/)
-    expect(importWorkers[0].options).toEqual({ type: 'module' })
-    expect(importWorkers[0].postMessage).toHaveBeenCalledExactlyOnceWith({ text: '', files: batch })
-    expect(importWorkers[0].terminate).not.toHaveBeenCalled()
-    await act(async () => { remainingRead.release() })
 
-    const king = await screen.findByRole('row', { name: /King.*In dictionary/ })
-    expect(importWorkers[0].terminate).toHaveBeenCalledTimes(1)
-    expect(within(king).getAllByRole('cell').slice(1).map((cell) => cell.textContent)).toEqual(['5', '7'])
-    expect(within(king).queryByRole('button')).toBeNull()
-    expect(screen.getByText('Observed occurrences: 2')).toBeTruthy()
-    const files = within(screen.getByRole('list', { name: 'Import files' }))
-    expect(files.getAllByRole('listitem')).toHaveLength(batch.length)
-    for (const file of [subtitle, vtt, third, fourth]) {
-      expect(within(files.getByText(file.name).closest('li')!).getByText(/occurrences/)).toBeTruthy()
-    }
-    const brokenResult = within(files.getByText(badFile.name).closest('li')!)
-    expect(brokenResult.getByText(/Could not read the subtitle cues/)).toBeTruthy()
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
-      sourceId: source.id, frequencies: [{ key: 'king', occurrences: 5 }, { key: 'jon', occurrences: 4 }],
-    })
-    const wordFrequencies = within(screen.getByRole('region', { name: 'Word frequencies' }))
-    await user.click(wordFrequencies.getByRole('button', { name: 'Remove Jon from preview' }))
-    expect(wordFrequencies.queryByRole('row', { name: /Jon/ })).toBeNull()
-    expect(screen.getByText('0 new cards selected')).toBeTruthy()
-
-    await user.click(screen.getByRole('button', { name: 'Save import' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('Could not confirm the import')
-    expect(wordFrequencies.queryByRole('row', { name: /Jon/ })).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Retry save' }))
-    await screen.findByRole('button', { name: 'Preview import' })
-    expect(await screen.findByText('Observed occurrences: 7')).toBeTruthy()
-    expect(screen.queryByText('Jon')).toBeNull()
-
-    const confirms = vi.mocked(api.post).mock.calls.slice(1)
-    expect(confirms).toEqual(Array(2).fill([`${textImportsPath}/preview-2/confirm`, { selectedKeys: [] }]))
-    expect(screen.getByLabelText<HTMLInputElement>(uploadTextLabel).files).toHaveLength(0)
-    await user.upload(screen.getByLabelText(uploadTextLabel), subtitle)
-    expect(screen.getByLabelText<HTMLInputElement>(uploadTextLabel).files?.item(0)).toBe(subtitle)
+    const save = screen.getByRole('button', { name: 'Save import' })
+    await user.click(save)
+    await screen.findByRole('alert')
+    await user.click(save)
+    expect(vi.mocked(api.post).mock.calls).toEqual(Array(2).fill([textImportsPath, {
+      sourceId: source.id, frequencies: [{ key: 'king', occurrences: 2 }],
+    }]))
   })
 
   it.each(['collapse', 'navigation'])('stops local processing on %s and ignores late results', async (exit) => {
@@ -2491,7 +2176,7 @@ describe('published dictionary', () => {
       await read.promise
       return readFile()
     })
-    vi.mocked(api.post).mockResolvedValueOnce({ data: { id: 'current-preview', words: [] } })
+    vi.mocked(api.post).mockResolvedValueOnce({ data: source })
     renderSources()
     const user = userEvent.setup()
 
@@ -2514,165 +2199,10 @@ describe('published dictionary', () => {
     expect(api.post).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: 'Preview import' }))
-    await screen.findByRole('button', { name: 'Save import' })
+    await user.click(await screen.findByRole('button', { name: 'Save import' }))
     expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
       sourceId: exit === 'collapse' ? source.id : otherSource.id, frequencies: [{ key: 'current', occurrences: 1 }],
     })
-  })
-
-  it('shows local word counts before the server responds and retries a failed draft with counts alone', async () => {
-    currentUser = author
-    const request = deferredRead()
-    const unsupportedWord = '\u{10940}'
-    vi.mocked(api.post)
-      .mockImplementationOnce(async () => {
-        await request.promise
-        throw new Error('Connection lost before receiving the draft')
-      })
-      .mockResolvedValueOnce({ data: {
-        id: 'retry-preview',
-        words: [
-          { key: 'king', phrase: 'King', existing: false, addedOccurrences: 3, totalOccurrences: 3 },
-          { key: "don't", phrase: "Don't", existing: true, addedOccurrences: 2, totalOccurrences: 4 },
-        ],
-      } })
-      .mockResolvedValueOnce({ data: source })
-    renderSources()
-    const user = userEvent.setup()
-
-    await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
-    await user.type(screen.getByLabelText('Text to analyze'), `King king KING Don’t don't ${unsupportedWord}`)
-    await user.click(screen.getByRole('button', { name: 'Preview import' }))
-
-    const localWord = await screen.findByRole('row', { name: /don't/ })
-    expect(within(localWord).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(["don't", '2', '—'])
-    const localKing = screen.getByRole('row', { name: /king/ })
-    expect(within(localKing).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['king', '3', '—'])
-    expect(screen.getByRole('row', { name: new RegExp(unsupportedWord) })).toBeTruthy()
-    expect(screen.getByText('Checking the Source for existing words…')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Save import' })).toBeNull()
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
-      sourceId: source.id,
-      frequencies: [{ key: 'king', occurrences: 3 }, { key: "don't", occurrences: 2 }, { key: unsupportedWord, occurrences: 1 }],
-    })
-
-    await act(async () => { request.release() })
-    expect(await screen.findByRole('alert')).toBeTruthy()
-    await user.click(screen.getByRole('button', { name: 'Retry preview' }))
-    const serverWord = await screen.findByRole('row', { name: /Don't.*In dictionary/ })
-    expect(within(serverWord).getAllByRole('cell').slice(1).map((cell) => cell.textContent)).toEqual(['2', '4'])
-    const serverKing = screen.getByRole('row', { name: /King/ })
-    expect(within(serverKing).getAllByRole('cell').slice(1).map((cell) => cell.textContent)).toEqual(['3', '3'])
-    expect(within(serverKing).getByRole('button', { name: 'Remove King from preview' })).toBeTruthy()
-    screen.getByRole('heading', { name: 'Review import' }).focus()
-    await user.tab()
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Save import' }))
-    await user.tab()
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel preview' }))
-    expect(screen.queryByRole('row', { name: new RegExp(unsupportedWord) })).toBeNull()
-    expect(screen.getByText(/1 word form was skipped/)).toBeTruthy()
-    expect(vi.mocked(api.post).mock.calls[0]).toEqual(vi.mocked(api.post).mock.calls[1])
-
-    await user.click(screen.getByRole('button', { name: 'Save import' }))
-    await screen.findByRole('button', { name: 'Preview import' })
-    expect(api.post).toHaveBeenLastCalledWith(`${textImportsPath}/retry-preview/confirm`, { selectedKeys: ['king'] })
-  })
-
-  it('lets the user edit local input after a failed preview request', async () => {
-    currentUser = author
-    vi.mocked(api.post).mockRejectedValueOnce(new Error('Connection lost before receiving the draft'))
-      .mockResolvedValueOnce({ data: { id: 'corrected-preview', words: [] } })
-    renderSources()
-    const user = userEvent.setup()
-
-    await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
-    await user.type(screen.getByLabelText('Text to analyze'), 'Jon Jon')
-    await user.upload(screen.getByLabelText(uploadTextLabel), new File(['Ready'], 'episode.txt'))
-    await user.click(screen.getByRole('button', { name: 'Preview import' }))
-    await user.click(await screen.findByRole('button', { name: 'Back' }))
-
-    const input = screen.getByLabelText<HTMLTextAreaElement>('Text to analyze')
-    expect(input.value).toBe('Jon Jon')
-    expect(screen.getByText('Selected files episode.txt')).toBeTruthy()
-    await user.clear(input)
-    await user.type(input, 'King')
-    await user.click(screen.getByRole('button', { name: 'Preview import' }))
-    await screen.findByRole('button', { name: 'Save import' })
-    expect(api.post).toHaveBeenLastCalledWith(textImportsPath, {
-      sourceId: source.id, frequencies: [{ key: 'king', occurrences: 1 }, { key: 'ready', occurrences: 1 }],
-    })
-  })
-
-  it.each([false, true])('retries the same SourceView confirmation after collapsing and switching tabs (rollback: %s)', async (rollback) => {
-    currentUser = author
-    const response = deferredRead()
-    const first = new File(['1\n00:00:01,000 --> 00:00:03,000\nJon Jon'], 'first.srt')
-    const jon = { key: 'jon', phrase: 'Jon', existing: false }
-    const card = { id: 1, phrase: 'Jon', meaning: null, sourceId: source.id, observedFrequency: 4 }
-    vi.mocked(api.post)
-      .mockResolvedValueOnce({ data: {
-        id: 'first',
-        words: [{ ...jon, addedOccurrences: 2, totalOccurrences: 2 }],
-      } })
-      .mockResolvedValueOnce({ data: source })
-      .mockResolvedValueOnce({ data: {
-        id: 'second',
-        words: [{ ...jon, addedOccurrences: 2, totalOccurrences: 4 }],
-      } })
-      .mockImplementationOnce(async () => {
-        if (!rollback) terms.push(card)
-        await response.promise
-        throw failedConfirmation(rollback)
-      })
-      .mockImplementationOnce(async () => {
-        if (rollback) terms.push(card)
-        return { data: source }
-      })
-    renderSources()
-    const user = userEvent.setup()
-
-    await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
-    const preview = async (file: File) => {
-      await user.upload(screen.getByLabelText(uploadTextLabel), file)
-      await user.click(screen.getByRole('button', { name: 'Preview import' }))
-      await screen.findByRole('button', { name: 'Save import' })
-      return within(screen.getByRole('region', { name: 'Word frequencies' }))
-    }
-    const firstPreview = await preview(first)
-    expect(within(firstPreview.getByRole('row', { name: /Jon/ })).getAllByRole('cell').slice(1).map((cell) => cell.textContent))
-      .toEqual(['2', '2'])
-    firstPreview.getByRole('button', { name: 'Remove Jon from preview' }).focus()
-    await user.keyboard('{Enter}')
-    expect(firstPreview.queryByRole('row', { name: /Jon/ })).toBeNull()
-    expect(firstPreview.getByText('No words left in the preview. You can still save the frequencies.')).toBeTruthy()
-    expect(within(screen.getByRole('list', { name: 'Import files' })).getByText(/2 occurrences/)).toBeTruthy()
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Save import' }))
-    await user.keyboard('{Enter}')
-    await screen.findByRole('button', { name: 'Preview import' })
-    expect(screen.queryByText('Jon')).toBeNull()
-    expect(api.post).toHaveBeenLastCalledWith(`${textImportsPath}/first/confirm`, { selectedKeys: [] })
-
-    const secondPreview = await preview(first)
-    const rows = secondPreview.getAllByRole('row', { name: /Jon/ })
-    expect(rows).toHaveLength(1)
-    expect(within(rows[0]).getAllByRole('cell').slice(1).map((cell) => cell.textContent)).toEqual(['2', '4'])
-    await user.click(screen.getByRole('button', { name: 'Save import' }))
-    await user.click(screen.getByRole('button', { name: 'Analyze Text' }))
-    expect(screen.queryByRole('heading', { name: 'Review import' })).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Add Term Manually' }))
-    expect(screen.getByLabelText('Phrase')).toBeTruthy()
-    await act(async () => { response.release() })
-    expect(screen.queryByRole('alert')).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Analyze Text' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('Could not confirm the import')
-    expect(screen.queryByText('Observed occurrences: 4')).toBeNull()
-    expect(secondPreview.getByRole<HTMLButtonElement>('button', { name: 'Remove Jon from preview' }).disabled).toBe(!rollback)
-    await user.click(screen.getByRole('button', { name: 'Retry save' }))
-    expect(await screen.findByText('Observed occurrences: 4')).toBeTruthy()
-    expect(screen.getAllByText('Jon')).toHaveLength(1)
-    expect(vi.mocked(api.post).mock.calls.slice(-2)).toEqual(
-      Array(2).fill([`${textImportsPath}/second/confirm`, { selectedKeys: ['jon'] }]),
-    )
   })
 
   it('shows every failed subtitle without offering confirmation or changing the dictionary', async () => {
@@ -2714,193 +2244,11 @@ describe('published dictionary', () => {
     expect(api.post).not.toHaveBeenCalled()
   })
 
-  it.each([false, true])('retries Source creation after hiding the confirmation in My Sources (rollback: %s)', async (rollback) => {
-    currentUser = author
-    const response = deferredRead()
-    const text = 'Jon Jon Winterfell'
-    const words = [
-      { key: 'jon', phrase: 'Jon', existing: false, addedOccurrences: 2, totalOccurrences: 2 },
-      { key: 'winterfell', phrase: 'Winterfell', existing: false, addedOccurrences: 1, totalOccurrences: 1 },
-    ]
-    vi.mocked(api.post)
-      .mockResolvedValueOnce({ data: { id: 'abandoned', words } })
-      .mockResolvedValueOnce({ data: { id: 'new-source', words } })
-      .mockImplementationOnce(async () => {
-        await response.promise
-        throw failedConfirmation(rollback)
-      })
-      .mockResolvedValueOnce({ data: source })
-    renderSources('/sources/my')
-    const user = userEvent.setup()
-
-    await user.click(await screen.findByRole('button', { name: 'Create from text' }))
-    const analyzer = within(screen.getByRole('region', { name: 'Text Analyzer' }))
-    const preview = async () => {
-      await user.type(analyzer.getByLabelText('Text to analyze'), text)
-      await user.click(analyzer.getByRole('button', { name: 'Preview import' }))
-      await analyzer.findByRole('button', { name: 'Create source' })
-    }
-    await user.type(analyzer.getByLabelText('Title'), 'World of Ice and Fire')
-    await user.click(analyzer.getByRole('checkbox', { name: 'Make source public' }))
-    await preview()
-    expect(analyzer.getByText('World of Ice and Fire · Public')).toBeTruthy()
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
-      source: { title: 'World of Ice and Fire', isPublic: true },
-      frequencies: [{ key: 'jon', occurrences: 2 }, { key: 'winterfell', occurrences: 1 }],
-    })
-    await user.click(analyzer.getByRole('button', { name: 'Cancel preview' }))
-    await analyzer.findByRole('button', { name: 'Preview import' })
-    expect(analyzer.getByLabelText<HTMLTextAreaElement>('Text to analyze').value).toBe('')
-    expect(api.delete).toHaveBeenCalledWith(`${textImportsPath}/abandoned`)
-    expect(api.post).toHaveBeenCalledTimes(1)
-
-    await preview()
-    const jon = analyzer.getByRole('button', { name: 'Remove Jon from preview' })
-    await user.click(analyzer.getByRole('button', { name: 'Remove Winterfell from preview' }))
-    expect(document.activeElement).toBe(jon)
-    expect(analyzer.queryByRole('row', { name: /Winterfell/ })).toBeNull()
-    expect(analyzer.getByText('1 new card selected')).toBeTruthy()
-    await user.click(analyzer.getByRole('button', { name: 'Create source' }))
-    await user.click(screen.getByRole('button', { name: 'Create from text' }))
-    expect(screen.queryByRole('region', { name: 'Text Analyzer' })).toBeNull()
-    await act(async () => { response.release() })
-    await user.click(screen.getByRole('button', { name: 'Create from text' }))
-    expect((await analyzer.findByRole('alert')).textContent).toContain('Could not confirm the import')
-    if (rollback) await user.click(analyzer.getByRole('button', { name: 'Remove Jon from preview' }))
-    await user.click(analyzer.getByRole('button', { name: 'Retry save' }))
-    await screen.findByRole('button', { name: 'Analyze Text' })
-    expect(vi.mocked(api.post).mock.calls.slice(-2)).toEqual([
-      [`${textImportsPath}/new-source/confirm`, { selectedKeys: ['jon'] }],
-      [`${textImportsPath}/new-source/confirm`, { selectedKeys: rollback ? [] : ['jon'] }],
-    ])
-  })
-
-  it.each(['confirmation', 'invalidation'])('stays on the new screen when leaving My Sources during %s', async (stage) => {
-    currentUser = author
-    const confirmation = deferredRead()
-    const invalidation = deferredRead()
-    const createdSource = { ...source, id: 30, title: 'Imported dictionary' }
-    let listRequests = 0
-    const respond = vi.mocked(api.get).getMockImplementation()!
-    vi.mocked(api.get).mockImplementation(async (url, config) => {
-      if (url === '/api/v1/sources' && ++listRequests > 1) await invalidation.promise
-      return respond(url, config)
-    })
-    vi.mocked(api.post)
-      .mockResolvedValueOnce({ data: { id: 'new-source', words: [] } })
-      .mockImplementationOnce(async () => {
-        await confirmation.promise
-        return { data: createdSource }
-      })
-    const client = renderSources('/sources/my')
-    const invalidate = vi.spyOn(client, 'invalidateQueries')
-    const user = userEvent.setup()
-
-    await screen.findByText(source.title)
-    await user.click(screen.getByRole('button', { name: 'Create from text' }))
-    await user.type(screen.getByLabelText('Title'), createdSource.title)
-    await user.type(screen.getByLabelText('Text to analyze'), 'Jon')
-    await user.click(screen.getByRole('button', { name: 'Preview import' }))
-    await user.click(await screen.findByRole('button', { name: 'Create source' }))
-    expect(api.post).toHaveBeenLastCalledWith(`${textImportsPath}/new-source/confirm`, { selectedKeys: [] })
-
-    if (stage === 'invalidation') {
-      await act(async () => { confirmation.release() })
-      await waitFor(() => expect(listRequests).toBe(2))
-    }
-    await user.click(screen.getByRole('link', { name: 'Open another source' }))
-    await screen.findByRole('heading', { name: otherSource.title })
-
-    await act(async () => {
-      confirmation.release()
-      invalidation.release()
-    })
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sources'] })
-    expect(screen.getByRole('heading', { name: otherSource.title })).toBeTruthy()
-  })
-
-  it.each(['preparation', 'confirmation', 'invalidation'])('respects a pending BrowserRouter navigation during %s', async (stage) => {
-    currentUser = author
-    const activity = deferredRead()
-    const refetch = deferredRead()
-    const created = { ...source, id: 30, title: 'Imported dictionary' }
-    let listRequests = 0
-    const respond = vi.mocked(api.get).getMockImplementation()!
-    vi.mocked(api.get).mockImplementation(async (url, config) => {
-      if (url === '/api/v1/sources' && ++listRequests > 1) {
-        await refetch.promise
-        return { data: { data: [source, created] } }
-      }
-      return respond(url, config)
-    })
-    vi.mocked(api.post)
-      .mockResolvedValueOnce({ data: { id: 'new-source', words: [] } })
-      .mockImplementationOnce(async () => {
-        await activity.promise
-        return { data: created }
-      })
-    const { loadSettings, releaseSettings, cleanup } = renderSourcesWithPendingSettings()
-    const user = userEvent.setup()
-
-    try {
-      await screen.findByText(source.title)
-      await user.click(screen.getByRole('button', { name: 'Create from text' }))
-      const analyzer = screen.getByRole('region', { name: 'Text Analyzer' })
-      await user.type(within(analyzer).getByLabelText('Title'), created.title)
-      if (stage === 'preparation') {
-        const file = new File(['Jon'], 'episode.txt')
-        const readFile = file.arrayBuffer.bind(file)
-        vi.spyOn(file, 'arrayBuffer').mockImplementation(async () => {
-          await activity.promise
-          return readFile()
-        })
-        await user.upload(within(analyzer).getByLabelText(uploadTextLabel), file)
-      } else {
-        await user.type(within(analyzer).getByLabelText('Text to analyze'), 'Jon')
-      }
-      await user.click(within(analyzer).getByRole('button', { name: 'Preview import' }))
-      if (stage === 'preparation') {
-        await within(analyzer).findByText('Processing locally… 0 of 1 processed.')
-      } else {
-        await user.click(await within(analyzer).findByRole('button', { name: 'Create source' }))
-      }
-      if (stage === 'invalidation') {
-        await act(async () => { activity.release() })
-        await waitFor(() => expect(listRequests).toBe(2))
-      }
-
-      await user.click(screen.getByRole('link', { name: 'Open Settings' }))
-      expect(loadSettings).toHaveBeenCalled()
-      expect(window.location.pathname).toBe('/settings')
-      expect(screen.getByRole('region', { name: 'Text Analyzer' })).toBe(analyzer)
-
-      await act(async () => {
-        activity.release()
-        refetch.release()
-      })
-      if (stage === 'preparation') {
-        expect(importWorkers[0].terminate).toHaveBeenCalledTimes(1)
-        expect(api.post).not.toHaveBeenCalled()
-      } else {
-        expect(await screen.findByText(created.title)).toBeTruthy()
-        expect(api.post).toHaveBeenLastCalledWith(`${textImportsPath}/new-source/confirm`, { selectedKeys: [] })
-      }
-      expect(window.location.pathname).toBe('/settings')
-
-      await act(async () => { releaseSettings() })
-      expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy()
-    } finally {
-      cleanup()
-    }
-  })
-
   it.each([
     { action: 'Preview import', initialUrl: '/sources/my', settingsUrl: '/settings' },
-    { action: 'Retry preview', initialUrl: '/sources/my?from=import#analyzer', settingsUrl: '/settings?tab=account#overview' },
     { action: 'Save import', initialUrl: `${sourcePath}?from=import`, settingsUrl: '/settings#notifications' },
   ])('ignores $action on the previous route while Settings loads', async ({ action, initialUrl, settingsUrl }) => {
     currentUser = author
-    if (action === 'Retry preview') vi.mocked(api.post).mockRejectedValueOnce(new Error('No preview response'))
     vi.mocked(api.post).mockResolvedValue({ data: { id: 'draft-before-navigation', words: [] } })
     const { loadSettings, releaseSettings, cleanup } = renderSourcesWithPendingSettings(initialUrl, settingsUrl)
     const targetUrl = new URL(settingsUrl, window.location.href).href
@@ -2940,7 +2288,7 @@ describe('published dictionary', () => {
     currentUser = author
     const success = vi.spyOn(toast, 'success')
     terms = numberedTerms(11)
-    terms[0] = { ...terms[0], learnt: true, learningScore: 3, learningThreshold: 3 }
+    terms[0] = { ...terms[0], learnt: true, successCount: 3, learningThreshold: 3 }
     const imported = { id: 12, phrase: 'imported card', meaning: null, sourceId: source.id }
     const sheet = utils.aoa_to_sheet([])
     utils.sheet_add_aoa(sheet, [['   ', '  ']], { origin: 'A3' })
@@ -2989,13 +2337,13 @@ describe('published dictionary', () => {
   it('shows the existing card with its Excel translation and reset progress after reloading', async () => {
     currentUser = author
     const blank = {
-      id: 11, phrase: 'bank', meaning: null, sourceId: source.id, learnt: true, contentVersion: 4,
-      learningScore: 3, learningThreshold: 3, nextReviewAt: '2026-11-23T10:00:00Z',
+      id: 11, phrase: 'bank', meaning: null, sourceId: source.id, learnt: true,
+      successCount: 3, learningThreshold: 3, lastReviewedAt: '2026-11-23T10:00:00Z',
     }
     terms = [blank]
     vi.mocked(api.post).mockImplementation(async () => {
       const updated = {
-        ...blank, meaning: 'банк', learnt: false, contentVersion: 5, learningScore: 0, nextReviewAt: null,
+        ...blank, meaning: 'банк', learnt: false, successCount: 0, lastReviewedAt: null,
       }
       terms = [updated]
       return { data: [updated] }
@@ -3005,7 +2353,6 @@ describe('published dictionary', () => {
 
     await actions.click(await screen.findByRole('button', { name: 'Learnt (1)' }))
     expect(await screen.findByText('Score 3 / 3')).toBeTruthy()
-    expect(screen.getByText('Next review')).toBeTruthy()
 
     await actions.click(screen.getByRole('button', { name: 'Import from Excel' }))
     const input = document.querySelector<HTMLInputElement>('input[type=file]')!
@@ -3017,7 +2364,6 @@ describe('published dictionary', () => {
     await actions.click(await screen.findByRole('button', { name: 'Unlearned (1)' }))
     expect(await screen.findByText('банк')).toBeTruthy()
     expect(screen.getByText('Score 0 / 3')).toBeTruthy()
-    expect(screen.getByText('No review scheduled')).toBeTruthy()
     expect(screen.getByText('1 terms')).toBeTruthy()
     expect(api.post).toHaveBeenCalledExactlyOnceWith('/api/v1/terms', {
       terms: [{ phrase: 'bank', meaning: 'банк', sourceId: source.id, rowNumber: 1 }],
@@ -3033,10 +2379,10 @@ describe('published dictionary', () => {
     const learntReview = '2026-11-23T10:00:00Z'
     const unlearntReview = '2026-11-21T10:05:00Z'
     terms = [
-      { id: 11, phrase: 'Bank', meaning: 'shore', sourceId: source.id, learnt: true, contentVersion: 4,
-        learningScore: 3, learningThreshold: 3, nextReviewAt: learntReview },
-      { id: 12, phrase: 'Take off', meaning: 'leave', sourceId: source.id, learnt: false, contentVersion: 2,
-        learningScore: 2, learningThreshold: 3, nextReviewAt: unlearntReview },
+      { id: 11, phrase: 'Bank', meaning: 'shore', sourceId: source.id, learnt: true,
+        successCount: 3, learningThreshold: 3, lastReviewedAt: learntReview },
+      { id: 12, phrase: 'Take off', meaning: 'leave', sourceId: source.id, learnt: false,
+        successCount: 2, learningThreshold: 3, lastReviewedAt: unlearntReview },
     ]
     vi.mocked(api.post).mockResolvedValue({ data: [] })
     renderSources()
@@ -3063,13 +2409,11 @@ describe('published dictionary', () => {
     expect(screen.getByRole('button', { name: 'Unlearned (1)' })).toBeTruthy()
     expect(screen.getByText('leave')).toBeTruthy()
     expect(screen.getByText('Score 2 / 3')).toBeTruthy()
-    expect(screen.getByText('Next review').querySelector('time')?.dateTime).toBe(unlearntReview)
 
     await actions.click(screen.getByRole('button', { name: 'Learnt (1)' }))
     expect(await screen.findByText('Bank')).toBeTruthy()
     expect(screen.getByText('shore')).toBeTruthy()
     expect(screen.getByText('Score 3 / 3')).toBeTruthy()
-    expect(screen.getByText('Next review').querySelector('time')?.dateTime).toBe(learntReview)
     success.mockRestore()
   })
 
@@ -3167,14 +2511,14 @@ describe('source duplicate groups', () => {
     await actions.click(submit)
     expect(await screen.findByText('No duplicate phrases in this source.')).toBeTruthy()
     expect(api.post).toHaveBeenCalledWith(`${duplicatesPath}/merge`, {
-      keepId: 30, keepContentVersion: 2, removeId: 31, removeContentVersion: 4, translationId: 31,
+      keepId: 30, removeId: 31, translationId: 31,
     })
     confirm.mockRestore()
   })
 
   it('requires a card to delete when more than one duplicate can be removed', async () => {
     const group = duplicateGroups[0]
-    const thirdCard = { id: 32, phrase: 'bank', meaning: 'third translation', learnt: false, contentVersion: 1 }
+    const thirdCard = { id: 32, phrase: 'bank', meaning: 'third translation', learnt: false}
     duplicateGroups = [{ ...group, terms: [...group.terms, thirdCard] }]
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     vi.mocked(api.post).mockImplementation(async () => {
@@ -3200,14 +2544,14 @@ describe('source duplicate groups', () => {
 
     expect(confirm).toHaveBeenCalledWith('Keep card #30 and delete card #32?')
     expect(api.post).toHaveBeenCalledWith(`${duplicatesPath}/merge`, {
-      keepId: 30, keepContentVersion: 2, removeId: 32, removeContentVersion: 1, translationId: 32,
+      keepId: 30, removeId: 32, translationId: 32,
     })
     await waitFor(() => expect(cards.queryByRole('button', { name: 'Delete card 32' })).toBeNull())
     expect(cards.getByText('second translation')).toBeTruthy()
     confirm.mockRestore()
   })
 
-  it('confirms and versions an individual delete, then clamps the last page', async () => {
+  it('confirms an individual delete, then clamps the last page', async () => {
     duplicateGroups = [
       ...Array.from({ length: 10 }, (_, index) => duplicateGroup(`word ${index}`, 100 + index * 2)),
       ...duplicateGroups,
@@ -3229,7 +2573,7 @@ describe('source duplicate groups', () => {
 
     expect(await screen.findByRole('region', { name: 'word 0' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
-    expect(api.delete).toHaveBeenCalledWith(`${duplicatesPath}/31`, { data: { expectedContentVersion: 4 } })
+    expect(api.delete).toHaveBeenCalledWith(`${duplicatesPath}/31`)
     confirm.mockRestore()
   })
 
@@ -3254,7 +2598,7 @@ describe('source duplicate groups', () => {
   it('refreshes an inactive duplicate view after Excel imports and blocks cached actions until fresh', async () => {
     const bank = duplicateGroup('bank', 30)
     const asSourceTerm = (term: SourceDuplicateGroup['terms'][number]) => ({ ...term, sourceId: source.id })
-    const newVariant = { id: 32, phrase: 'bank', meaning: 'third translation', learnt: false, contentVersion: 0 }
+    const newVariant = { id: 32, phrase: 'bank', meaning: 'third translation', learnt: false}
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     duplicateGroups = []
     terms = [asSourceTerm(bank.terms[0])]
@@ -3266,7 +2610,7 @@ describe('source duplicate groups', () => {
       })
       .mockImplementationOnce(async () => {
         terms.push(asSourceTerm(newVariant))
-        const edited = { ...bank.terms[0], contentVersion: 3 }
+        const edited = { ...bank.terms[0]}
         duplicateGroups = [{ ...bank, terms: [edited, bank.terms[1], newVariant] }]
         return { data: [asSourceTerm(newVariant)] }
       })
@@ -3325,7 +2669,7 @@ describe('source duplicate groups', () => {
     await act(async () => releaseRefresh?.())
     expect(await screen.findByText('third translation')).toBeTruthy()
     await actions.click(screen.getByRole('button', { name: 'Delete card 30' }))
-    expect(api.delete).toHaveBeenCalledWith(`${duplicatesPath}/30`, { data: { expectedContentVersion: 3 } })
+    expect(api.delete).toHaveBeenCalledWith(`${duplicatesPath}/30`)
     confirm.mockRestore()
   })
 

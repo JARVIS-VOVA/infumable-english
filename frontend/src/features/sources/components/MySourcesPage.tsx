@@ -24,7 +24,6 @@ const MySourcesPage: React.FC = () => {
   const [showTextAnalyzer, setShowTextAnalyzer] = React.useState(false)
   const [editingId, setEditingId] = React.useState<number | null>(null)
   const [editTitle, setEditTitle] = React.useState('')
-  const [editIsPublic, setEditIsPublic] = React.useState(false)
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -34,7 +33,6 @@ const MySourcesPage: React.FC = () => {
       const source = await createSourceMutation.mutateAsync({
         source: {
           title: title.trim(),
-          isPublic: false,
         },
       })
       toast.success('Source created')
@@ -49,7 +47,6 @@ const MySourcesPage: React.FC = () => {
   const startEditing = (source: Source) => {
     setEditingId(source.id)
     setEditTitle(source.title)
-    setEditIsPublic(!!source.isPublic)
   }
 
   const saveEdit = async (sourceId: number) => {
@@ -60,7 +57,6 @@ const MySourcesPage: React.FC = () => {
         id: sourceId,
         source: {
           title: editTitle.trim(),
-          isPublic: editIsPublic,
         },
       })
       toast.success('Source updated')
@@ -131,14 +127,6 @@ const MySourcesPage: React.FC = () => {
                       autoFocus
                       fullWidth
                     />
-                    <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-                      <input
-                        type="checkbox"
-                        checked={editIsPublic}
-                        onChange={(event) => setEditIsPublic(event.target.checked)}
-                      />
-                      Public source
-                    </label>
                     <div className="flex gap-2">
                       <Button size="sm" variant="primary" isLoading={updateSourceMutation.isPending} onClick={() => saveEdit(source.id)}>
                         Save
@@ -166,9 +154,6 @@ const MySourcesPage: React.FC = () => {
                     <div className="flex flex-wrap gap-2">
                       <span className="text-[10px] uppercase font-black tracking-widest px-2 py-1 rounded-full border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300">
                         {source.termsCount || 0} terms
-                      </span>
-                      <span className="text-[10px] uppercase font-black tracking-widest px-2 py-1 rounded-full border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300">
-                        {source.isPublic ? 'Public' : 'Private'}
                       </span>
                     </div>
                   </>

@@ -3,7 +3,7 @@ import type { Term } from 'src/features/terms/types'
 import api from 'src/lib/axios'
 import type { PaginatedResponse } from 'src/types/pagination'
 
-type DuplicateTerm = Pick<Term, 'id' | 'phrase' | 'meaning' | 'automaticTranslation' | 'learnt' | 'contentVersion'>
+type DuplicateTerm = Pick<Term, 'id' | 'phrase' | 'meaning' | 'learnt'>
 
 export type SourceDuplicateGroup = {
   phrase: string
@@ -33,17 +33,13 @@ export const useSourceDuplicates = (sourceId: number, viewerId: number, page: nu
 export const applyDuplicateAction = async (sourceId: number, action: DuplicateAction) => {
   const path = `/api/v1/sources/${sourceId}/duplicates`
   if (action.kind === 'delete') {
-    await api.delete(`${path}/${action.term.id}`, {
-      data: { expectedContentVersion: action.term.contentVersion },
-    })
+    await api.delete(`${path}/${action.term.id}`)
     return
   }
 
   await api.post(`${path}/merge`, {
     keepId: action.keep.id,
-    keepContentVersion: action.keep.contentVersion,
     removeId: action.remove.id,
-    removeContentVersion: action.remove.contentVersion,
     translationId: action.translationId,
   })
 }

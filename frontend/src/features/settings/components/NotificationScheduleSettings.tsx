@@ -5,20 +5,19 @@ import type { AuthUser } from 'src/features/auth/types'
 import { useUpdateCurrentUser } from 'src/features/auth/api/updateCurrentUser'
 
 type ScheduleDraft = Partial<Pick<AuthUser,
-  'notificationsEnabled' | 'notificationsPaused' | 'notificationIntervalHours' |
-  'notificationAllowedStartHour' | 'notificationAllowedEndHour' | 'notificationTimeZone'
+  'notificationsEnabled' | 'notificationIntervalMinutes' |
+  'notificationAllowedStartHour' | 'notificationAllowedEndHour' | 'timeZone'
 >>
-
-const notificationIntervalHoursOptions = [1, 2, 4, 8, 24]
 
 export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
   const updateCurrentUserMutation = useUpdateCurrentUser()
   const [draft, setDraft] = React.useState<ScheduleDraft>({})
   const {
-    notificationsEnabled, notificationsPaused, notificationIntervalHours, notificationTimeZone,
+    notificationsEnabled, notificationIntervalMinutes, timeZone,
     notificationAllowedStartHour, notificationAllowedEndHour,
   } = { ...user, ...draft }
-  const canSave = !updateCurrentUserMutation.isPending && Object.keys(draft).length > 0
+  const canSave = !updateCurrentUserMutation.isPending && Object.keys(draft).length > 0 &&
+    Number.isInteger(notificationIntervalMinutes) && notificationIntervalMinutes >= 15
 
   const handleNotificationSettingsSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -56,32 +55,19 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
               />
               Scheduled reminders enabled
             </label>
-
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-bold text-slate-700 dark:text-slate-200">
-              <input
-                type="checkbox"
-                checked={notificationsPaused}
-                onChange={(event) => setDraft((draft) => ({ ...draft, notificationsPaused: event.target.checked }))}
-                className="h-4 w-4 rounded border-slate-300 text-primary-500 focus:ring-primary-500"
-              />
-              Pause scheduled reminders
-            </label>
           </div>
 
           <div className="space-y-2 sm:max-w-xs">
-            <label htmlFor="notification-interval-hours" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
-              Reminder interval
+            <label htmlFor="notification-interval-minutes" className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 ml-1">
+              Reminder interval (minutes)
             </label>
-            <select
-              id="notification-interval-hours"
-              value={notificationIntervalHours}
-              onChange={(event) => setDraft((draft) => ({ ...draft, notificationIntervalHours: Number(event.target.value) }))}
+            <input
+              id="notification-interval-minutes"
+              type="number" min={15} step={1} required
+              value={notificationIntervalMinutes}
+              onChange={(event) => setDraft((draft) => ({ ...draft, notificationIntervalMinutes: Number(event.target.value) }))}
               className="w-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all text-slate-900 dark:text-white"
-            >
-              {notificationIntervalHoursOptions.map((hours) => (
-                <option key={hours} value={hours}>{hours === 1 ? 'Every hour' : `Every ${hours} hours`}</option>
-              ))}
-            </select>
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
@@ -128,14 +114,14 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
               <input
                 id="notification-time-zone"
                 type="text"
-                value={notificationTimeZone}
-                onChange={(event) => setDraft((draft) => ({ ...draft, notificationTimeZone: event.target.value }))}
+                value={timeZone}
+                onChange={(event) => setDraft((draft) => ({ ...draft, timeZone: event.target.value }))}
                 className="w-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all text-slate-900 dark:text-white"
               />
               <button
                 type="button"
                 onClick={() => setDraft((draft) => ({
-                  ...draft, notificationTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                  ...draft, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
                 }))}
                 className="inline-flex min-h-11 items-center text-left text-xs font-bold text-primary-500 hover:underline"
               >

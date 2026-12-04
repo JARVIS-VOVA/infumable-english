@@ -12,16 +12,18 @@ class PushNotificationSender
     @subscription = subscription
   end
 
-  def call(title:, body:, url:, tag: nil, term: nil, actions: nil)
+  def call(title:, body:, url:, tag: nil, notifiable: nil, actions: nil, notification_type: 'test', metadata: {})
+    term = notifiable if notifiable.is_a?(Term)
+    details = { title:, body:, url:, notifiable:, notification_type:, metadata: }
     error = nil
     subscription.with_lock do
       return unless subscription.enabled?
       return if term && term.source&.user_id != subscription.user_id
 
       begin
-        deliver(title: title, body: body, url: url, tag: tag, term: term, actions: actions)
+        deliver(details, tag: tag, term: term, actions: actions)
       rescue *DELIVERY_ERRORS => e
-        record_failure(title: title, body: body, url: url, term: term, error: e)
+        record_failure(details, error: e)
         error = e
       end
     end
@@ -35,10 +37,10 @@ class PushNotificationSender
 
   attr_reader :subscription
 
-  def deliver(title:, body:, url:, tag:, term:, actions:)
+  def deliver(details, tag:, term:, actions:)
     WebPushEndpoint.validate!(subscription.endpoint)
-    WebPush.payload_send(
-      message: payload(title: title, body: body, url: url, tag: tag, term: term, actions: actions),
+    response = WebPush.payload_send(
+      message: payload(**details.slice(:title, :body, :url), tag: tag, term: term, actions: actions),
       endpoint: subscription.endpoint,
       p256dh: subscription.p256dh,
       auth: subscription.auth,
@@ -49,8 +51,8 @@ class PushNotificationSender
       ttl: 60 * 60
     )
 
-    record_delivery(status: 'sent', title: title, body: body, url: url, term: term)
-    subscription.record_delivery_success!
+    response_code = response.code.to_s.presence if response.respond_to?(:code)
+    record_delivery(details, status: 'sent', response_code: response_code)
   end
 
   def payload(title:, body:, url:, tag:, term:, actions:)
@@ -66,30 +68,22 @@ class PushNotificationSender
     }.compact.to_json
   end
 
-  def record_failure(title:, body:, url:, term:, error:)
+  def record_failure(details, error:)
     response_code = error.response&.code.to_s.presence if error.respond_to?(:response)
-    subscription.record_delivery_failure!(error_message: error.message)
     record_delivery(
+      details,
       status: 'failed',
-      title: title,
-      body: body,
-      url: url,
-      term: term,
       response_code: response_code,
       error_message: error.message
     )
   end
 
-  def record_delivery(status:, title:, body:, url:, term:, response_code: nil, error_message: nil)
+  def record_delivery(details, status:, response_code: nil, error_message: nil)
     subscription.push_notification_deliveries.create!(
       user: subscription.user,
-      term: term,
+      **details.except(:metadata),
       status: status,
-      title: title,
-      body: body,
-      url: url,
-      response_code: response_code,
-      error_message: error_message,
+      metadata: details.fetch(:metadata).merge({ response_code: response_code, error_message: error_message }.compact),
       sent_at: Time.current
     )
   end

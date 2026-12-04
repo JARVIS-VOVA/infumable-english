@@ -94,7 +94,7 @@ RSpec.describe 'api/v1/terms', type: :request do
         let(:term) { { term: { phrase: 'take off', meaning: 'злітати', source_id: source.id } } }
 
         run_test! do |_response|
-          expect(source.terms.pluck(:phrase)).to eq(['take off'])
+          expect(source.terms.pluck(:phrase)).to eq(['Take off'])
         end
       end
 
@@ -113,7 +113,7 @@ RSpec.describe 'api/v1/terms', type: :request do
           created_meaning = json_response.first[:meaning]
 
           expect(json_response.size).to eq(1)
-          expect(created_phrase).to eq('hello')
+          expect(created_phrase).to eq('Hello')
           expect(created_meaning).to eq('hola')
         end
       end
@@ -168,7 +168,7 @@ RSpec.describe 'api/v1/terms', type: :request do
     patch '#update' do
       tags 'Terms'
       consumes 'application/json'
-      description 'Content edits reset learning progress. Send the content version from the loaded card to guard against concurrent edits.'
+      description 'Content edits reset learning progress. The last successful save is final.'
       parameter name: :term, in: :body, schema: {
         type: :object,
         properties: {
@@ -178,16 +178,6 @@ RSpec.describe 'api/v1/terms', type: :request do
               phrase: { type: :string, nullable: true },
               meaning: { type: :string, nullable: true }
             }
-          },
-          expected_content_version: { type: :integer, format: :int64, minimum: 0 },
-          expected_content: {
-            deprecated: true,
-            type: :object,
-            properties: {
-              phrase: { type: :string, nullable: true },
-              meaning: { type: :string, nullable: true }
-            },
-            required: %w[phrase meaning]
           }
         },
         required: ['term']
@@ -203,27 +193,6 @@ RSpec.describe 'api/v1/terms', type: :request do
         run_test! do |_response|
           expect(existing_term.reload).to have_attributes(meaning: 'hello', learnt: false, learnt_at: nil)
           expect(json_response).to include(meaning: 'hello', learnt: false, learnt_at: nil)
-        end
-      end
-
-      response 400, 'invalid expected content or version' do
-        let(:existing_term) { source.terms.create!(phrase: 'Bank') }
-        let(:id) { existing_term.id }
-        let(:term) { { term: { learnt: true }, expected_content_version: nil } }
-
-        run_test! do |_response|
-          expect(existing_term.reload).not_to be_learnt
-        end
-      end
-
-      response 409, 'the term content changed since the client loaded it' do
-        let(:existing_term) { source.terms.create!(phrase: 'Tree') }
-        let(:id) { existing_term.id }
-        let(:term) { { term: { meaning: 'oak' }, expected_content_version: existing_term.content_version + 1 } }
-
-        run_test! do |_response|
-          expect(json_response[:errors]).to include('This card changed. Reload it to continue.')
-          expect(existing_term.reload).to have_attributes(phrase: 'Tree', learnt: false)
         end
       end
 

@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import React, { Suspense } from 'react'
 import { SESSION_READ_TIMEOUT_MS, useUser } from 'src/features/auth/api/getUser'
+import { usePushReviewNotificationSync } from 'src/features/notifications/hooks/usePushReviewNotificationSync'
 import { Loader } from 'src/features/shared/components/Loader'
 import { ScrollToTop } from 'src/features/shared/components/ScrollToTop'
 import { RequestState } from 'src/features/shared/components/RequestState'
@@ -46,6 +47,7 @@ const AppRoutes = () => {
   const { data: user, isPending, error, refetch, isFetching } = useUser(SESSION_READ_TIMEOUT_MS)
   const location = useLocation()
   const isAuthenticated = !!user
+  usePushReviewNotificationSync(user?.id)
 
   if (isPending) {
     return <div className="min-h-screen grid place-items-center p-6"><RequestState title="Loading your account…" /></div>

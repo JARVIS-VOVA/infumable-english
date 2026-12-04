@@ -5,8 +5,7 @@ user = User.create_with(username: 'Mary Poppins', password: 'password').find_or_
 
 # Source
 source = user.sources.create_with(
-  title: 'My Source',
-  is_public: true
+  title: 'My Source'
 ).find_or_create_by(title: 'My Source')
 
 # Terms

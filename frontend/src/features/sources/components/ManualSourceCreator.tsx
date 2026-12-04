@@ -19,7 +19,6 @@ const ManualSourceCreator: React.FC = () => {
       const source = await createMutation.mutateAsync({
         source: {
           title: title.trim(),
-          isPublic: false,
         },
       })
       toast.success('Source created. Add terms one by one.')

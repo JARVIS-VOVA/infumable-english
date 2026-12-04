@@ -25,8 +25,8 @@ RSpec.describe Api::V1::CurrentUsersController, type: :controller do
       expect(json_response[:username]).to eq(user.username)
     end
 
-    it 'returns the default notification interval and pause state' do
-      expect(json_response).to include(notification_interval_hours: 1, notifications_paused: false)
+    it 'returns the default notification interval and enabled state' do
+      expect(json_response).to include(notification_interval_minutes: 60, notifications_enabled: true, translation_language: nil)
     end
   end
 
@@ -49,27 +49,49 @@ RSpec.describe Api::V1::CurrentUsersController, type: :controller do
       expect(response).to have_http_status(:ok)
     end
 
+    it 'saves and clears the account translation language', :aggregate_failures do
+      patch :update, params: { user: { translation_language: ' PT-BR ' } }, as: :json
+      expect(response).to have_http_status(:ok)
+      expect(json_response).to include(translation_language: 'pt-br')
+      expect(user.reload.translation_language).to eq('pt-br')
+
+      patch :update, params: { user: { translation_language: nil } }, as: :json
+      expect(response).to have_http_status(:ok)
+      expect(user.reload.translation_language).to be_nil
+    end
+
+    [12, true, ['pl'], { code: 'pl' }, 'Polish'].each do |value|
+      it "rejects #{value.inspect} as a translation language" do
+        username = user.username
+        patch :update, params: { user: { translation_language: value, username: 'not_saved' } }, as: :json
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(json_response[:errors]).to include(a_string_starting_with('Translation language'))
+        expect(user.reload).to have_attributes(translation_language: nil, username: username)
+      end
+    end
+
     it 'updates the signed-in account schedule without changing another account or other settings',
        :aggregate_failures do
       other_user = create(:user)
       patch :update, params: {
-        id: other_user.id, user: { id: other_user.id, notification_interval_hours: 8, notifications_paused: true }
+        id: other_user.id, user: { id: other_user.id, notification_interval_minutes: 20, notifications_enabled: false }
       }
 
       expect(response).to have_http_status(:ok)
-      expect(json_response).to include(notification_interval_hours: 8, notifications_paused: true)
+      expect(json_response).to include(notification_interval_minutes: 20, notifications_enabled: false)
       expect(user.reload).to have_attributes(
-        notification_interval_hours: 8, notifications_paused: true, notifications_enabled: true,
-        notification_allowed_start_hour: 9, notification_allowed_end_hour: 21, notification_time_zone: 'UTC'
+        notification_interval_minutes: 20, notifications_enabled: false,
+        notification_allowed_start_hour: 9, notification_allowed_end_hour: 21, time_zone: 'UTC'
       )
-      expect(other_user.reload).to have_attributes(notification_interval_hours: 1, notifications_paused: false)
+      expect(other_user.reload).to have_attributes(notification_interval_minutes: 60, notifications_enabled: true)
     end
 
     it 'rejects unsupported intervals without changing the schedule', :aggregate_failures do
-      patch :update, params: { user: { notification_interval_hours: 3, notifications_paused: true } }
+      patch :update, params: { user: { notification_interval_minutes: 14, notifications_enabled: false } }
 
       expect(response).to have_http_status(:unprocessable_content)
-      expect(user.reload).to have_attributes(notification_interval_hours: 1, notifications_paused: false)
+      expect(user.reload).to have_attributes(notification_interval_minutes: 60, notifications_enabled: true)
     end
 
     it 'returns unprocessable entity when username already exists' do

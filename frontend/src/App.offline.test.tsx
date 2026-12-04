@@ -16,20 +16,20 @@ const sourcePath = '/api/v1/sources/17'
 const sourceTermsPath = `${sourcePath}/terms`
 const translatePath = `${sourcePath}/translate`
 const publicSourcesPath = '/api/v1/sources/public'
-const account = { id: 1, username: 'Reader' }
+const account = { id: 1, username: 'Reader', translation_language: 'uk' }
 const response = (config: InternalAxiosRequestConfig, data: unknown, status = 200, headers = {}) =>
   ({ config, data, status, statusText: '', headers })
 const requestFailure = (config: InternalAxiosRequestConfig, status: number, data?: unknown, headers = {}) =>
   new AxiosError(`HTTP ${status}`, 'ERR_BAD_RESPONSE', config, undefined, response(config, data, status, headers))
 
 const source = () => ({
-  id: 17, title: 'Coastal vocabulary', user_id: account.id, is_public: true, target_language: 'uk', terms_count: 1,
-  learnt_count: 0, settings_revision: 1,
+  id: 17, title: 'Coastal vocabulary', user_id: account.id, terms_count: 1,
+  learnt_count: 0,
 })
 const page = <T,>(data: T[]) => ({
   data, meta: { current_page: 1, total_pages: 1, total_count: data.length, per_page: 10 },
 })
-const sourceTerms = (meaning: string | null) => page([{ id: 7, source_id: 17, phrase: 'shore', meaning, content_version: 1 }])
+const sourceTerms = (meaning: string | null) => page([{ id: 7, source_id: 17, phrase: 'shore', meaning }])
 
 const preserveAdapter = api.defaults.adapter
 const originalAddress = window.location.href
@@ -151,7 +151,7 @@ it('reads the fresh server result on the new page without replaying an in-flight
       case authPath: return response(config, account)
       case sourcePath: return response(config, source())
       case sourceTermsPath: return response(config, sourceTerms(serverMeaning))
-      case '/api/v1/translation_provider_keys': return response(config, [{ provider: 'groq', connected: true }])
+      case '/api/v1/ai_provider_keys': return response(config, [{ id: 1, provider: 'groq', name: 'Key 1', defaultModel: 'openai/gpt-oss-20b', connected: true }])
       case `${sourcePath}/translation_cost_estimate`: return response(config, { estimate: null })
       case translatePath:
         await pending
@@ -163,7 +163,7 @@ it('reads the fresh server result on the new page without replaying an in-flight
   const original = renderApp('/sources/17')
   const user = userEvent.setup()
   await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: shore' }))
-  await screen.findByLabelText('Provider')
+  await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
   await user.click(screen.getByRole('button', { name: 'Translate' }))
   await screen.findByText('Translating…')
   const writes = () => adapter.mock.calls.filter(([config]) => config.method !== 'get')
@@ -342,7 +342,7 @@ it.each([
       case authPath: return response(config, account)
       case sourcePath: return response(config, source())
       case sourceTermsPath: return response(config, sourceTerms(null))
-      case '/api/v1/translation_provider_keys': return response(config, [{ provider, connected: true }])
+      case '/api/v1/ai_provider_keys': return response(config, [{ id: 1, provider, name: 'Key 1', defaultModel: 'openai/gpt-oss-20b', connected: true }])
       case `${sourcePath}/translation_cost_estimate`: return response(config, { estimate: null })
       case translatePath: {
         if (status === 200) return response(config, payload)
@@ -359,7 +359,7 @@ it.each([
   const user = userEvent.setup()
   const selection = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Select for translation: shore' })
   await user.click(selection)
-  await screen.findByLabelText('Provider')
+  await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
   await user.click(screen.getByRole('button', { name: 'Translate' }))
   expect((await screen.findByRole('alert')).textContent).toBe(
     expected ?? message ?? 'Could not confirm the translation with the app server. Use Translate to try again.',
@@ -371,15 +371,15 @@ it.each([
 
 it.each([
   { problem: 'a card belongs to another source', invalidRows: [{ outcome: 'skipped', card: { source_id: 999 } }] },
-  { problem: 'an applied result has a different phrase', renameSkipped: true, invalidRows: [{ outcome: 'applied', card: {
-    phrase: 'Riverbank', meaning: 'Incorrect definition', content_version: 90, automatic_translation: true,
+  { problem: 'an applied result has a blank meaning', renameSkipped: true, invalidRows: [{ outcome: 'applied', card: {
+    phrase: 'Riverbank', meaning: '',
   } }] },
-  { problem: 'a failed result has a different phrase', invalidRows: [{ outcome: 'failed', card: { phrase: 'Riverbank' } }] },
+  { problem: 'a failed result has a non-string phrase', invalidRows: [{ outcome: 'failed', card: { phrase: false } }] },
   { problem: 'a result is missing for a selected card', invalidRows: [] },
 ])('rejects a batch when $problem before showing or caching a valid row', async ({ invalidRows, renameSkipped }) => {
   const first = sourceTerms(null).data[0]
   const second = { ...first, id: 8, phrase: 'river' }
-  const skippedCard = renameSkipped ? { ...first, phrase: 'coast', meaning: 'Manual correction', content_version: 3 } : null
+  const skippedCard = renameSkipped ? { ...first, phrase: 'coast', meaning: 'Manual correction' } : null
   let releaseRead!: () => void
   const refresh = new Promise<void>((resolve) => { releaseRead = resolve })
   let posts = 0
@@ -390,13 +390,13 @@ it.each([
       case sourceTermsPath:
         if (posts) await refresh
         return response(config, page([first, second]))
-      case '/api/v1/translation_provider_keys': return response(config, [{ provider: 'groq', connected: true }])
+      case '/api/v1/ai_provider_keys': return response(config, [{ id: 1, provider: 'groq', name: 'Key 1', defaultModel: 'openai/gpt-oss-20b', connected: true }])
       case `${sourcePath}/translation_cost_estimate`: return response(config, { estimate: null })
       case translatePath:
         posts += 1
         if (posts === 3) return response(config, { results: [] })
         return response(config, { results: posts === 1 ? [
-          { id: first.id, outcome: 'applied', card: { ...first, meaning: 'Partial translation', content_version: 2, automatic_translation: true } },
+          { id: first.id, outcome: 'applied', card: { ...first, meaning: 'Partial translation' } },
           ...invalidRows.map(({ outcome, card }) => ({ id: second.id, outcome, card: { ...second, ...card } })),
         ] : [
           { id: first.id, outcome: 'skipped', card: skippedCard },
@@ -411,7 +411,7 @@ it.each([
     const user = userEvent.setup()
     await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: shore' }))
     await user.click(screen.getByRole('checkbox', { name: 'Select for translation: river' }))
-    await screen.findByLabelText('Provider')
+    await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
     const translate = screen.getByRole('button', { name: 'Translate' })
     await user.click(translate)
 

@@ -29,8 +29,8 @@ RSpec.describe TermImport, type: :model do
 
     expect(workers.map { |worker| worker.value.size }).to contain_exactly(0, 2)
     expect(source.terms.pluck(:meaning)).to contain_exactly('institution', 'shore')
-    expect(blank.reload).to have_attributes(meaning: 'institution', learnt: false, content_version: 1)
-    expect(source.phrase_frequencies.pluck(:occurrences)).to eq([2])
+    expect(blank.reload).to have_attributes(meaning: 'institution', learnt: false)
+    expect(source.terms.where(id: blank.id).pluck(:priority)).to eq([2])
   ensure
     owner&.destroy!
   end

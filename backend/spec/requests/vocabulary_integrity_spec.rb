@@ -6,14 +6,14 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
   let(:scheduled_progress) do
     reviewed_at = 1.day.ago.change(usec: 0)
     {
-      learning_score: 3, success_count: 5, learnt_at: reviewed_at, learning_threshold: 3, rules_version: 1,
-      spacing_step: 1, next_review_at: reviewed_at + 3.days, last_reviewed_at: reviewed_at, last_notified_at: reviewed_at
+      success_count: 5, learnt_at: reviewed_at,
+      last_reviewed_at: reviewed_at
     }
   end
   let(:cleared_progress) do
     {
-      learning_score: 0, success_count: 0, learnt: false, learnt_at: nil, learning_threshold: nil, rules_version: nil,
-      spacing_step: nil, next_review_at: nil, last_reviewed_at: nil, last_notified_at: nil, next_review_kind: nil
+      success_count: 0, learnt: false, learnt_at: nil,
+      last_reviewed_at: nil
     }
   end
 
@@ -43,17 +43,16 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
     expect(json_response[:data]).to be_empty
   end
 
-  it 'rejects moving a card between languages without changing either dictionary', :aggregate_failures do
-    source.update!(target_language: 'uk')
-    other_source = user.sources.create!(title: 'Polish words', target_language: 'pl')
+  it 'rejects moving a card between sources without changing either dictionary', :aggregate_failures do
+    other_source = user.sources.create!(title: 'Polish words')
     term = source.terms.create!(phrase: 'bank', meaning: 'банк', priority: 9, **scheduled_progress)
     other_term = other_source.terms.create!(phrase: 'bank', meaning: 'brzeg')
     records = [source, other_source, term, other_term]
 
     expect do
       patch "/api/v1/terms/#{term.id}", params: {
-        term: { source_id: other_source.id, phrase: 'river bank', meaning: 'brzeg rzeki' },
-        expected_content_version: term.content_version
+        term: { source_id: other_source.id, phrase: 'river bank', meaning: 'brzeg rzeki' }
+
       }, as: :json
     end.not_to change { records.map { |record| record.reload.attributes } }
 
@@ -62,23 +61,22 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
   end
 
   it 'edits matching phrases in place for current and legacy clients', :aggregate_failures do
-    source.update!(target_language: 'uk')
-    other_source = user.sources.create!(title: 'Polish words', target_language: 'pl')
+    other_source = user.sources.create!(title: 'Polish words')
     term = source.terms.create!(phrase: 'bank', meaning: 'берег')
     other_term = other_source.terms.create!(phrase: 'bank', meaning: 'brzeg')
     dictionaries = [source, other_source]
 
     expect do
       patch "/api/v1/terms/#{term.id}", params: {
-        term: { phrase: 'river bank', meaning: 'берег річки' }, expected_content_version: term.content_version
+        term: { phrase: 'River bank', meaning: 'берег річки' }
       }, as: :json
     end.not_to change { [*dictionaries, other_term].map { |record| record.reload.attributes } }
 
     expect(response).to have_http_status(:accepted)
     expect(json_response).to include(
-      id: term.id, source_id: source.id, phrase: 'river bank', meaning: 'берег річки'
+      id: term.id, source_id: source.id, phrase: 'River bank', meaning: 'берег річки'
     )
-    expect(term.reload).to have_attributes(source_id: source.id, phrase: 'river bank', meaning: 'берег річки')
+    expect(term.reload).to have_attributes(source_id: source.id, phrase: 'River bank', meaning: 'берег річки')
 
     expect do
       patch "/api/v1/terms/#{other_term.id}", params: {
@@ -100,7 +98,7 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
     term = source.terms.create!(phrase: "Don't", priority: 2, **scheduled_progress)
     original_cards = [existing.reload.attributes, term.reload.attributes]
 
-    patch "/api/v1/terms/#{term.id}", params: { term: { meaning: '  café  ' }, expected_content_version: 0 }, as: :json
+    patch "/api/v1/terms/#{term.id}", params: { term: { meaning: '  café  ' } }, as: :json
 
     expect(response).to have_http_status(:unprocessable_content)
     expect(json_response[:errors]).to include('A card with this phrase and definition already exists in this source')
@@ -120,8 +118,8 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
 
     expect(response).to have_http_status(:accepted)
     expect(json_response).to include(
-      id: term.id, meaning: 'не треба', priority: 3, learning_score: 0, success_count: 0, learnt: false,
-      learnt_at: nil, next_review_at: nil, next_review_kind: nil
+      id: term.id, meaning: 'не треба', priority: 3, success_count: 0, learnt: false,
+      learnt_at: nil
     )
     expect(term.reload).to have_attributes(phrase: "Don't", meaning: 'не треба', **cleared_progress)
 
@@ -129,16 +127,16 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
     expect(json_response[:data]).to contain_exactly(a_hash_including(id: term.id, meaning: 'не треба', learnt: false))
   end
 
-  it 'keeps progress and version when saving canonically identical content on a legacy duplicate' do
+  it 'keeps progress when saving canonically identical content on a legacy duplicate' do
     source.terms.create!(phrase: 'DON’T', meaning: 'café')
     term = source.terms.create!(phrase: "Don't", meaning: "cafe\u0301", **scheduled_progress)
 
     patch "/api/v1/terms/#{term.id}", params: {
-      term: { phrase: '  donʼt  ', meaning: '  café  ' }, expected_content_version: 0
+      term: { phrase: '  donʼt  ', meaning: '  café  ' }
     }, as: :json
     expect(response).to have_http_status(:accepted)
     expect(term.reload).to have_attributes(
-      phrase: 'donʼt', meaning: 'café', learnt: true, content_version: 0, next_review_kind: 'long', **scheduled_progress
+      phrase: "Don't", meaning: 'café', learnt: true, **scheduled_progress
     )
   end
 
@@ -153,32 +151,22 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
 
     expect(response).to have_http_status(:accepted)
     expect(term.reload).to have_attributes(
-      phrase: 'Worked', meaning: 'праця', content_version: 1, **cleared_progress
+      phrase: 'Worked', meaning: 'праця', **cleared_progress
     )
   end
 
-  it 'rejects stale content and progress writes after edits restore the original definition', :aggregate_failures do
+  it 'saves the last content edit and applies an existing presentation to the current card', :aggregate_failures do
     term = source.terms.create!(phrase: 'Bank', meaning: 'shore', learnt_at: 1.day.ago)
     path = "/api/v1/terms/#{term.id}"
     review_path = "/api/v1/sources/#{source.id}/terms/#{term.id}/recall"
     snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'web')
-    get path
-    version = json_response.fetch(:content_version)
 
-    patch path, params: { term: { meaning: 'Shore' }, expected_content_version: version }, as: :json
-    expect(json_response).to include(content_version: version + 1, learnt: false, learnt_at: nil)
-    patch path, params: { term: { meaning: 'shore' }, expected_content_version: version + 1 }, as: :json
-    expect(json_response).to include(content_version: version + 2)
-
-    patch path, params: { term: { meaning: 'draft' }, expected_content_version: version }, as: :json
-    expect(response).to have_http_status(:conflict)
-    expect(json_response[:errors]).to include('This card changed. Reload it to continue.')
+    patch path, params: { term: { meaning: 'Shore' } }, as: :json
+    patch path, params: { term: { meaning: 'draft' } }, as: :json
+    expect(response).to have_http_status(:accepted)
     post review_path, params: { answer: 'remember', snapshot: snapshot }, as: :json
-    expect(response).to have_http_status(:conflict)
-    expect(term.reload).to have_attributes(meaning: 'shore', learnt: false, content_version: version + 2)
-
-    get '/api/v1/terms/practice', params: { source_id: source.id }
-    expect(json_response[:data]).to contain_exactly(a_hash_including(id: term.id, content_version: version + 2))
+    expect(response).to have_http_status(:ok)
+    expect(term.reload).to have_attributes(meaning: 'draft', learnt: false, success_count: 1)
   end
 
   it 'locks the account without blocking foreign-key checks before locking the source and card' do
@@ -190,7 +178,7 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
     end
 
     ActiveSupport::Notifications.subscribed(subscriber, 'sql.active_record') do
-      patch "/api/v1/terms/#{term.id}", params: { term: { meaning: 'shore' }, expected_content_version: 0 }, as: :json
+      patch "/api/v1/terms/#{term.id}", params: { term: { meaning: 'shore' } }, as: :json
     end
 
     expect(response).to have_http_status(:accepted)
@@ -198,23 +186,23 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
                              /FROM "terms".*FOR UPDATE/, /UPDATE "terms"/])
   end
 
-  it 'rejects a stale practice definition after the same card was translated elsewhere' do
+  it 'lets the latest definition win after the same card was translated elsewhere' do
     term = source.terms.create!(phrase: 'Bank', priority: 3)
     patch "/api/v1/terms/#{term.id}", params: { term: { meaning: 'financial institution' } }, as: :json
 
     patch "/api/v1/terms/#{term.id}", params: {
-      term: { meaning: 'shore' }, expected_content: { phrase: 'Bank', meaning: nil }
+      term: { meaning: 'shore' }
     }, as: :json
 
-    expect(response).to have_http_status(:conflict)
-    expect(term.reload).to have_attributes(phrase: 'Bank', meaning: 'financial institution', learnt: false, priority: 3)
+    expect(response).to have_http_status(:accepted)
+    expect(term.reload).to have_attributes(phrase: 'Bank', meaning: 'shore', learnt: false, priority: 3)
   end
 
   it 'requires an explicit review for progress even on canonically equivalent content' do
     term = source.terms.create!(phrase: "Cafe\u0301", meaning: 'coffee shop')
 
     patch "/api/v1/terms/#{term.id}", params: {
-      term: { learnt: true }, expected_content: { phrase: 'CAFÉ', meaning: 'coffee shop' }
+      term: { learnt: true }
     }, as: :json
 
     expect(response).to have_http_status(:unprocessable_content)
@@ -240,11 +228,6 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
 
   it 'rejects a null notification setting instead of raising a database exception' do
     patch '/api/v1/current_user', params: { user: { notifications_enabled: nil } }, as: :json
-    expect(response).to have_http_status(:unprocessable_content)
-  end
-
-  it 'rejects a null source visibility instead of raising a database exception' do
-    patch "/api/v1/sources/#{source.id}", params: { source: { is_public: nil } }, as: :json
     expect(response).to have_http_status(:unprocessable_content)
   end
 end

@@ -4,26 +4,19 @@ class Api::V1::RecallController < ApplicationController
   before_action :no_store
   before_action :find_owned_source
   rescue_from RecordRecall::Invalid, with: :render_invalid
-  rescue_from RecordRecall::Stale, with: :render_stale
 
   def practice
     presentation = @source.with_learning_lock do
-      at = Time.current
-      queue = PracticeQueue.new(@source, at: at)
-      term, preview = practice_card(queue)
-      if term && !preview && term.next_review_at.nil?
-        RecallRules.new(term).introduce(term, at: at)
-        term.save!
-      end
+      queue = PracticeQueue.new(@source.terms)
+      term = practice_card(queue)
 
       answered_card = answered_card_in_current_context
       {
         card: term && TermBlueprint.render_as_hash(term),
-        snapshot: !preview && term ? RecallSnapshot.issue(source: @source, term: term, channel: 'web') : nil,
-        learning_epoch: @source.learning_epoch,
+        snapshot: term && RecallSnapshot.issue(source: @source, term: term, channel: 'web'),
         answered_snapshot_current: answered_card.present?,
         answered_card_learnt: answered_card&.learnt? || false,
-        progress: SourceLearningProgress.for(@source, current_user)
+        progress: SourceLearningProgress.for(@source)
       }
     end
 
@@ -54,13 +47,8 @@ class Api::V1::RecallController < ApplicationController
   end
 
   def practice_card(queue)
-    snapshot, card = unfinished_presentation
-    return [card, false] if card && queue.can_resume?(card)
-    if card&.automatic_translation? && card.meaning.present? && snapshot.earlier_untranslated_version?(card)
-      return [card, true]
-    end
-
-    [queue.next_card, false]
+    card = unfinished_presentation
+    card && queue.can_resume?(card) ? card : queue.next_card
   end
 
   def unfinished_presentation
@@ -71,18 +59,14 @@ class Api::V1::RecallController < ApplicationController
       raise RecordRecall::Invalid, 'Invalid practice presentation.'
     end
 
-    return if @source.learning_actions.exists?(action_id: snapshot.presentation_id)
-
-    card = @source.terms.find_by(id: snapshot.term_id)
-    [snapshot, card] if card && snapshot.same_learning_cycle?(@source, card)
+    @source.terms.find_by(id: snapshot.term_id)
   end
 
   def answered_card_in_current_context
     snapshot = RecallSnapshot.read(params[:answered_snapshot])
     return unless snapshot&.channel == 'web' && snapshot.matches?(current_user, @source, snapshot.term_id)
 
-    card = @source.terms.find_by(id: snapshot.term_id)
-    card if card && snapshot.current?(@source, card)
+    @source.terms.find_by(id: snapshot.term_id)
   end
 
   def record(term_id, answer)
@@ -95,9 +79,5 @@ class Api::V1::RecallController < ApplicationController
 
   def render_invalid(error)
     render json: { errors: [error.message] }, status: :bad_request
-  end
-
-  def render_stale(error)
-    render json: { errors: [error.message] }, status: :conflict
   end
 end

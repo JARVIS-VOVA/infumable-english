@@ -31,7 +31,7 @@ vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn() 
 const device: PushSubscriptionDevice = {
   id: 1, endpoint: 'https://fcm.googleapis.com/wp/browser', enabled: true, deviceName: 'Laptop',
   browserName: 'Chrome', platformName: 'macOS', lastDeliveryStatus: null, lastDeliveryError: null,
-  lastDeliveryAt: null, lastSuccessfulDeliveryAt: null, lastFailedDeliveryAt: null, failureCount: 0,
+  lastDeliveryAt: null,
   lastSeenAt: '2026-11-06T12:00:00Z', createdAt: '2026-11-06T12:00:00Z', updatedAt: '2026-11-06T12:00:00Z',
 }
 

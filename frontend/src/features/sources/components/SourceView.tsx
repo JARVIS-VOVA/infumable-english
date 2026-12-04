@@ -13,7 +13,6 @@ import api from 'src/lib/axios'
 import { sourceKey, useSource } from '../api/getSource'
 import { sourceTermKey, sourceTermsKey, useSourceTerm, useSourceTerms } from '../api/getSourceTerms'
 import { TermForm } from 'src/features/terms/components/TermForm'
-import { AutomaticTranslationLabel } from 'src/features/terms/components/AutomaticTranslationLabel'
 import { useUser } from 'src/features/auth/api/getUser'
 import { useUpdateSource } from '../api/updateSource'
 import { useDeleteSource } from '../api/deleteSource'
@@ -28,19 +27,23 @@ import { SourceDuplicates } from './SourceDuplicates'
 import { TextImportForm } from './TextImportForm'
 import { TermProgress } from 'src/features/terms/components/TermProgress'
 import { useDictionaryLearning } from './useDictionaryLearning'
-import { PROVIDER_NAMES, useSourceTranslation } from './useSourceTranslation'
-import { MAX_TRANSLATION_CARDS, TRANSLATION_MODEL } from '../api/translateSourceSelection'
+import { useSourceTranslation } from './useSourceTranslation'
+import { PROVIDER_NAMES, providerKeyLabel, TRANSLATION_MODELS } from 'src/features/translation/api/aiProviderKeys'
+import { Network, Zap } from 'lucide-react'
+import { MAX_TRANSLATION_CARDS } from '../api/translateSourceSelection'
 import { formatTranslationCost, useTranslationCostEstimate } from '../api/translationCostEstimate'
 
 type TermsTab = 'unlearned' | 'learnt' | 'duplicates'
-type SourceSettings = { title: string; targetLanguage: string; isPublic: boolean; pushEnabled: boolean }
+type SourceSettings = { title: string }
 
 const isCurrentRead = (queryClient: QueryClient, key: QueryKey, renderedData: unknown) => {
   const read = queryClient.getQueryState(key)
   return read?.status === 'success' && read.fetchStatus === 'idle' && !read.isInvalidated && read.data === renderedData
 }
 
-const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewerId: number; termParam: string | null }) => {
+const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
+  sourceId: number; viewerId: number; termParam: string | null; translationLanguage?: string | null
+}) => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const cardHeading = React.useRef<HTMLHeadingElement>(null)
@@ -68,7 +71,7 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
   const sourceEditor = isOwner ? editSource : null
   const isSavingSource = updateSourceMutation.isPending
   const sourceAccessLost = isApiAccessError(error)
-  const canLoadTerms = !isLoading && !sourceAccessLost && (isOwner || (!error && !!source?.isPublic))
+  const canLoadTerms = !isLoading && !sourceAccessLost && (isOwner || (!error && !!source))
   const checkingPublishedSource = canLoadTerms && !isOwner && !isCurrentRead(queryClient, sourceKey(sourceId, viewerId), source)
   const showDuplicates = isOwner && activeTermsTab === 'duplicates'
   const learntFilter = isOwner ? activeTermsTab === 'learnt' : undefined
@@ -98,8 +101,9 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
   const translationCost = useTranslationCostEstimate({
     sourceId,
     viewerId,
-    provider: translation.provider,
-    targetLanguage: source?.targetLanguage,
+    providerKeyId: translation.key?.id,
+    model: translation.model,
+    targetLanguage: translationLanguage,
     cards: translation.selected,
     enabled: isOwner && canReadSource && !showDuplicates && !cardUnavailable && translation.online,
   })
@@ -287,12 +291,7 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
     const latest = read?.data
     if (latest?.userId !== viewerId || latest.learntCount === undefined || isApiAccessError(read?.error)) return
 
-    const settings = {
-      title: latest.title,
-      targetLanguage: latest.targetLanguage ?? '',
-      isPublic: latest.isPublic,
-      pushEnabled: latest.pushEnabled ?? false,
-    }
+    const settings = { title: latest.title }
     setEditSource({ original: settings, draft: settings })
   }
 
@@ -303,21 +302,13 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
     const title = draft.title.trim()
     if (!title) return
 
-    const targetLanguage = draft.targetLanguage.trim()
-    const languageChanged = targetLanguage.toLowerCase() !== original.targetLanguage.trim().toLowerCase()
-    const changes = {
-      ...(title !== original.title.trim() && { title }),
-      ...(languageChanged && { targetLanguage: targetLanguage || null }),
-      ...(draft.isPublic !== original.isPublic && { isPublic: draft.isPublic }),
-      ...(draft.pushEnabled !== original.pushEnabled && { pushEnabled: draft.pushEnabled }),
-    }
-    if (Object.keys(changes).length === 0) {
+    if (title === original.title.trim()) {
       setEditSource(null)
       return
     }
 
     try {
-      await updateSourceMutation.mutateAsync({ id: source.id, source: changes })
+      await updateSourceMutation.mutateAsync({ id: source.id, source: { title } })
       toast.success('Source updated')
       setEditSource(null)
     } catch (err) {
@@ -390,34 +381,6 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                   autoFocus
                   fullWidth
                 />
-                <Input
-                  label="Target language"
-                  value={sourceEditor.draft.targetLanguage}
-                  onChange={(event) => updateSourceDraft({ targetLanguage: event.target.value })}
-                  helperText="Use a language code such as uk, pl, or pt-BR. Leave it empty to clear the setting."
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  disabled={isSavingSource}
-                  fullWidth
-                />
-                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={sourceEditor.draft.isPublic}
-                    onChange={(event) => updateSourceDraft({ isPublic: event.target.checked })}
-                    disabled={isSavingSource}
-                  />
-                  Public source
-                </label>
-                <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={sourceEditor.draft.pushEnabled}
-                    onChange={(event) => updateSourceDraft({ pushEnabled: event.target.checked })}
-                    disabled={isSavingSource}
-                  />
-                  Push reminders for this source
-                </label>
               </div>
             ) : (
               <h2 className="text-2xl sm:text-3xl font-black italic uppercase tracking-tight [overflow-wrap:anywhere]">{source.title}</h2>
@@ -425,9 +388,6 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
             <div className="flex flex-wrap gap-2 mt-4">
               <span className="text-[10px] uppercase font-black tracking-widest px-2 py-1 rounded-full border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300">
                 {source.termsCount} terms
-              </span>
-              <span className="text-[10px] uppercase font-black tracking-widest px-2 py-1 rounded-full border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300">
-                {(sourceEditor?.draft.isPublic ?? source.isPublic) ? 'Public' : 'Private'}
               </span>
             </div>
             {isOwner && (
@@ -440,7 +400,6 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                   <span>{learntPercent}%</span>
                 </p>
                 <p className="flex flex-wrap gap-x-4 gap-y-1">
-                  {source.reviewTodayCount !== undefined && <span>{source.reviewTodayCount} due by today</span>}
                   {source.untranslatedCount !== undefined && <span>{source.untranslatedCount} without translation</span>}
                 </p>
               </div>
@@ -669,34 +628,46 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                       <span className="tabular-nums text-slate-600 dark:text-slate-300">
                         {translation.selected.length} / {MAX_TRANSLATION_CARDS} selected
                       </span>
+                      {translation.keys.length > 0 && (
+                        <>
+                          <label className="flex items-center gap-2">
+                            {translation.key?.provider === 'groq' ? <Zap size={16} aria-hidden /> : translation.key && <Network size={16} aria-hidden />}
+                            Translation key
+                            <select
+                              className="min-h-11 rounded-lg border border-slate-300 bg-transparent px-2 text-base dark:border-white/20"
+                              value={translation.key?.id ?? ''}
+                              onChange={(event) => translation.chooseKey(event.target.value ? Number(event.target.value) : undefined)}
+                            >
+                              <option value="">Choose a key</option>
+                              {translation.keys.map((key) => (
+                                <option key={key.id} value={key.id}>
+                                  {key.provider === 'groq' ? '⚡' : '↗'} {providerKeyLabel(key)} · {PROVIDER_NAMES[key.provider]}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          {translation.key && (
+                            <label className="flex items-center gap-2">
+                              Model
+                              <select
+                                className="min-h-11 rounded-lg border border-slate-300 bg-transparent px-2 text-base dark:border-white/20"
+                                value={translation.model}
+                                onChange={(event) => translation.setModel(event.target.value)}
+                              >
+                                {TRANSLATION_MODELS.map((model) => <option key={model} value={model}>{model}</option>)}
+                              </select>
+                            </label>
+                          )}
+                        </>
+                      )}
                       {translation.selected.length > 0 && (
                         <>
-                          {translation.provider && (
-                            <>
-                              <label className="flex items-center gap-2">
-                                Provider
-                                <select
-                                  className="min-h-11 rounded-lg border border-slate-300 bg-transparent px-2 text-base dark:border-white/20"
-                                  value={translation.provider}
-                                  onChange={(event) => {
-                                    const provider = translation.providers.find((option) => option === event.target.value)
-                                    if (provider) translation.setProvider(provider)
-                                  }}
-                                >
-                                  {translation.providers.map((provider) => (
-                                    <option key={provider} value={provider}>{PROVIDER_NAMES[provider]}</option>
-                                  ))}
-                                </select>
-                              </label>
-                              <span className="text-slate-600 dark:text-slate-300">{translationCost.model ?? TRANSLATION_MODEL}</span>
-                              {translationCost.route && (
-                                <span className="text-slate-600 dark:text-slate-300">Route {translationCost.route}</span>
-                              )}
-                            </>
+                          {translationCost.route && (
+                            <span className="text-slate-600 dark:text-slate-300">Route {translationCost.route}</span>
                           )}
                           <Button
                             size="sm"
-                            disabled={!translation.online || !translation.provider || !source.targetLanguage}
+                            disabled={!translation.online || !translation.key || !translationLanguage}
                             onClick={() => { void translation.submit() }}
                           >
                             Translate
@@ -717,18 +688,20 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                             </>
                           ) : translationCost.pending ? 'Estimating translation cost…' : 'Translation cost estimate unavailable.'}
                         </p>
-                        {!translation.online && <p role="status">Reconnect to translate.</p>}
-                        {translation.online && !source.targetLanguage && <p>Set a target language in Edit source.</p>}
-                        {translation.online && translation.connections.isError && (
-                          <p role="alert">
-                            Could not check connected providers.{' '}
-                            <button type="button" className="underline" onClick={() => { void translation.connections.refetch() }}>Try again</button>
-                          </p>
-                        )}
-                        {translation.online && translation.connections.isFetching && !translation.provider && <p>Checking connected providers…</p>}
-                        {translation.online && translation.connections.isSuccess && !translation.provider && <p>Connect a Groq or OpenRouter key in Settings.</p>}
                       </div>
                     )}
+                    <div className="space-y-1 text-slate-600 dark:text-slate-300">
+                      {!translation.online && <p role="status">Reconnect to translate.</p>}
+                      {translation.online && !translationLanguage && <p>Choose a translation language in <Link className="underline" to={ROUTES.settings}>Settings</Link>.</p>}
+                      {translation.online && translation.connections.isError && (
+                        <p role="alert">
+                          Could not check connected providers.{' '}
+                          <button type="button" className="underline" onClick={() => { void translation.connections.refetch() }}>Try again</button>
+                        </p>
+                      )}
+                      {translation.online && translation.connections.isFetching && !translation.key && <p>Checking connected providers…</p>}
+                      {translation.online && translation.connections.isSuccess && translation.keys.length === 0 && <p>Connect a Groq or OpenRouter key in Settings.</p>}
+                    </div>
                     {translation.pending > 0 && (
                       <p role="status">{translation.pending === 1 ? 'Translating…' : `${translation.pending} translation requests in progress…`}</p>
                     )}
@@ -759,7 +732,6 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                 )}
                 <div className="space-y-3">
                   {displayedTerms.map((term) => {
-                    const { contentVersion } = term
                     const selectedCard = translation.selected.find(({ id }) => id === term.id)
                     return (
                       <div key={term.id} className="border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3">
@@ -777,7 +749,7 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
                             <div className="min-w-0 flex-1">
                               <div className="flex items-start gap-2">
-                                {isOwner && term.phrase && contentVersion !== undefined && (
+                                {isOwner && term.phrase && (
                                   <label className="-my-1 -ml-1 grid size-8 shrink-0 cursor-pointer place-items-center pointer-coarse:-my-2 pointer-coarse:-ml-2 pointer-coarse:size-11">
                                     <input
                                       type="checkbox"
@@ -792,7 +764,6 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                                 <p className="font-semibold text-base text-slate-900 dark:text-white [overflow-wrap:anywhere]">{term.phrase || term.meaning}</p>
                               </div>
                               {term.phrase && term.meaning && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 [overflow-wrap:anywhere]">{term.meaning}</p>}
-                              {isOwner && term.automaticTranslation && <AutomaticTranslationLabel />}
                               <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                                 {term.observedFrequency == null
                                   ? 'Frequency unknown'
@@ -800,9 +771,17 @@ const SourcePage = ({ sourceId, viewerId, termParam }: { sourceId: number; viewe
                               </p>
                               {isOwner && <div className="mt-2"><TermProgress term={term} /></div>}
                             </div>
-                            {isOwner && contentVersion !== undefined && (
+                            {isOwner && (
                               <div className="flex flex-wrap gap-2 shrink-0">
-                                <Button size="sm" variant="outline" onClick={() => setEditingTerm({ ...term, contentVersion })}>
+                                {term.phrase && (
+                                  <Button size="sm" variant="outline"
+                                    aria-label={`Translate ${term.phrase}`}
+                                    disabled={!translation.online || !translation.key || !translationLanguage}
+                                    onClick={() => { void translation.submit([{ id: term.id, phrase: term.phrase }]) }}>
+                                    Translate
+                                  </Button>
+                                )}
+                                <Button size="sm" variant="outline" onClick={() => setEditingTerm(term)}>
                                   Edit
                                 </Button>
                                 <Button
@@ -852,7 +831,7 @@ const SourceView = () => {
 
   if (!currentUser) return null
 
-  return <SourcePage key={JSON.stringify([currentUser.id, sourceId, termParam])} sourceId={sourceId} viewerId={currentUser.id} termParam={termParam} />
+  return <SourcePage key={JSON.stringify([currentUser.id, sourceId, termParam])} sourceId={sourceId} viewerId={currentUser.id} termParam={termParam} translationLanguage={currentUser.translationLanguage} />
 }
 
 export default SourceView

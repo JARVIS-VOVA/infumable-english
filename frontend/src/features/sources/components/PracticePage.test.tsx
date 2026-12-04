@@ -15,7 +15,7 @@ vi.mock('src/features/shared/components/BaseLayout', () => ({ BaseLayout: ({ chi
 
 const startPath = '/api/v1/sources/1/practice'
 const answerPath = '/api/v1/sources/1/terms/1/recall'
-const firstCard = { id: 1, phrase: 'word one', meaning: 'first definition', contentVersion: 0, learningScore: 0, learningThreshold: 3 }
+const firstCard = { id: 1, phrase: 'word one', meaning: 'first definition', successCount: 0, learningThreshold: 3 }
 const secondCard = { ...firstCard, id: 2, phrase: 'word two', meaning: null }
 const progress = { termsCount: 2, learntCount: 0, unlearntCount: 2, learningCount: 1, newCount: 1, reviewTodayCount: 1 }
 const present = (card: Term | null, snapshot: string | null, learningEpoch = 0, answeredSnapshotCurrent = false) =>
@@ -69,16 +69,16 @@ beforeEach(() => {
       const answeredSnapshotCurrent = Boolean((request as { answeredSnapshot?: string }).answeredSnapshot)
       return present(card ?? null, `snapshot-${presented}`, 0, answeredSnapshotCurrent)
     }
-    return { data: { card: { ...cards[0], learningScore: 1 }, newlyLearnt: false } }
+    return { data: { card: { ...cards[0], successCount: 1 }, newlyLearnt: false } }
   })
 })
 
 afterEach(() => vi.restoreAllMocks())
 
 describe('translation updates during practice', () => {
-  const blank = { ...secondCard, learningScore: 2 }
-  const translated = { ...blank, meaning: 'translated definition', learningScore: 0, contentVersion: 1 }
-  const update = { viewerId: 17, sourceId: 1, cards: [{ id: translated.id, contentVersion: 1 }] }
+  const blank = { ...secondCard, successCount: 2 }
+  const translated = { ...blank, meaning: 'translated definition', successCount: 0}
+  const update = { viewerId: 17, sourceId: 1, cardIds: [translated.id] }
 
   it('uses the open snapshot when another tab confirms translation', async () => {
     cards = [blank, translated]
@@ -88,7 +88,7 @@ describe('translation updates during practice', () => {
     act(() => {
       publishTranslationUpdate({ ...update, viewerId: 18 })
       publishTranslationUpdate({ ...update, sourceId: 2 })
-      publishTranslationUpdate({ ...update, cards: [{ id: blank.id, contentVersion: 0 }] })
+      publishTranslationUpdate({ ...update, cardIds: [999] })
     })
     expect(api.post).toHaveBeenCalledTimes(1)
 
@@ -142,7 +142,7 @@ describe('translation updates during practice', () => {
   })
 
   it.each(['retrying', 'reloading'])('resumes the translated blank card when %s before confirmation arrives', async (recovery) => {
-    const learntBlank = { ...blank, learnt: true, learningScore: 3 }
+    const learntBlank = { ...blank, learnt: true, successCount: 3 }
     const recallPath = `/api/v1/sources/1/terms/${blank.id}/recall`
     cards = [learntBlank, firstCard]
     const page = renderPractice()
@@ -157,7 +157,7 @@ describe('translation updates during practice', () => {
 
     vi.mocked(api.post).mockImplementationOnce(async (_path, body) => (
       (body as { previousSnapshot?: string }).previousSnapshot === 'snapshot-1'
-        ? present({ ...translated, automaticTranslation: true }, null)
+        ? present({ ...translated}, null)
         : present(firstCard, 'other-eligible-card')
     ))
     if (recovery === 'retrying') {
@@ -173,12 +173,11 @@ describe('translation updates during practice', () => {
     expect(screen.getByRole('button', { name: 'Continue practice' })).toBeTruthy()
     expect(screen.getByText('0 answered')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
-    act(() => publishTranslationUpdate(update))
     expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([startPath, recallPath, startPath])
   })
 
   it('shows a translation preview without answers and continues on an eligible card', async () => {
-    cards = [{ ...blank, learnt: true, learningScore: 3 }, firstCard]
+    cards = [{ ...blank, learnt: true, successCount: 3 }, firstCard]
     renderPractice()
     await screen.findByText('No definition yet.')
     vi.mocked(api.post).mockResolvedValueOnce(present(translated, null))
@@ -204,7 +203,7 @@ describe('translation updates during practice', () => {
     const connection = vi.spyOn(window.navigator, 'onLine', 'get')
     const interrupted = deferred<ReturnType<typeof present>>()
     const preview = present(translated, null)
-    cards = [{ ...blank, learnt: true, learningScore: 3 }]
+    cards = [{ ...blank, learnt: true, successCount: 3 }]
     renderPractice()
     await screen.findByText('No definition yet.')
     vi.mocked(api.post).mockReturnValueOnce(interrupted.promise)
@@ -244,7 +243,7 @@ describe('translation updates during practice', () => {
     const answer = deferred<never>()
     const reconnect = deferred<ReturnType<typeof present>>()
     const recheck = deferred<ReturnType<typeof present>>()
-    const learntBlank = { ...blank, learnt: true, learningScore: 3 }
+    const learntBlank = { ...blank, learnt: true, successCount: 3 }
     const recallPath = `/api/v1/sources/1/terms/${blank.id}/recall`
     cards = [learntBlank]
     renderPractice()
@@ -291,7 +290,7 @@ describe('translation updates during practice', () => {
     const retryConnection = vi.fn()
     const app = <App retryConnection={retryConnection} />
     const recallPath = `/api/v1/sources/1/terms/${blank.id}/recall`
-    cards = [{ ...blank, learnt: true, learningScore: 3 }]
+    cards = [{ ...blank, learnt: true, successCount: 3 }]
     const oldPage = renderAtPractice(app)
     const actions = userEvent.setup()
 
@@ -317,7 +316,7 @@ describe('translation updates during practice', () => {
       renderAtPractice(app)
       await waitFor(() => expectPresentationRequest({ previousSnapshot: 'snapshot-1' }))
       await act(async () => { answer.reject({ response: { status: 409 } }) })
-      await act(async () => { resumed.resolve(present({ ...translated, automaticTranslation: true }, null)) })
+      await act(async () => { resumed.resolve(present({ ...translated}, null)) })
 
       expect(await screen.findByText(translated.meaning)).toBeTruthy()
       expect(screen.getByText('0 answered')).toBeTruthy()
@@ -331,10 +330,10 @@ describe('translation updates during practice', () => {
 
 describe('scheduled practice', () => {
   it('reveals each bank definition without scoring and answers the displayed card', async () => {
-    const financial = { ...firstCard, phrase: 'bank', meaning: 'банк', learningScore: 2, successCount: 2 }
-    const riverside = { ...secondCard, phrase: 'bank', meaning: 'берег', learningScore: 1, successCount: 1 }
-    const forgotten = { ...financial, learningScore: 1 }
-    const remembered = { ...riverside, learningScore: 2, successCount: 2 }
+    const financial = { ...firstCard, phrase: 'bank', meaning: 'банк', successCount: 2 }
+    const riverside = { ...secondCard, phrase: 'bank', meaning: 'берег', successCount: 1 }
+    const forgotten = { ...financial, successCount: 1 }
+    const remembered = { ...riverside, successCount: 2 }
     cards = [financial, riverside, forgotten]
     renderPractice()
     await screen.findByRole('heading', { name: 'bank' })
@@ -374,13 +373,12 @@ describe('scheduled practice', () => {
     { context: 'card learnt again before the refresh', returnedToLearning: true, answeredCardLearnt: true,
       feedback: 'Answer saved.' },
   ])('shows the right Forgot feedback for a $context', async ({ returnedToLearning, answeredCardLearnt, feedback }) => {
-    const learntCard = { ...firstCard, learnt: true, learningScore: 3, nextReviewAt: '2026-11-22T10:00:00Z' }
+    const learntCard = { ...firstCard, learnt: true, successCount: 3, lastReviewedAt: '2026-11-22T10:00:00Z' }
     cards = [learntCard]
     renderPractice()
     await screen.findByText('Score 3 / 3')
-    expect(screen.getByText('Next review').querySelector('time')?.dateTime).toBe(learntCard.nextReviewAt)
 
-    const forgotten = { ...firstCard, learnt: false, learningScore: 2 }
+    const forgotten = { ...firstCard, learnt: false, successCount: 2 }
     const receipt = { card: forgotten, ...(returnedToLearning === undefined ? {} : { returnedToLearning }) }
     const next = present(answeredCardLearnt ? learntCard : forgotten, 'snapshot-2', 0, true)
     next.data.answeredCardLearnt = answeredCardLearnt
@@ -396,7 +394,7 @@ describe('scheduled practice', () => {
       feedback: 'Returned to learning after this answer. Reach the threshold to mark it learnt again.' },
     { context: 'a transition followed by relearning', answeredCardLearnt: true, feedback: 'Answer saved.' },
   ])('shows the current feedback when a retry confirms $context', async ({ answeredCardLearnt, feedback }) => {
-    cards = [{ ...firstCard, learnt: true, learningScore: 3 }]
+    cards = [{ ...firstCard, learnt: true, successCount: 3 }]
     renderPractice()
     await screen.findByText('Score 3 / 3')
     vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 503 } })
@@ -404,7 +402,7 @@ describe('scheduled practice', () => {
     await actions.click(screen.getByRole('button', { name: 'Forgot' }))
     await screen.findByRole('alert')
 
-    const forgotten = { ...firstCard, learnt: false, learningScore: 2 }
+    const forgotten = { ...firstCard, learnt: false, successCount: 2 }
     const next = present(secondCard, 'after-retry', 0, true)
     next.data.answeredCardLearnt = answeredCardLearnt
     vi.mocked(api.post)
@@ -417,7 +415,7 @@ describe('scheduled practice', () => {
   })
 
   it('explains self-assessment and toggles the definition without scoring until Remember is selected', async () => {
-    const almostLearnt = { ...firstCard, learningScore: 2 }
+    const almostLearnt = { ...firstCard, successCount: 2 }
     cards = [almostLearnt, secondCard]
     renderPractice()
     const actions = userEvent.setup()
@@ -447,7 +445,7 @@ describe('scheduled practice', () => {
     const next = present(secondCard, 'snapshot-2', 0, true)
     next.data.answeredCardLearnt = true
     vi.mocked(api.post)
-      .mockResolvedValueOnce({ data: { card: { ...almostLearnt, learningScore: 3, learnt: true }, newlyLearnt: true } })
+      .mockResolvedValueOnce({ data: { card: { ...almostLearnt, successCount: 3, learnt: true }, newlyLearnt: true } })
       .mockResolvedValueOnce(next)
 
     await actions.click(remember)
@@ -516,7 +514,7 @@ describe('scheduled practice', () => {
     expect(screen.queryByText('2 left in source')).toBeNull()
     expectPresentationRequest({ previousSnapshot: 'snapshot-1', answeredSnapshot: undefined })
 
-    const refreshed = present({ ...secondCard, learningScore: 1 }, 'reloaded-snapshot')
+    const refreshed = present({ ...secondCard, successCount: 1 }, 'reloaded-snapshot')
     refreshed.data.progress = { ...progress, learntCount: 1, newCount: 0, unlearntCount: 1 }
     await act(async () => { fresh.resolve(refreshed) })
     expect(screen.getByText('1 left in source')).toBeTruthy()
@@ -544,7 +542,7 @@ describe('scheduled practice', () => {
     await actions.click(screen.getByRole('button', { name: 'Forgot' }))
 
     await screen.findByRole('alert')
-    const historicalCard = { ...firstCard, meaning: 'obsolete translation', learningScore: 2 }
+    const historicalCard = { ...firstCard, meaning: 'obsolete translation', successCount: 2 }
     vi.mocked(api.post).mockResolvedValueOnce({ data: { card: historicalCard, returnedToLearning: true } })
     vi.mocked(api.post).mockResolvedValueOnce({
       data: { card: secondCard, snapshot: 'current-snapshot', learningEpoch, answeredSnapshotCurrent: false, progress },
@@ -560,7 +558,7 @@ describe('scheduled practice', () => {
   })
 
   it('keeps a historical learnt receipt out of the current progress after cancelling a definition edit', async () => {
-    const currentCard = { ...firstCard, meaning: null, learningScore: 2 }
+    const currentCard = { ...firstCard, meaning: null, successCount: 2 }
     cards = [currentCard]
     renderPractice()
     await screen.findByRole('heading', { name: 'word one' })
@@ -572,7 +570,7 @@ describe('scheduled practice', () => {
     await actions.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('alert')).toBeNull()
 
-    const receipt = { card: { ...currentCard, learningScore: 3, learnt: true }, newlyLearnt: true }
+    const receipt = { card: { ...currentCard, successCount: 3, learnt: true }, newlyLearnt: true }
     vi.mocked(api.post).mockResolvedValueOnce({ data: receipt })
     vi.mocked(api.post).mockResolvedValueOnce(present(currentCard, 'after-push', 0, true))
     await actions.click(screen.getByRole('button', { name: 'Remember' }))
@@ -630,7 +628,7 @@ describe('scheduled practice', () => {
     expect(screen.queryByRole('heading', { name: 'word two' })).toBeNull()
     expect(screen.queryByText('old definition')).toBeNull()
 
-    vi.mocked(api.post).mockResolvedValueOnce(present({ ...secondCard, learningScore: 2 }, 'snapshot-resumed'))
+    vi.mocked(api.post).mockResolvedValueOnce(present({ ...secondCard, successCount: 2 }, 'snapshot-resumed'))
     await actions.click(retry)
 
     expect(await screen.findByText('Score 2 / 3')).toBeTruthy()
@@ -660,7 +658,7 @@ describe('scheduled practice', () => {
     expect(screen.queryByRole('heading', { name: 'word one' })).toBeNull()
     expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
 
-    await act(async () => { fresh.resolve(present({ ...firstCard, learningScore: 1 }, 'resumed-snapshot')) })
+    await act(async () => { fresh.resolve(present({ ...firstCard, successCount: 1 }, 'resumed-snapshot')) })
     expect(screen.getByText('Score 1 / 3')).toBeTruthy()
     expect(vi.mocked(api.post).mock.calls.filter(([url]) => url === answerPath)).toHaveLength(1)
 
@@ -750,7 +748,7 @@ describe('scheduled practice', () => {
     await screen.findByRole('heading', { name: 'Loading practice…' })
     expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
     expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
-    await act(async () => { fresh.resolve(present({ ...firstCard, learningScore: 1 }, 'current-snapshot')) })
+    await act(async () => { fresh.resolve(present({ ...firstCard, successCount: 1 }, 'current-snapshot')) })
     expect(screen.getByText('Score 1 / 3')).toBeTruthy()
     expect(vi.mocked(api.post).mock.calls.filter(([url]) => url === answerPath)).toHaveLength(1)
 
@@ -823,7 +821,7 @@ describe('scheduled practice', () => {
     const refreshSignal = vi.mocked(api.post).mock.calls.at(-1)?.[2]?.signal
     expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
 
-    await act(async () => { answer.resolve({ data: { card: { ...firstCard, learningScore: 1 } } }) })
+    await act(async () => { answer.resolve({ data: { card: { ...firstCard, successCount: 1 } } }) })
     await screen.findByRole('heading', { name: 'word two' })
     expect(refreshSignal?.aborted).toBe(true)
     await act(async () => { refresh.resolve(present(firstCard, 'obsolete-reconnect-snapshot')) })
@@ -834,11 +832,11 @@ describe('scheduled practice', () => {
 
   it('keeps a verified same card available when its older answer returns a conflict after reconnect', async () => {
     const connection = vi.spyOn(window.navigator, 'onLine', 'get')
-    cards = [{ ...firstCard, meaning: null, learningScore: 2 }]
+    cards = [{ ...firstCard, meaning: null, successCount: 2 }]
     renderPractice()
     await screen.findByText('No definition yet.')
     const answer = deferred<never>()
-    const current = { ...firstCard, meaning: 'new definition after reconnect', contentVersion: 1 }
+    const current = { ...firstCard, meaning: 'new definition after reconnect'}
     vi.mocked(api.post).mockReturnValueOnce(answer.promise).mockResolvedValueOnce(present(current, 'reconnected'))
     const actions = userEvent.setup()
     await actions.click(screen.getByRole('button', { name: 'Remember' }))
@@ -874,7 +872,7 @@ describe('scheduled practice', () => {
     learningEpoch, answeredSnapshotCurrent, answeredCardLearnt, feedback,
   }) => {
     const connection = vi.spyOn(window.navigator, 'onLine', 'get')
-    cards = [{ ...firstCard, learnt: true, learningScore: 3 }]
+    cards = [{ ...firstCard, learnt: true, successCount: 3 }]
     renderPractice()
     await screen.findByText('Score 3 / 3')
     const answer = deferred<{ data: { card: Term; returnedToLearning: boolean } }>()
@@ -895,7 +893,7 @@ describe('scheduled practice', () => {
     const next = present(secondCard, 'after-answer', learningEpoch, answeredSnapshotCurrent)
     next.data.answeredCardLearnt = answeredCardLearnt
     vi.mocked(api.post).mockResolvedValueOnce(next)
-    const forgotten = { ...firstCard, learnt: false, learningScore: 2 }
+    const forgotten = { ...firstCard, learnt: false, successCount: 2 }
     await act(async () => { answer.resolve({ data: { card: forgotten, returnedToLearning: true } }) })
     expect(await screen.findByText(feedback)).toBeTruthy()
     expectPresentationRequest({ answeredSnapshot: 'snapshot-1' })
@@ -966,7 +964,7 @@ describe('scheduled practice', () => {
     const input = screen.getByRole('textbox', { name: 'Definition' })
     expect(document.activeElement).toBe(input)
 
-    const translated = { ...secondCard, meaning: 'translation', contentVersion: 1 }
+    const translated = { ...secondCard, meaning: 'translation'}
     vi.mocked(api.patch).mockImplementationOnce(async () => {
       cards = [translated]
       return { data: translated }
@@ -975,7 +973,7 @@ describe('scheduled practice', () => {
     await actions.click(screen.getByRole('button', { name: 'Save definition' }))
     await screen.findByRole('button', { name: 'Reveal definition' })
     expect(api.patch).toHaveBeenCalledWith('/api/v1/terms/2', {
-      term: { meaning: 'translation' }, expectedContentVersion: 0,
+      term: { meaning: 'translation' },
     })
     expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
   })

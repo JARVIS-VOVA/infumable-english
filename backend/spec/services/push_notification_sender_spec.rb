@@ -13,12 +13,14 @@ RSpec.describe PushNotificationSender do
   end
 
   it 'records successful delivery without pretending the browser has been seen', :aggregate_failures do
+    allow(WebPush).to receive(:payload_send).and_return(instance_double(Net::HTTPCreated, code: '201'))
     last_seen_at = subscription.last_seen_at
     expect(sender.call(**payload)).to be(true)
 
-    expect(subscription.reload).to have_attributes(last_delivery_status: 'sent', failure_count: 0,
-                                                   last_seen_at: last_seen_at)
-    expect(subscription.push_notification_deliveries.last).to have_attributes(status: 'sent', term_id: term.id)
+    expect(subscription.reload.last_seen_at).to eq(last_seen_at)
+    expect(subscription.push_notification_deliveries.last).to have_attributes(
+      status: 'sent', notifiable: term, metadata: a_hash_including('response_code' => '201')
+    )
     expect(WebPush).to have_received(:payload_send).with(hash_including(open_timeout: 5, read_timeout: 10, ttl: 3600))
   end
 
@@ -51,8 +53,10 @@ RSpec.describe PushNotificationSender do
       allow(WebPush).to receive(:payload_send).and_raise(error_class, 'network failed')
 
       expect { sender.call(**payload) }.to raise_error(described_class::DeliveryError, /network failed/)
-      expect(subscription.reload).to have_attributes(last_delivery_status: 'failed', failure_count: 1, enabled: true)
-      expect(subscription.push_notification_deliveries.last).to have_attributes(status: 'failed', response_code: nil)
+      expect(subscription.reload).to be_enabled
+      expect(subscription.push_notification_deliveries.last).to have_attributes(
+        status: 'failed', metadata: a_hash_including('error_message' => a_string_matching(/network failed/))
+      )
     end
   end
 
@@ -63,7 +67,9 @@ RSpec.describe PushNotificationSender do
 
       expect { sender.call(**payload) }.to raise_error(described_class::DeliveryError)
       expect(subscription.reload).to be_enabled
-      expect(subscription.push_notification_deliveries.last).to have_attributes(status: 'failed', response_code: code.to_s)
+      expect(subscription.push_notification_deliveries.last).to have_attributes(
+        status: 'failed', metadata: a_hash_including('response_code' => code.to_s)
+      )
     end
   end
 
@@ -73,14 +79,6 @@ RSpec.describe PushNotificationSender do
     expect { sender.call(**payload) }.to raise_error(described_class::DeliveryError, /Endpoint/)
     expect(WebPush).not_to have_received(:payload_send)
     expect(subscription.push_notification_deliveries.last.status).to eq('failed')
-  end
-
-  it 'clears failure state after a successful retry' do
-    subscription.record_delivery_failure!(error_message: 'timeout')
-    sender.call(**payload)
-
-    expect(subscription.reload).to have_attributes(last_delivery_status: 'sent', last_delivery_error: nil, failure_count: 0)
-    expect(subscription).to be_healthy
   end
 
   it 'does not send a queued notification after the browser has signed out' do
@@ -112,7 +110,6 @@ RSpec.describe PushNotificationSender do
     allow(WebPush).to receive(:payload_send).and_call_original
 
     expect { sender.call(**payload) }.to raise_error(described_class::DeliveryError, /base64/)
-    expect(subscription.reload.last_delivery_status).to eq('failed')
     expect(subscription.push_notification_deliveries.last.status).to eq('failed')
   end
 
@@ -121,7 +118,7 @@ RSpec.describe PushNotificationSender do
     allow(WebPush).to receive(:payload_send).and_call_original
 
     expect { sender.call(**payload) }.to raise_error(described_class::DeliveryError)
-    expect(subscription.reload.last_delivery_status).to eq('failed')
+    expect(subscription.push_notification_deliveries.last.status).to eq('failed')
   end
 
   it 'turns an oversized custom payload into a recoverable delivery failure' do

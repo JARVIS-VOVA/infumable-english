@@ -290,6 +290,25 @@ describe('notification clicks', () => {
     expect(worker.fetch).toHaveBeenCalledOnce()
   })
 
+  it('opens the card as already answered when another device answered it', async () => {
+    const worker = loadWorker()
+    worker.fetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({ code: 'push_review_answered' }) })
+
+    await worker.click('forgot', { url: reviewPath })
+
+    expect(worker.openWindow).toHaveBeenCalledWith(`${origin}${reviewPath}&push_answer=answered`)
+  })
+
+  it('does not show a replacement notification when the already answered card cannot open', async () => {
+    const worker = loadWorker()
+    worker.fetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({ code: 'push_review_answered' }) })
+    worker.openWindow.mockRejectedValue(new Error('window could not open'))
+
+    await worker.click('forgot', { url: reviewPath })
+
+    expect(worker.showNotification).not.toHaveBeenCalled()
+  })
+
   it.each([{ status: 'ok' }, { card: { id: 8 } }])('requires a receipt for the requested card when the response is %j', async (receipt) => {
     const worker = loadWorker()
     worker.fetch.mockResolvedValue({ ok: true, json: async () => receipt })

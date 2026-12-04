@@ -17,9 +17,6 @@ export type PushSubscriptionDevice = {
   lastDeliveryStatus: string | null
   lastDeliveryError: string | null
   lastDeliveryAt: string | null
-  lastSuccessfulDeliveryAt: string | null
-  lastFailedDeliveryAt: string | null
-  failureCount: number
   lastSeenAt: string
   createdAt: string
   updatedAt: string
@@ -38,6 +35,11 @@ export type PushNotificationDelivery = {
   termPhrase: string | null
   pushSubscriptionId: number | null
   deviceName: string | null
+  answer?: 'remember' | 'forgot'
+  answeredAt?: string
+  lateAnswer?: 'remember' | 'forgot'
+  lateAnsweredAt?: string
+  dismissedAt?: string
 }
 
 type PushSubscriptionDevicesResponse = {

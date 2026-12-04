@@ -5,7 +5,7 @@ import { FORM_ERROR } from 'final-form'
 import { useCreateTerm } from '../api/createTerms'
 import { getTerm } from '../api/getTerms'
 import { invalidateVocabulary } from '../api/invalidateVocabulary'
-import { isTermContentConflict, useUpdateTerm } from '../api/updateTerm'
+import { useUpdateTerm } from '../api/updateTerm'
 import { Input, Button } from 'src/features/shared/components/ui'
 import { RequestState } from 'src/features/shared/components/RequestState'
 import type { Term } from '../types/index'
@@ -36,7 +36,6 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
   const [accessLost, setAccessLost] = React.useState(false)
   const [isRefreshingVocabulary, setIsRefreshingVocabulary] = React.useState(false)
   const termId = card?.id
-  const hasConflict = isTermContentConflict(updateMutation.error)
   const showSourceSelect = !termId && !Number.isFinite(sourceId)
   const { data: sourcesResponse } = useSources({ page: 1, perPage: 100 }, { enabled: showSourceSelect })
   const sources = sourcesResponse?.data ?? []
@@ -57,8 +56,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
       }
 
       if (card) {
-        if (hasConflict) return
-        await updateMutation.mutateAsync({ id: card.id, term: payload, expectedContentVersion: card.contentVersion })
+        await updateMutation.mutateAsync({ id: card.id, term: payload })
       } else {
         await createMutation.mutateAsync({ term: { ...payload, sourceId: Number(values.sourceId) } })
       }
@@ -104,7 +102,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
 
   return (
     <Form
-      key={card?.contentVersion}
+      key={JSON.stringify([card?.id, card?.phrase, card?.meaning])}
       onSubmit={onSubmit}
       validate={validate}
       initialValues={{ phrase: card?.phrase, meaning: card?.meaning, sourceId: defaultSourceId }}
@@ -171,15 +169,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
             </Field>
           )}
 
-          {hasConflict ? (
-            <div className="space-y-2">
-              <p role="alert" className="text-sm text-red-600 dark:text-red-400">This card changed. Reload it to continue. Reloading discards your draft.</p>
-              {reloadError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{reloadError}</p>}
-              <Button type="button" variant="outline" size="sm" isLoading={isReloading} onClick={() => { void reloadCard() }}>
-                Reload card
-              </Button>
-            </div>
-          ) : (submitError && !dirtySinceLastSubmit && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{submitError}</p>)}
+          {submitError && !dirtySinceLastSubmit && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{submitError}</p>}
 
           <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
             {onCancel && (
@@ -198,7 +188,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
               variant="primary"
               size="md"
               isLoading={submitting}
-              disabled={hasValidationErrors || submitting || hasConflict || isReloading}
+              disabled={hasValidationErrors || submitting || isReloading}
               className="min-w-[140px]"
             >
               {termId ? 'Save changes' : 'Add term'}

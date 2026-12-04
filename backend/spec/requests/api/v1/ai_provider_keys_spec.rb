@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
 RSpec.describe 'Translation provider keys', type: :request do
+  include ActiveSupport::Testing::TimeHelpers
+
   let(:account) { create(:user, password: 'password123') }
-  let(:base_path) { '/api/v1/translation_provider_keys' }
+  let(:base_path) { '/api/v1/ai_provider_keys' }
+  let(:details) { { provider: 'groq', name: 'Personal', default_model: TranslationProvider::DEFAULT_MODEL } }
   let(:api_key) { 'fake-groq-key-for-testing' }
 
   before { allow(TranslationProviderKeyVerification).to receive(:call).and_return(:verified) }
@@ -11,24 +14,25 @@ RSpec.describe 'Translation provider keys', type: :request do
     get base_path, params: { expected_user_id: account.id }
     expect(response).to have_http_status(:unauthorized)
 
-    put "#{base_path}/groq", params: { expected_user_id: account.id, api_key: api_key }, as: :json
+    post base_path, params: details.merge(expected_user_id: account.id, api_key: api_key), as: :json
     expect(response).to have_http_status(:unauthorized)
 
-    delete "#{base_path}/groq", params: { expected_user_id: account.id }, as: :json
+    key = account.ai_provider_keys.create!(**details, api_key:)
+    delete "#{base_path}/#{key.id}", params: { expected_user_id: account.id }, as: :json
     expect(response).to have_http_status(:unauthorized)
     expect(TranslationProviderKeyVerification).not_to have_received(:call)
   end
 
   it 'returns only connection states for the authenticated account', :aggregate_failures do
     log_in(account)
-    account.translation_provider_keys.create!(provider: 'groq', api_key: api_key)
-    create(:user).translation_provider_keys.create!(provider: 'openrouter', api_key: 'other-account-key')
+    account.ai_provider_keys.create!(provider: 'groq', name: 'Test key', default_model: TranslationProvider::DEFAULT_MODEL, api_key: api_key)
+    create(:user).ai_provider_keys.create!(provider: 'openrouter', name: 'Test key', default_model: TranslationProvider::DEFAULT_MODEL, api_key: 'other-account-key')
 
     get base_path, params: { expected_user_id: account.id }
 
     expect(response).to have_http_status(:ok)
     expect(response.headers['Cache-Control']).to eq('no-store')
-    expect(json_response).to eq([{ provider: 'groq', connected: true }, { provider: 'openrouter', connected: false }])
+    expect(json_response).to match([a_hash_including(provider: 'groq', name: 'Test key', connected: true)])
     expect(TranslationProviderKeyVerification).not_to have_received(:call)
   end
 
@@ -38,20 +42,20 @@ RSpec.describe 'Translation provider keys', type: :request do
     capture_params = ->(*event) { logged_params = event.last.fetch(:params) }
 
     ActiveSupport::Notifications.subscribed(capture_params, 'start_processing.action_controller') do
-      put "#{base_path}/groq", params: { expected_user_id: account.id, api_key: " #{api_key} " }, as: :json
+      post base_path, params: details.merge(expected_user_id: account.id, api_key: " #{api_key} "), as: :json
     end
 
-    expect(response).to have_http_status(:ok)
-    expect(json_response).to eq(provider: 'groq', connected: true)
+    expect(response).to have_http_status(:created)
+    expect(json_response).to include(provider: 'groq', connected: true, connection_status: 'verified', last_checked_at: be_present)
     expect(logged_params).to be_empty
     expect(TranslationProviderKeyVerification).to have_received(:call).with('groq', api_key).once
-    expect(account.translation_provider_keys.sole.api_key).to eq(api_key)
+    expect(account.ai_provider_keys.sole.api_key).to eq(api_key)
   end
 
   it 'rejects malformed JSON without logging its raw key at debug level', :aggregate_failures do
     log_in(account)
     logs = capture_rails_logs do
-      put "#{base_path}/groq?expected_user_id=#{account.id}", params: %({"api_key":"#{api_key}"),
+      post "#{base_path}?expected_user_id=#{account.id}", params: %({"api_key":"#{api_key}"),
           headers: { 'CONTENT_TYPE' => 'application/json' }
     end
 
@@ -66,17 +70,17 @@ RSpec.describe 'Translation provider keys', type: :request do
     log_in(account)
 
     logs = capture_rails_logs do
-      put "#{base_path}/groq", params: { expected_user_id: account.id, apiKey: api_key }, as: :json
+      post base_path, params: { expected_user_id: account.id, apiKey: api_key }, as: :json
       expect(response).to have_http_status(:unprocessable_content)
       expect(response.body).not_to include(api_key)
 
-      put "#{base_path}/groq?expected_user_id=#{account.id}", params: api_key.to_json,
+      post "#{base_path}?expected_user_id=#{account.id}", params: api_key.to_json,
           headers: { 'CONTENT_TYPE' => 'application/json' }
       expect(response).to have_http_status(:unprocessable_content)
       expect(response.body).not_to include(api_key)
     end
 
-    expect(logs).to include(%(Started PUT "#{base_path}"))
+    expect(logs).to include(%(Started POST "#{base_path}"))
     expect(logs).not_to include(api_key, 'apiKey', '_json', 'expected_user_id')
     expect(TranslationProviderKeyVerification).not_to have_received(:call)
   end
@@ -85,14 +89,14 @@ RSpec.describe 'Translation provider keys', type: :request do
     log_in(account)
     logs = capture_rails_logs do
       ["api%5fkey=#{api_key}", api_key].each do |query_string|
-        put "#{base_path}/groq?#{query_string}", params: { expected_user_id: account.id }, as: :json
+        post "#{base_path}?#{query_string}", params: { expected_user_id: account.id }, as: :json
 
         expect(response).to have_http_status(:unprocessable_content)
         expect(response.body).not_to include(api_key)
       end
     end
 
-    expect(logs).to include(%(Started PUT "#{base_path}"))
+    expect(logs).to include(%(Started POST "#{base_path}"))
     expect(logs).not_to include(api_key, 'api%5fkey')
     expect(TranslationProviderKeyVerification).not_to have_received(:call)
   end
@@ -102,7 +106,7 @@ RSpec.describe 'Translation provider keys', type: :request do
     query_strings = ["#{api_key}=plain&#{api_key}[]=array", "apiKey=#{api_key}%FF"]
     logs = capture_rails_logs do
       query_strings.each do |query_string|
-        put "#{base_path}/groq?#{query_string}", params: { expected_user_id: account.id }, as: :json
+        post "#{base_path}?#{query_string}", params: { expected_user_id: account.id }, as: :json
 
         expect(response).to have_http_status(:bad_request)
         expect(json_response).to eq(errors: ['Invalid request parameters.'])
@@ -132,7 +136,7 @@ RSpec.describe 'Translation provider keys', type: :request do
     log_in(account)
     allow(TranslationProviderKeyVerification).to receive(:call).and_raise(StandardError, "Unexpected key: #{api_key}")
     logs = capture_rails_logs do
-      put "#{base_path}/groq", params: { expected_user_id: account.id, api_key: api_key }, as: :json
+      post base_path, params: details.merge(expected_user_id: account.id, api_key: api_key), as: :json
     end
 
     expect(response).to have_http_status(:internal_server_error)
@@ -152,30 +156,30 @@ RSpec.describe 'Translation provider keys', type: :request do
   it 'rejects keys in the URL, malformed keys and unknown providers before verification', :aggregate_failures do
     log_in(account)
 
-    put "#{base_path}/groq?api_key=#{api_key}", params: { expected_user_id: account.id }, as: :json
+    post "#{base_path}?api_key=#{api_key}", params: { expected_user_id: account.id }, as: :json
     expect(response).to have_http_status(:unprocessable_content)
 
     ['', "first\nsecond", 'x' * 513, { secret: api_key }].each do |invalid_key|
-      put "#{base_path}/groq", params: { expected_user_id: account.id, api_key: invalid_key }, as: :json
+      post base_path, params: details.merge(expected_user_id: account.id, api_key: invalid_key), as: :json
 
       expect(response).to have_http_status(:unprocessable_content)
       expect(json_response).to eq(errors: ['Enter a valid API key.'])
     end
 
-    put "#{base_path}/another-provider", params: { expected_user_id: account.id, api_key: api_key }, as: :json
-    expect(response).to have_http_status(:not_found)
+    post base_path, params: details.merge(expected_user_id: account.id, api_key: api_key, provider: 'another'), as: :json
+    expect(response).to have_http_status(:unprocessable_content)
     expect(TranslationProviderKeyVerification).not_to have_received(:call)
-    expect(account.translation_provider_keys).to be_empty
+    expect(account.ai_provider_keys).to be_empty
   end
 
   failure_statuses = { rejected: :unprocessable_content, restricted: :unprocessable_content, unavailable: :service_unavailable }
   failure_statuses.each do |result, status|
     it "keeps the previous key when verification returns #{result}", :aggregate_failures do
       log_in(account)
-      existing = account.translation_provider_keys.create!(provider: 'openrouter', api_key: 'existing-key')
+      existing = account.ai_provider_keys.create!(provider: 'openrouter', name: 'Test key', default_model: TranslationProvider::DEFAULT_MODEL, api_key: 'existing-key')
       allow(TranslationProviderKeyVerification).to receive(:call).with('openrouter', api_key).and_return(result)
 
-      put "#{base_path}/openrouter", params: { expected_user_id: account.id, api_key: api_key }, as: :json
+      put "#{base_path}/#{existing.id}", params: details.merge(expected_user_id: account.id, api_key: api_key), as: :json
 
       expect(response).to have_http_status(status)
       expect(response.body).not_to include(api_key, 'existing-key')
@@ -183,14 +187,16 @@ RSpec.describe 'Translation provider keys', type: :request do
     end
   end
 
-  it 'cleans up an unsuccessful initial verification' do
+  it 'records an unsuccessful initial verification without storing the key', :aggregate_failures do
     log_in(account)
     allow(TranslationProviderKeyVerification).to receive(:call).with('groq', api_key).and_return(:rejected)
 
-    put "#{base_path}/groq", params: { expected_user_id: account.id, api_key: api_key }, as: :json
+    post base_path, params: details.merge(expected_user_id: account.id, api_key: api_key), as: :json
 
     expect(response).to have_http_status(:unprocessable_content)
-    expect(account.translation_provider_keys).to be_empty
+    connection = account.ai_provider_keys.sole
+    expect(connection).to have_attributes(api_key: nil, connection_status: 'rejected', last_checked_at: be_a(Time))
+    expect(json_response).to include(retained_connection_id: connection.id)
   end
 
   [false, true].each do |connected|
@@ -198,80 +204,85 @@ RSpec.describe 'Translation provider keys', type: :request do
       log_in(account)
       other_tab = open_session
       log_in(account, session: other_tab)
-      account.translation_provider_keys.create!(provider: 'groq', api_key: 'existing-key') if connected
+      account.ai_provider_keys.create!(provider: 'groq', name: 'Test key', default_model: TranslationProvider::DEFAULT_MODEL, api_key: 'existing-key') if connected
 
       allow(TranslationProviderKeyVerification).to receive(:call).with('groq', api_key) do
         other_tab.get base_path, params: { expected_user_id: account.id }
-        expect(json_response(other_tab.response)).to include(provider: 'groq', connected: connected)
+        listed = json_response(other_tab.response).sole
+        expect(listed).to include(provider: 'groq', connected: connected)
 
-        other_tab.delete "#{base_path}/groq", params: { expected_user_id: account.id }, as: :json
-        expect(other_tab.response).to have_http_status(:ok)
-        expect(json_response(other_tab.response)).to eq(provider: 'groq', connected: false)
+        other_tab.delete "#{base_path}/#{listed.fetch(:id)}", params: { expected_user_id: account.id }, as: :json
+        expect(other_tab.response).to have_http_status(:no_content)
         :verified
       end
 
-      put "#{base_path}/groq", params: { expected_user_id: account.id, api_key: api_key }, as: :json
+      arguments = { params: details.merge(expected_user_id: account.id, api_key: api_key), as: :json }
+      if connected
+        put "#{base_path}/#{account.ai_provider_keys.sole.id}", **arguments
+      else
+        post base_path, **arguments
+      end
 
       expect(response).to have_http_status(:conflict)
-      expect(account.translation_provider_keys.reload).to be_empty
+      expect(account.ai_provider_keys.reload).to be_empty
     end
   end
 
-  it 'keeps the newer key when an older verification finishes later', :aggregate_failures do
+  it 'keeps the newer verification even when both requests share a clock tick', :aggregate_failures do
     log_in(account)
     other_tab = open_session
     log_in(account, session: other_tab)
     newer_key = 'newer-groq-key'
+    record = account.ai_provider_keys.create!(details.merge(api_key: 'initial-key'))
     allow(TranslationProviderKeyVerification).to receive(:call).with('groq', api_key) do
-      other_tab.put "#{base_path}/groq", params: { expected_user_id: account.id, api_key: newer_key }, as: :json
+      other_tab.put "#{base_path}/#{record.id}", params: details.merge(expected_user_id: account.id, api_key: newer_key), as: :json
       expect(other_tab.response).to have_http_status(:ok)
       :verified
     end
 
-    put "#{base_path}/groq", params: { expected_user_id: account.id, api_key: api_key }, as: :json
+    freeze_time do
+      put "#{base_path}/#{record.id}", params: details.merge(expected_user_id: account.id, api_key: api_key), as: :json
+    end
 
     expect(response).to have_http_status(:conflict)
-    expect(account.translation_provider_keys.sole.api_key).to eq(newer_key)
+    expect(account.ai_provider_keys.sole.api_key).to eq(newer_key)
   end
 
-  it 'replaces an existing key and removes only the selected provider', :aggregate_failures do
+  it 'replaces and removes only the selected record even when another key uses the same provider', :aggregate_failures do
     log_in(account)
-    groq = account.translation_provider_keys.create!(provider: 'groq', api_key: 'existing-key')
-    openrouter = account.translation_provider_keys.create!(provider: 'openrouter', api_key: 'other-provider-key')
+    groq = account.ai_provider_keys.create!(provider: 'groq', name: 'Test key', default_model: TranslationProvider::DEFAULT_MODEL, api_key: 'existing-key')
+    other = account.ai_provider_keys.create!(details.merge(name: 'Work', api_key: 'other-key'))
 
-    put "#{base_path}/groq", params: { expected_user_id: account.id, api_key: api_key }, as: :json
+    put "#{base_path}/#{groq.id}", params: details.merge(expected_user_id: account.id, api_key: api_key), as: :json
     expect(response).to have_http_status(:ok)
     expect(groq.reload.api_key).to eq(api_key)
 
-    2.times do
-      delete "#{base_path}/groq", params: { expected_user_id: account.id }, as: :json
-      expect(response).to have_http_status(:ok)
-      expect(json_response).to eq(provider: 'groq', connected: false)
-    end
-    expect(account.translation_provider_keys.sole).to eq(openrouter)
+    delete "#{base_path}/#{groq.id}", params: { expected_user_id: account.id }, as: :json
+    expect(response).to have_http_status(:no_content)
+    expect(account.ai_provider_keys.sole).to eq(other)
   end
 
   it 'keeps stale tabs from reading or changing another account’s settings', :aggregate_failures do
     first_account = create(:user, password: 'password123')
     log_in(first_account)
-    first_account.translation_provider_keys.create!(provider: 'groq', api_key: 'first-account-key')
+    first_key = first_account.ai_provider_keys.create!(provider: 'groq', name: 'Test key', default_model: TranslationProvider::DEFAULT_MODEL, api_key: 'first-account-key')
 
     second_account = create(:user, password: 'password123')
     log_in(second_account)
-    second_account.translation_provider_keys.create!(provider: 'openrouter', api_key: 'second-account-key')
+    second_key = second_account.ai_provider_keys.create!(provider: 'openrouter', name: 'Test key', default_model: TranslationProvider::DEFAULT_MODEL, api_key: 'second-account-key')
 
     get base_path, params: { expected_user_id: first_account.id }
     expect(response).to have_http_status(:conflict)
 
-    put "#{base_path}/groq", params: { expected_user_id: first_account.id, api_key: api_key }, as: :json
+    put "#{base_path}/#{first_key.id}", params: { expected_user_id: first_account.id, api_key: api_key }, as: :json
     expect(response).to have_http_status(:conflict)
 
-    delete "#{base_path}/openrouter", params: { expected_user_id: first_account.id }, as: :json
+    delete "#{base_path}/#{second_key.id}", params: { expected_user_id: first_account.id }, as: :json
     expect(response).to have_http_status(:conflict)
     expect(response.headers).not_to have_key('Set-Cookie')
     expect(TranslationProviderKeyVerification).not_to have_received(:call)
-    expect(first_account.translation_provider_keys.sole.api_key).to eq('first-account-key')
-    expect(second_account.translation_provider_keys.sole.api_key).to eq('second-account-key')
+    expect(first_account.ai_provider_keys.sole.api_key).to eq('first-account-key')
+    expect(second_account.ai_provider_keys.sole.api_key).to eq('second-account-key')
   end
 
   def log_in(user, session: self)

@@ -30,23 +30,23 @@ it.each(['desktop', 'iPhone browser tab'])('opens the intended word after authen
   expect(api.get).toHaveBeenCalledWith('/api/v1/terms/7', expect.any(Object))
 })
 
-it('opens an editable private copy from Public Sources and leaves the original readable', async () => {
+it('opens an editable copy from Public Sources and leaves the original readable', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const reader = { id: 2, username: 'Reader' }
   const original = {
-    id: 10, title: 'Published dictionary', isPublic: true, userId: 1, authorUsername: 'Author',
-    targetLanguage: 'uk', termsCount: 2,
+    id: 10, title: 'Published dictionary', userId: 1, authorUsername: 'Author',
+    termsCount: 2,
   }
   const originalCards = [
     { id: 11, sourceId: original.id, phrase: 'harbor', meaning: 'гавань', observedFrequency: 6 },
     { id: 12, sourceId: original.id, phrase: 'shore', meaning: 'берег', observedFrequency: 2 },
   ]
-  const copy = { ...original, id: 20, isPublic: false, userId: reader.id, authorUsername: reader.username, settingsRevision: 0 }
+  const copy = { ...original, id: 20, userId: reader.id, authorUsername: reader.username}
   let unlearned: Term = {
-    ...originalCards[0], id: 21, sourceId: copy.id, learnt: false, learningScore: 0,
-    learningThreshold: 3, contentVersion: 0,
+    ...originalCards[0], id: 21, sourceId: copy.id, learnt: false, successCount: 0,
+    learningThreshold: 3,
   }
-  const learnt = { ...unlearned, ...originalCards[1], id: 22, sourceId: copy.id, learnt: true, learningScore: 3 }
+  const learnt = { ...unlearned, ...originalCards[1], id: 22, sourceId: copy.id, learnt: true, successCount: 3 }
   const originalPath = `/api/v1/sources/${original.id}`
   const copyPath = `/api/v1/sources/${copy.id}`
   const page = <T,>(data: T[]) => ({ data, meta: { currentPage: 1, totalPages: 1, totalCount: data.length, perPage: 10 } })
@@ -64,7 +64,7 @@ it('opens an editable private copy from Public Sources and leaves the original r
   })
   vi.mocked(api.post).mockResolvedValueOnce({ data: { ...copy, terms: [unlearned, learnt] } })
   vi.mocked(api.patch).mockImplementationOnce(async (_, data) => {
-    unlearned = { ...unlearned, ...(data as UpdateTermDTO).term, contentVersion: 1 }
+    unlearned = { ...unlearned, ...(data as UpdateTermDTO).term}
     return { data: unlearned }
   })
 
@@ -75,10 +75,9 @@ it('opens an editable private copy from Public Sources and leaves the original r
   expect(api.post).toHaveBeenCalledExactlyOnceWith(`${originalPath}/clone`)
   await screen.findByRole('heading', { level: 2, name: copy.title })
   expect(api.get).toHaveBeenCalledWith(copyPath, expect.any(Object))
-  expect(screen.getByText('Private')).toBeTruthy()
   expect(screen.getByText('1 / 2 learnt')).toBeTruthy()
   await user.click(screen.getByRole('button', { name: 'Edit source' }))
-  expect(screen.getByDisplayValue('uk')).toBe(screen.getByRole('textbox', { name: 'Target language' }))
+  expect(screen.queryByRole('textbox', { name: 'Target language' })).toBeNull()
   await user.click(screen.getByRole('button', { name: 'Cancel' }))
 
   await user.click(screen.getByRole('button', { name: 'Learnt (1)' }))
@@ -99,7 +98,7 @@ it('opens an editable private copy from Public Sources and leaves the original r
   await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
   expect(api.patch).toHaveBeenCalledExactlyOnceWith(`/api/v1/terms/${unlearned.id}`, {
-    term: { phrase: 'harbor', meaning: 'пристань' }, expectedContentVersion: 0,
+    term: { phrase: 'harbor', meaning: 'пристань' },
   })
   await screen.findByText('пристань')
   await user.click(screen.getByRole('link', { name: 'Public sources' }))
@@ -108,17 +107,15 @@ it('opens an editable private copy from Public Sources and leaves the original r
   await screen.findByText('гавань')
   expect(screen.getByText('берег')).toBeTruthy()
   expect(screen.getByText('Observed occurrences: 6')).toBeTruthy()
-  expect(screen.getByText('Public')).toBeTruthy()
   expect(screen.queryByText('пристань')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
 })
 
-it.each(['/terms', '/terms?term_id=7'])('keeps the shown version and editor conflict on %s through background refreshes', async (path) => {
+it.each(['/terms', '/terms?term_id=7'])('keeps the draft on %s through background refreshes', async (path) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   client.setQueryData(['user'], { id: 1, username: 'Reader' })
-  let term = { id: 7, phrase: 'loaded word', meaning: 'definition', contentVersion: 2 }
+  let term = { id: 7, phrase: 'loaded word', meaning: 'definition'}
   vi.mocked(api.get).mockImplementation(async (url) => ({ data: url === '/api/v1/terms' ? { data: [term] } : term }))
-  vi.mocked(api.patch).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
 
   render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><App /></MemoryRouter></QueryClientProvider>)
   const user = userEvent.setup()
@@ -127,17 +124,9 @@ it.each(['/terms', '/terms?term_id=7'])('keeps the shown version and editor conf
   await user.clear(input)
   await user.type(input, 'my draft')
 
-  term = { ...term, meaning: 'another definition', contentVersion: 3 }
+  term = { ...term, meaning: 'another definition'}
   const queryKey = [path.includes('?') ? 'term' : 'terms']
   await act(() => client.invalidateQueries({ queryKey }))
-  await user.click(screen.getByRole('button', { name: 'Save changes' }))
-
-  const reloadCard = await screen.findByRole('button', { name: 'Reload card' })
-  expect(input.value).toBe('my draft')
-  expect(api.patch).toHaveBeenLastCalledWith('/api/v1/terms/7', {
-    term: { phrase: 'loaded word', meaning: 'my draft' }, expectedContentVersion: 2,
-  })
-
   vi.mocked(api.get).mockRejectedValueOnce({ response: { status: 503 } })
   await act(() => client.invalidateQueries({ queryKey }))
   const errorHeading = await screen.findByRole('heading', { name: 'Could not load your words' })
@@ -148,7 +137,6 @@ it.each(['/terms', '/terms?term_id=7'])('keeps the shown version and editor conf
   await waitFor(() => expect(errorHeading.isConnected).toBe(false))
   expect(screen.getByLabelText('Definition')).toBe(input)
   expect(input.value).toBe('my draft')
-  expect(screen.getByRole('button', { name: 'Reload card' })).toBe(reloadCard)
 
   vi.mocked(api.get).mockRejectedValueOnce({ response: { status: 404 } })
   await act(() => client.invalidateQueries({ queryKey }))
@@ -205,7 +193,7 @@ it('opens the dictionary immediately after creating an account', async () => {
       username: 'Reader',
       password: 'reader-password',
       passwordConfirmation: 'reader-password',
-      notificationTimeZone: expect.any(String),
+      timeZone: expect.any(String),
     },
   })
 })

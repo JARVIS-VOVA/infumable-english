@@ -58,6 +58,15 @@ RSpec.describe Api::V1::UsersController, type: :controller do
     it 'sets a non-empty session' do
       expect(session).not_to be_empty
     end
+
+    context 'when the browser sends a time zone' do
+      let(:user_params) { super().deep_merge(user: { time_zone: 'Europe/Kyiv' }) }
+
+      it 'persists the time zone with the new account settings' do
+        expect(response).to have_http_status(:created)
+        expect(controller.current_user.reload.user_settings.time_zone).to eq('Europe/Kyiv')
+      end
+    end
   end
 
   describe '#show' do

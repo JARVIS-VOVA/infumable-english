@@ -3,15 +3,12 @@ import type { AuthUser } from 'src/features/auth/types'
 import { isApiAccessError } from 'src/lib/apiError'
 import api from 'src/lib/axios'
 import type { Source, SourceDetails } from '../types'
-import { isOwnedSourceDetails, sourceKey, sourceSettings, sourceSettingsKey, type SourceSettings } from './getSource'
+import { isOwnedSourceDetails, sourceKey } from './getSource'
 
 type UpdateSourceDTO = {
   id: number;
   source: {
     title?: string;
-    targetLanguage?: string | null;
-    isPublic?: boolean;
-    pushEnabled?: boolean;
   };
 };
 
@@ -39,29 +36,18 @@ export const useUpdateSource = () => {
       if (ownerId === undefined || updated.userId !== ownerId || updated.id !== variables.id || !sameAccount()) return
 
       const ownerKey = sourceKey(updated.id, ownerId)
-      const read = queryClient.getQueryState<SourceDetails>(ownerKey)
-      let refreshDetails = true
-      if (!isApiAccessError(read?.error)) {
-        const details = isOwnedSourceDetails(read?.data, ownerId) ? read.data : undefined
-        const settingsKey = sourceSettingsKey(updated.id, ownerId)
-        const confirmed = queryClient.getQueryData<SourceSettings>(settingsKey)
-        const latestRevision = Math.max(details?.settingsRevision ?? -1, confirmed?.settingsRevision ?? -1)
-        refreshDetails = updated.settingsRevision > latestRevision
-        if (refreshDetails) {
-          const settings = sourceSettings(updated)
-          // NOTE: Keep settings separately until an owner read provides the detail and progress fields.
-          queryClient.setQueryData(settingsKey, settings)
-          if (details) queryClient.setQueryData<SourceDetails>(ownerKey, { ...details, ...settings })
-        }
-      }
-
-      const refetch = { cancelRefetch: false }
-      if (refreshDetails) void queryClient.invalidateQueries({ queryKey: ['source', variables.id] }, refetch)
-
       const sourceLists = { queryKey: ['sources'] }
-      // NOTE: Invalidation alone can reuse a first list read that started before the write.
-      await queryClient.cancelQueries(sourceLists)
-      if (sameAccount()) void queryClient.invalidateQueries(sourceLists, refetch)
+      const sourceDetails = { queryKey: ['source', variables.id] }
+      await Promise.all([queryClient.cancelQueries(sourceLists), queryClient.cancelQueries(sourceDetails)])
+      if (!sameAccount()) return
+
+      const read = queryClient.getQueryState<SourceDetails>(ownerKey)
+      if (isOwnedSourceDetails(read?.data, ownerId) && !isApiAccessError(read?.error)) {
+        const { title, updatedAt } = updated
+        queryClient.setQueryData<SourceDetails>(ownerKey, { ...read.data, title, updatedAt })
+      }
+      void queryClient.invalidateQueries(sourceDetails)
+      void queryClient.invalidateQueries(sourceLists)
     },
   })
 }

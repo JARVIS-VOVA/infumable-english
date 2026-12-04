@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query'
-import type { TranslationProvider } from 'src/features/translation/api/translationProviderKeys'
 import api from 'src/lib/axios'
 import type { TranslationSelectionCard } from './translateSourceSelection'
 
@@ -20,7 +19,8 @@ type EstimateResponse = {
 type EstimateOptions = {
   sourceId: number
   viewerId: number
-  provider: TranslationProvider | undefined
+  providerKeyId: number | undefined
+  model: string | undefined
   targetLanguage: string | null | undefined
   cards: TranslationSelectionCard[]
   enabled: boolean
@@ -31,16 +31,16 @@ class TranslationRatesRefreshing extends Error {}
 const RATE_REFRESH_RETRY_DELAYS = [500, 1500, 3250]
 
 export const useTranslationCostEstimate = ({
-  sourceId, viewerId, provider, targetLanguage, cards, enabled,
+  sourceId, viewerId, providerKeyId, model, targetLanguage, cards, enabled,
 }: EstimateOptions) => {
   const language = targetLanguage?.trim().toLowerCase()
-  const canEstimate = enabled && !!provider && !!language && cards.length > 0
+  const canEstimate = enabled && !!providerKeyId && !!model && !!language && cards.length > 0
   const query = useQuery({
-    queryKey: ['translation-cost-estimate', viewerId, sourceId, provider, language, cards],
+    queryKey: ['translation-cost-estimate', viewerId, sourceId, providerKeyId, model, language, cards],
     queryFn: async ({ signal }) => {
       const startedAt = performance.now()
       const { status, data } = await api.get<EstimateResponse>(`/api/v1/sources/${sourceId}/translation_cost_estimate`, {
-        params: { expectedUserId: viewerId, provider, termIds: cards.map(({ id }) => id) },
+        params: { expectedUserId: viewerId, providerKeyId, model, termIds: cards.map(({ id }) => id) },
         signal,
         timeout: 8_000,
       })

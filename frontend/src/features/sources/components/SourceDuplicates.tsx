@@ -5,7 +5,6 @@ import { PaginationControls } from 'src/features/shared/components/PaginationCon
 import { RequestState } from 'src/features/shared/components/RequestState'
 import { Button } from 'src/features/shared/components/ui'
 import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
-import { AutomaticTranslationLabel } from 'src/features/terms/components/AutomaticTranslationLabel'
 import { getApiErrorMessage, getApiErrorStatus } from 'src/lib/apiError'
 import { applyDuplicateAction, sourceDuplicatesKey, useSourceDuplicates, type DuplicateAction, type SourceDuplicateGroup } from '../api/sourceDuplicates'
 
@@ -119,7 +118,6 @@ const DuplicateGroup = ({ group, isOpen, onToggle, disabled, busy, onAction }: {
           <li key={term.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5">
             <div className="min-w-0 flex-[1_1_12rem] [overflow-wrap:anywhere]">
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{translationLabel(term.meaning)}</p>
-              {term.automaticTranslation && <AutomaticTranslationLabel />}
               <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">{term.phrase} · {term.learnt ? 'Learnt' : 'Unlearned'} · #{term.id}</p>
             </div>
             <Button
@@ -152,7 +150,7 @@ const DuplicateGroup = ({ group, isOpen, onToggle, disabled, busy, onAction }: {
       </Button>
       {isOpen && (
         <MergeCardsForm
-          key={group.terms.map((term) => `${term.id}:${term.contentVersion}`).join(',')}
+          key={group.terms.map((term) => `${term.id}`).join(',')}
           id={formId}
           group={group}
           disabled={disabled}

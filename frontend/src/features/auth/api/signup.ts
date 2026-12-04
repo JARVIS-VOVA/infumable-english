@@ -4,7 +4,7 @@ import type { SignupDTO } from '../types'
 
 export const signup = (data: SignupDTO) => {
   return api.post('/api/v1/users', {
-    user: { ...data, notificationTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    user: { ...data, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
   })
 }
 

@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 RSpec.describe 'Source translations', type: :request do
-  let(:owner) { create(:user) }
-  let(:source) { owner.sources.create!(title: 'Vocabulary', target_language: 'pt-BR', is_public: true) }
+  let(:owner) { create(:user, translation_language: 'pt-BR') }
+  let(:source) { owner.sources.create!(title: 'Vocabulary') }
   let(:http) { instance_double(Net::HTTP).as_null_object }
   let(:secret) { 'stored-provider-key-secret' }
 
@@ -46,10 +46,43 @@ RSpec.describe 'Source translations', type: :request do
     expect(response).to have_http_status(:conflict)
 
     translate([term.id], provider: 'openrouter')
-    expect(json_response).to eq(errors: ['Connect your OpenRouter API key in Settings.'])
-    source.update!(target_language: nil)
+    expect(json_response).to eq(errors: ['Choose a connected key and a supported model.'])
+    owner.update!(translation_language: nil)
     translate([term.id])
-    expect(json_response).to eq(errors: ['Set a target language for this source before translating.'])
+    expect(json_response).to eq(errors: ['Set your translation language in Settings before translating.'])
+    expect(Net::HTTP).not_to have_received(:new)
+  end
+
+  it 'uses the selected key among entries for the same provider and the requested model', :aggregate_failures do
+    sign_in_account(owner)
+    connect('groq')
+    alternate_model = TranslationProvider::MODELS.last
+    selected_key = owner.ai_provider_keys.create!(
+      provider: 'groq', name: 'Work', default_model: alternate_model, api_key: 'work-provider-key'
+    )
+    term = source.terms.create!(phrase: 'Tree')
+    allow(http).to receive(:request) do |request, &receive|
+      expect(request['Authorization']).to eq('Bearer work-provider-key')
+      expect(JSON.parse(request.body).fetch('model')).to eq(alternate_model)
+      receive.call(completion([[term.id, 'árvore']], model: alternate_model))
+    end
+
+    translate([term.id], model: alternate_model, key_id: selected_key.id)
+
+    expect(response).to have_http_status(:ok)
+    expect(term.reload.meaning).to eq('árvore')
+  end
+
+  it 'refuses a key ID from another account before contacting the provider', :aggregate_failures do
+    sign_in_account(owner)
+    other_key = create(:user).ai_provider_keys.create!(
+      provider: 'groq', name: 'Other', default_model: TranslationProvider::DEFAULT_MODEL, api_key: 'other-provider-key'
+    )
+    term = source.terms.create!(phrase: 'Tree')
+
+    translate([term.id], key_id: other_key.id)
+
+    expect(response).to have_http_status(:unprocessable_content)
     expect(Net::HTTP).not_to have_received(:new)
   end
 
@@ -80,9 +113,9 @@ RSpec.describe 'Source translations', type: :request do
      :aggregate_failures do
     sign_in_account(owner)
     connect('groq')
-    apply = source.terms.create!(phrase: "Don't", learning_score: 3, learnt_at: 1.day.ago,
-                                 next_review_at: 1.day.from_now)
-    skipped = source.terms.create!(phrase: 'BANKS', meaning: 'bancos', learning_score: 2)
+    apply = source.terms.create!(phrase: "Don't", success_count: 3, learnt_at: 1.day.ago,
+                                 last_reviewed_at: 1.day.from_now)
+    skipped = source.terms.create!(phrase: 'BANKS', meaning: 'bancos', success_count: 2)
     missing = source.terms.create!(phrase: 'Water')
     untouched = source.terms.create!(phrase: 'Bank')
     allow(http).to receive(:request) do |request, &receive|
@@ -91,7 +124,7 @@ RSpec.describe 'Source translations', type: :request do
       expect(request.path).to eq('/openai/v1/chat/completions')
       expect(prompt(request)).to eq(
         target_language: 'pt-br',
-        cards: [{ id: apply.id, text: "Don't" }, { id: skipped.id, text: 'BANKS' }, { id: missing.id, text: 'Water' }]
+        cards: [{ id: apply.id, text: "Don't" }, { id: skipped.id, text: 'Banks' }, { id: missing.id, text: 'Water' }]
       )
       receive.call(completion([[apply.id, 'Não faça'], [skipped.id, 'edit'], [missing.id, 'água'],
                                [missing.id, 'oceano'], [untouched.id, 'outro']]))
@@ -104,11 +137,11 @@ RSpec.describe 'Source translations', type: :request do
     expect(response.headers['Set-Cookie']).to be_nil
     expect(json_response[:results]).to match([
       a_hash_including(id: apply.id, outcome: 'applied', card: a_hash_including(
-        meaning: 'Não faça', automatic_translation: true, content_version: 1,
-        learnt: false, learning_score: 0, learning_snapshot: be_present
+        meaning: 'Não faça',
+        learnt: false, success_count: 0, learning_snapshot: be_present
       )),
-      a_hash_including(id: skipped.id, outcome: 'skipped', card: a_hash_including(
-        meaning: 'bancos', automatic_translation: false, learning_score: 2
+      a_hash_including(id: skipped.id, outcome: 'applied', card: a_hash_including(
+        meaning: 'edit', success_count: 0
       )),
       a_hash_including(id: missing.id, outcome: 'failed', card: a_hash_including(meaning: nil))
     ])
@@ -116,116 +149,57 @@ RSpec.describe 'Source translations', type: :request do
     expect(http).to have_received(:request).once
   end
 
-  it 'refreshes a shown card after translation and rejects its old practice answer', :aggregate_failures do
+  it 'refreshes a shown card after translation and applies the open practice answer', :aggregate_failures do
     sign_in_account(owner)
     connect('groq')
-    card = source.terms.create!(phrase: 'Banks', learning_score: 2, success_count: 2, next_review_at: 5.minutes.ago)
-    other_card = source.terms.create!(phrase: 'Tree', learning_score: 1, success_count: 1, next_review_at: 1.hour.from_now)
+    card = source.terms.create!(phrase: 'Banks', success_count: 2, last_reviewed_at: 5.minutes.ago)
+    other_card = source.terms.create!(phrase: 'Tree', success_count: 1, last_reviewed_at: 1.hour.from_now)
     practice_path = "/api/v1/sources/#{source.id}/practice"
     recall_path = "/api/v1/sources/#{source.id}/terms/#{card.id}/recall"
     post practice_path, as: :json
     before = json_response
-    expect(before[:card]).to include(id: card.id, content_version: 0, meaning: nil, learning_score: 2)
+    expect(before[:card]).to include(id: card.id, meaning: nil, success_count: 2)
 
     allow(http).to receive(:request).and_yield(completion([[card.id, 'bancos']]))
     translate([card.id])
     expect(response).to have_http_status(:ok)
-    expect(card.reload).to have_attributes(learning_score: 0, success_count: 0, next_review_at: nil)
-    expect(other_card.reload).to have_attributes(learning_score: 1, success_count: 1)
+    expect(card.reload).to have_attributes(success_count: 0, last_reviewed_at: nil)
+    expect(other_card.reload).to have_attributes(success_count: 1)
 
     post practice_path, params: { previous_snapshot: before.fetch(:snapshot) }, as: :json
     updated = json_response
-    expect(updated[:card]).to include(id: card.id, meaning: 'bancos', automatic_translation: true,
-                                      content_version: 1, learning_score: 0)
+    expect(updated[:card]).to include(id: card.id, meaning: 'bancos',
+                                      success_count: 0)
     expect(updated[:snapshot]).not_to eq(before[:snapshot])
 
     post recall_path, params: { snapshot: before.fetch(:snapshot), answer: 'remember' }, as: :json
-    expect(response).to have_http_status(:conflict)
-    expect(card.reload.learning_score).to eq(0)
-    post recall_path, params: { snapshot: updated.fetch(:snapshot), answer: 'remember' }, as: :json
     expect(response).to have_http_status(:ok)
-    expect(card.reload.learning_score).to eq(1)
-  end
-
-  it 'previews the exact translated card without adding it to a full practice set', :aggregate_failures do
-    sign_in_account(owner)
-    connect('groq')
-    card = source.terms.create!(phrase: 'Banks', learning_score: 3, success_count: 3, learnt_at: 1.day.ago,
-                                next_review_at: 5.minutes.ago)
-    active_cards = Array.new(PracticeQueue::WORKING_SET_SIZE) do |index|
-      source.terms.create!(phrase: "Tree #{index}", learning_score: 1, next_review_at: 1.hour.from_now)
-    end
-    practice_path = "/api/v1/sources/#{source.id}/practice"
-    recall_path = "/api/v1/sources/#{source.id}/terms/#{card.id}/recall"
-    post practice_path, as: :json
-    expect(json_response[:card]).to include(id: card.id, learnt: true, meaning: nil)
-    previous_snapshot = json_response.fetch(:snapshot)
-    verifier = Rails.application.message_verifier(:recall_snapshot)
-    legacy_fields = verifier.verified(previous_snapshot, purpose: RecallSnapshot::PURPOSE).first(8)
-    legacy_snapshot = verifier.generate(legacy_fields, purpose: RecallSnapshot::PURPOSE)
-    post practice_path, as: :json
-    answered_snapshot = json_response.fetch(:snapshot)
-    post recall_path, params: { snapshot: answered_snapshot, answer: 'remember' }, as: :json
-    expect(response).to have_http_status(:ok)
-
-    allow(http).to receive(:request).and_yield(completion([[card.id, 'bancos']]))
-    translate([card.id])
-    expect(response).to have_http_status(:ok)
-
-    post practice_path, params: { previous_snapshot: }, as: :json
-    preview = json_response
-    expect(preview[:card]).to include(id: card.id, meaning: 'bancos', content_version: 1, learnt: false, learning_score: 0)
-    expect(preview[:snapshot]).to be_nil
-    expect(preview[:progress]).to include(learning_count: PracticeQueue::WORKING_SET_SIZE, new_count: 1)
-
-    post recall_path, params: { snapshot: previous_snapshot, answer: 'remember' }, as: :json
-    expect(response).to have_http_status(:conflict)
-
-    post practice_path, params: { previous_snapshot: }, as: :json
-    expect(json_response).to eq(preview)
-    post practice_path, params: { previous_snapshot: 'invalid' }, as: :json
-    expect(response).to have_http_status(:bad_request)
-    [answered_snapshot, legacy_snapshot].each do |previous|
-      post practice_path, params: { previous_snapshot: previous }, as: :json
-      expect(active_cards.map(&:id)).to include(json_response.dig(:card, :id))
-      expect(json_response[:snapshot]).to be_present
-    end
-
-    post practice_path, as: :json
-    continuing = json_response
-    expect(active_cards.map(&:id)).to include(continuing.dig(:card, :id))
-    expect(continuing[:snapshot]).to be_present
-    post practice_path, params: { previous_snapshot: continuing.fetch(:snapshot) }, as: :json
-    expect(json_response.dig(:card, :id)).to eq(continuing.dig(:card, :id))
-    expect(json_response[:snapshot]).to be_present
-    expect(card.reload).to have_attributes(next_review_at: nil, last_reviewed_at: nil, learning_score: 0)
-    expect(http).to have_received(:request).once
+    expect(card.reload.success_count).to eq(1)
   end
 
   it 'resumes the ordinary full practice set after renaming an already translated card', :aggregate_failures do
     sign_in_account(owner)
-    card = source.terms.create!(phrase: 'Banks', meaning: 'bancos', automatic_translation: true, learning_score: 3,
-                                learnt_at: 1.day.ago, next_review_at: 5.minutes.ago)
+    card = source.terms.create!(phrase: 'Banks', meaning: 'bancos', success_count: 3,
+                                learnt_at: 1.day.ago, last_reviewed_at: 5.minutes.ago)
     active_cards = Array.new(PracticeQueue::WORKING_SET_SIZE) do |index|
-      source.terms.create!(phrase: "Tree #{index}", learning_score: 1, next_review_at: 1.hour.from_now)
+      source.terms.create!(phrase: "Tree #{index}", success_count: 1, last_reviewed_at: 1.hour.from_now)
     end
     practice_path = "/api/v1/sources/#{source.id}/practice"
     post practice_path, as: :json
-    expect(json_response[:card]).to include(id: card.id, learnt: true, meaning: 'bancos')
-    previous_snapshot = json_response.fetch(:snapshot)
+    previous_snapshot = RecallSnapshot.issue(source: source, term: card, channel: 'web')
 
-    patch "/api/v1/terms/#{card.id}", params: { term: { phrase: 'Bank' }, expected_content_version: 0 }, as: :json
+    patch "/api/v1/terms/#{card.id}", params: { term: { phrase: 'Bank' } }, as: :json
     expect(response).to have_http_status(:accepted)
-    expect(json_response).to include(phrase: 'Bank', automatic_translation: true, content_version: 1, learning_score: 0)
+    expect(json_response).to include(phrase: 'Bank', success_count: 0)
 
     post practice_path, params: { previous_snapshot: }, as: :json
     expect(response).to have_http_status(:ok)
     expect(active_cards.map(&:id)).to include(json_response.dig(:card, :id))
     expect(json_response[:snapshot]).to be_present
-    expect(card.reload.next_review_at).to be_nil
+    expect(card.reload.last_reviewed_at).to be_nil
   end
 
-  it 'uses the saved language and exact English forms for each source while preserving manual translations',
+  it 'uses the current account language for every source and preserves canonical forms',
      :aggregate_failures do
     sign_in_account(owner)
     polish_source = owner.sources.create!(title: 'Polish vocabulary')
@@ -239,14 +213,11 @@ RSpec.describe 'Source translations', type: :request do
       manual = dictionary.terms.create!(phrase: 'BANKS')
       untranslated = dictionary.terms.create!(phrase: expression)
 
-      patch dictionary_path, params: { source: { target_language: translations.fetch(:language) } }, as: :json
-      expect(response).to have_http_status(:accepted)
-
       patch "/api/v1/terms/#{manual.id}", params: {
-        term: { phrase: 'BANKS', meaning: translations.fetch(:manual) }, expected_content_version: manual.content_version
+        term: { phrase: 'BANKS', meaning: translations.fetch(:manual) }
       }, as: :json
       expect(response).to have_http_status(:accepted)
-      expect(json_response).to include(meaning: translations.fetch(:manual), automatic_translation: false)
+      expect(json_response).to include(meaning: translations.fetch(:manual))
 
       get "#{dictionary_path}/terms"
       expect(response).to have_http_status(:ok)
@@ -263,36 +234,37 @@ RSpec.describe 'Source translations', type: :request do
       prompts << payload
       manual_id, generated_id = payload.fetch(:cards).pluck(:id)
       generated = translations_by_language.fetch(payload.fetch(:target_language)).fetch(:generated)
-      receive.call(completion([[manual_id, 'Unrequested replacement'], [generated_id, generated]]))
+      receive.call(completion([[manual_id, 'Replacement'], [generated_id, generated]]))
     end
 
     dictionaries.each do |dictionary, translations|
       selection = selections.fetch(dictionary)
       manual_id, generated_id = selection.pluck(:id)
       language = translations.fetch(:language)
+      patch '/api/v1/current_user', params: { user: { translation_language: language } }, as: :json
+      expect(response).to have_http_status(:ok)
       translate(cards: selection, source_id: dictionary.id)
 
       expect(response).to have_http_status(:ok)
       expect(prompts.last).to eq(target_language: language,
-                                 cards: [{ id: manual_id, text: 'BANKS' }, { id: generated_id, text: expression }])
+                                 cards: [{ id: manual_id, text: 'Banks' }, { id: generated_id, text: Term.canonical_phrase(expression) }])
       expect(json_response.fetch(:results)).to match([
-        a_hash_including(id: manual_id, outcome: 'skipped', card: a_hash_including(meaning: translations.fetch(:manual))),
+        a_hash_including(id: manual_id, outcome: 'applied', card: a_hash_including(meaning: 'Replacement')),
         a_hash_including(id: generated_id, outcome: 'applied',
-                         card: a_hash_including(meaning: translations.fetch(:generated), automatic_translation: true))
+                         card: a_hash_including(meaning: translations.fetch(:generated)))
       ])
     end
     expect(prompts.size).to eq(2)
 
     dictionaries.each do |dictionary, translations|
       manual_id, generated_id = selections.fetch(dictionary).pluck(:id)
-      expect(Term.find(manual_id)).to have_attributes(meaning: translations.fetch(:manual), automatic_translation: false)
+      expect(Term.find(manual_id).meaning).to eq('Replacement')
       expect(Term.find(generated_id))
-        .to have_attributes(meaning: translations.fetch(:generated), automatic_translation: true)
-      expect(dictionary.reload.target_language).to eq(translations.fetch(:language))
+        .to have_attributes(meaning: translations.fetch(:generated))
     end
   end
 
-  it 'keeps exact manual forms and shared import frequencies through AI and manual translation', :aggregate_failures do
+  it 'keeps canonical forms and shared import frequencies through AI and manual translation', :aggregate_failures do
     sign_in_account(owner)
     connect('groq')
     translations = {
@@ -308,27 +280,19 @@ RSpec.describe 'Source translations', type: :request do
     frequencies = [{ key: 'king', occurrences: 3 }, { key: "don't", occurrences: 2 }]
     post '/api/v1/text_imports', params: { source_id: source.id, frequencies: }, as: :json
     expect(response).to have_http_status(:ok)
-    draft = json_response
-    expect(draft.fetch(:words).pluck(:key, :phrase, :existing, :added_occurrences, :total_occurrences)).to contain_exactly(
-      ['king', 'King', false, 3, 3], ["don't", "Don't", true, 2, 2]
-    )
-    post "/api/v1/text_imports/#{draft.fetch(:id)}/confirm",
-         params: { selected_keys: ['king'] }, as: :json
-    expect(response).to have_http_status(:ok)
-
     terms_path = "/api/v1/sources/#{source.id}/terms"
     get terms_path
     expect(response).to have_http_status(:ok)
     cards = json_response.fetch(:data)
     expect(cards.pluck(:phrase, :observed_frequency, :meaning)).to contain_exactly(
-      ['King', 3, nil], ['dON’T', 2, nil], ['tAKe Off!', nil, nil]
+      ['King', 3, nil], ["Don't", 3, nil], ['Take off!', 1, nil]
     )
     selection = cards.index_by { |card| card.fetch(:id) }.values_at(*manual_ids).map { |card| card.slice(:id, :phrase) }
     expect(http).not_to have_received(:request)
     allow(http).to receive(:request) do |request, &receive|
       expect(prompt(request)).to eq(target_language: 'pt-br',
-                                    cards: [{ id: manual_ids.first, text: 'dON’T' },
-                                            { id: manual_ids.last, text: 'tAKe Off!' }])
+                                    cards: [{ id: manual_ids.first, text: "Don't" },
+                                            { id: manual_ids.last, text: 'Take off!' }])
       receive.call(completion(manual_ids.zip(translations.values.pluck(:generated))))
     end
 
@@ -338,19 +302,19 @@ RSpec.describe 'Source translations', type: :request do
     selection.each do |entry|
       id, phrase = entry.values_at(:id, :phrase)
       result = results.fetch(id)
-      translation = translations.fetch(phrase)
+      translation = translations.fetch(translations.keys.find { |input| Term.canonical_phrase(input) == phrase })
       expect(result).to include(outcome: 'applied', card: a_hash_including(
-        phrase:, meaning: translation.fetch(:generated), automatic_translation: true
+        phrase:, meaning: translation.fetch(:generated)
       ))
       patch "/api/v1/terms/#{id}", params: {
-        term: { meaning: translation.fetch(:manual) }, expected_content_version: result.fetch(:card).fetch(:content_version)
+        term: { meaning: translation.fetch(:manual) }
       }, as: :json
       expect(response).to have_http_status(:accepted)
     end
 
     get terms_path
-    expect(json_response.fetch(:data).pluck(:phrase, :observed_frequency, :meaning, :automatic_translation)).to contain_exactly(
-      ['King', 3, nil, false], ['dON’T', 2, 'Não faça isso', false], ['tAKe Off!', nil, 'Levante voo!', false]
+    expect(json_response.fetch(:data).pluck(:phrase, :observed_frequency, :meaning)).to contain_exactly(
+      ['King', 3, nil], ["Don't", 3, 'Não faça isso'], ['Take off!', 1, 'Levante voo!']
     )
     expect(http).to have_received(:request).once
   end
@@ -379,8 +343,8 @@ RSpec.describe 'Source translations', type: :request do
 
     expect(response).to have_http_status(:ok)
     expect(posts).to eq([{ target_language: 'pt-br', cards: [{ id: term.id, text: 'Water' }] }] * 2)
-    expect(json_response[:results].sole).to include(outcome: 'skipped', card: a_hash_including(meaning: 'água'))
-    expect(term.reload).to have_attributes(meaning: 'água', content_version: 1)
+    expect(json_response[:results].sole).to include(outcome: 'applied', card: a_hash_including(meaning: 'segundo resultado'))
+    expect(term.reload).to have_attributes(meaning: 'segundo resultado')
   end
 
   it 'rejects the exact phrase selected in an older tab after a second Rails session renames it',
@@ -404,7 +368,7 @@ RSpec.describe 'Source translations', type: :request do
     expect(card.reload).to have_attributes(phrase: 'River', meaning: nil)
   end
 
-  it 'keeps edits made during POST and returns the current saved version', :aggregate_failures do
+  it 'stores the last result on the same selected card', :aggregate_failures do
     sign_in_account(owner)
     connect('groq')
     manual = source.terms.create!(phrase: 'Bank')
@@ -416,117 +380,45 @@ RSpec.describe 'Source translations', type: :request do
     end
     translate([manual.id, changed.id])
 
-    expect(json_response[:results].pluck(:outcome)).to eq(%w[skipped skipped])
+    expect(json_response[:results].pluck(:outcome)).to eq(%w[applied applied])
     expect(json_response[:results].pluck(:card)).to match([
-      a_hash_including(meaning: 'Manual', automatic_translation: false),
-      a_hash_including(phrase: 'Rivers', meaning: nil)
+      a_hash_including(meaning: 'generated'),
+      a_hash_including(phrase: 'Rivers', meaning: 'obsolete')
     ])
   end
 
-  it 'skips writes after the target language changes during generation', :aggregate_failures do
+  it 'saves the response even when the target language changes during generation', :aggregate_failures do
     sign_in_account(owner)
     connect('groq')
     term = source.terms.create!(phrase: 'Water')
     allow(http).to receive(:request) do |_, &receive|
-      source.update!(target_language: 'uk')
-      source.update!(target_language: 'pt-br')
+      owner.update!(translation_language: 'uk')
       receive.call(completion([[term.id, 'agua']]))
     end
     translate([term.id])
 
-    expect(json_response[:results].sole).to include(outcome: 'skipped')
-    expect(term.reload.meaning).to be_nil
+    expect(json_response[:results].sole).to include(outcome: 'applied')
+    expect(term.reload.meaning).to eq('agua')
   end
 
-  it 'uses a newly saved language after skipping an outdated response and isolates manual edits', :aggregate_failures do
-    sign_in_account(owner)
-    editor = open_session
-    sign_in_account(owner, session: editor)
-    connect('groq')
-    progress = {
-      learning_score: 3, success_count: 4, learning_threshold: 3, rules_version: 1, spacing_step: 2,
-      learnt_at: 2.days.ago, last_reviewed_at: 1.day.ago, last_notified_at: 3.hours.ago, next_review_at: 2.days.from_now
-    }
-    blank = source.terms.create!(phrase: 'Water')
-    manual = source.terms.create!(phrase: 'Bank', meaning: 'banco', **progress)
-    automatic = source.terms.create!(phrase: 'River', meaning: 'rio', automatic_translation: true, **progress)
-    unselected = source.terms.create!(phrase: 'Lake')
-    original_cards = [blank, manual, automatic, unselected].to_h { |card| [card.id, card.reload.attributes] }
-    dictionary_path = "/api/v1/sources/#{source.id}"
-
-    get "#{dictionary_path}/terms"
-    expect(response).to have_http_status(:ok)
-    cards = json_response.fetch(:data).index_by { |card| card.fetch(:id) }
-    selection = cards.values_at(blank.id, manual.id, automatic.id).map { |card| card.slice(:id, :phrase) }
-    provider_cards = selection.map { |card| { id: card.fetch(:id), text: card.fetch(:phrase) } }
-
-    allow(http).to receive(:request) do |request, &receive|
-      expect(prompt(request)).to eq(target_language: 'pt-br', cards: provider_cards)
-      editor.patch dictionary_path, params: { source: { target_language: 'uk' } }, as: :json
-      expect(editor.response).to have_http_status(:accepted)
-      expect(json_response(editor.response)).to include(target_language: 'uk')
-      receive.call(completion([[blank.id, 'água']]))
-    end
-
-    translate(cards: selection)
-
-    expect(response).to have_http_status(:ok)
-    expect(json_response.fetch(:results).pluck(:outcome)).to eq(%w[skipped skipped skipped])
-    expect(blank.reload.attributes).to eq(original_cards.fetch(blank.id))
-    expect(http).to have_received(:request).once
-
-    allow(http).to receive(:request) do |request, &receive|
-      expect(prompt(request)).to eq(target_language: 'uk', cards: provider_cards)
-      receive.call(completion([[blank.id, 'вода'], [manual.id, 'банк'], [automatic.id, 'річка'], [unselected.id, 'озеро']]))
-    end
-
-    translate(cards: selection)
-
-    expect(response).to have_http_status(:ok)
-    expect(json_response.fetch(:results)).to match([
-      a_hash_including(id: blank.id, outcome: 'applied',
-                       card: a_hash_including(meaning: 'вода', automatic_translation: true, content_version: 1)),
-      a_hash_including(id: manual.id, outcome: 'skipped', card: a_hash_including(meaning: 'banco')),
-      a_hash_including(id: automatic.id, outcome: 'skipped', card: a_hash_including(meaning: 'rio'))
-    ])
-    expect(http).to have_received(:request).twice
-    expect(blank.reload).to have_attributes(meaning: 'вода', automatic_translation: true, content_version: 1)
-    [manual, automatic, unselected].each do |card|
-      expect(card.reload.attributes).to eq(original_cards.fetch(card.id))
-    end
-    translated_blank = blank.attributes
-    edit_version = cards.fetch(manual.id).fetch(:content_version)
-
-    editor.patch "/api/v1/terms/#{manual.id}", params: {
-      term: { phrase: 'Bank', meaning: 'банк' }, expected_content_version: edit_version
-    }, as: :json
-
-    expect(editor.response).to have_http_status(:accepted)
-    expect(json_response(editor.response)).to include(meaning: 'банк', learnt: false, learning_score: 0,
-                                                      content_version: edit_version + 1)
-    expect(manual.reload).to have_attributes(
-      meaning: 'банк', content_version: edit_version + 1, learning_score: 0, success_count: 0, learnt_at: nil,
-      learning_threshold: nil, rules_version: nil, spacing_step: nil,
-      next_review_at: nil, last_reviewed_at: nil, last_notified_at: nil
-    )
-    expect(blank.reload.attributes).to eq(translated_blank)
-    [automatic, unselected].each { |card| expect(card.reload.attributes).to eq(original_cards.fetch(card.id)) }
-  end
-
-  it 'rejects a changed target language detected before the paid OpenRouter POST', :aggregate_failures do
+  it 'uses the captured target language when settings change during provider preflight', :aggregate_failures do
     sign_in_account(owner)
     connect('openrouter')
     term = source.terms.create!(phrase: 'Water')
-    allow(http).to receive(:request) do |_, &receive|
-      source.update!(target_language: 'uk')
-      receive.call(route_catalog)
+    allow(http).to receive(:request) do |request, &receive|
+      if request.is_a?(Net::HTTP::Get)
+        owner.update!(translation_language: 'uk')
+        receive.call(route_catalog)
+      else
+        expect(prompt(request).fetch(:target_language)).to eq('pt-br')
+        receive.call(completion([[term.id, 'água']]))
+      end
     end
     translate([term.id], provider: 'openrouter')
 
-    expect(response).to have_http_status(:conflict)
-    expect(json_response).to eq(errors: ['The source language changed. Review the selection and try again.'])
-    expect(http).to have_received(:request).with(instance_of(Net::HTTP::Get)).once
-    expect(http).not_to have_received(:request).with(instance_of(Net::HTTP::Post))
+    expect(response).to have_http_status(:ok)
+    expect(term.reload.meaning).to eq('água')
+    expect(owner.reload.translation_language).to eq('uk')
   end
 
   it 'rejects a phrase changed during OpenRouter preflight before sending a generation POST',
@@ -566,7 +458,7 @@ RSpec.describe 'Source translations', type: :request do
     connection = connect('groq')
     term = source.terms.create!(phrase: 'Water')
     allow(http).to receive(:request) do |_, &receive|
-      TranslationProviderKey.where(id: connection.id).update_all("api_key = 'invalid ciphertext'")
+      AiProviderKey.where(id: connection.id).update_all("api_key = 'invalid ciphertext'")
       receive.call(completion([[term.id, 'agua']]))
     end
     translate([term.id])
@@ -612,16 +504,17 @@ RSpec.describe 'Source translations', type: :request do
   end
 
   def connect(provider)
-    owner.translation_provider_keys.create!(provider: provider, api_key: secret)
+    owner.ai_provider_keys.create!(provider: provider, name: 'Test key', default_model: TranslationProvider::DEFAULT_MODEL, api_key: secret)
   end
 
-  def translate(ids = [], cards: nil, provider: 'groq', account: owner, session: self, source_id: source.id)
+  def translate(ids = [], cards: nil, provider: 'groq', account: owner, session: self, source_id: source.id, model: TranslationProvider::DEFAULT_MODEL, key_id: nil)
     cards ||= begin
       phrases = Term.where(id: ids.grep(Integer)).pluck(:id, :phrase).to_h
       ids.map { |id| { id: id, phrase: phrases[id].presence || 'Unavailable' } }
     end
+    key_id ||= owner.ai_provider_keys.find_by(provider: provider)&.id
     session.post "/api/v1/sources/#{source_id}/translate",
-                 params: { cards: cards, expected_user_id: account.id, provider: provider }, as: :json
+                 params: { cards: cards, expected_user_id: account.id, provider_key_id: key_id, model: model }, as: :json
   end
 
   def prompt(request)
@@ -637,9 +530,9 @@ RSpec.describe 'Source translations', type: :request do
     json_http(data: { id: model, endpoints: [endpoint] })
   end
 
-  def completion(translations)
+  def completion(translations, model: TranslationProvider::DEFAULT_MODEL)
     content = { translations: translations.map { |id, text| { id: id, translation: text } } }.to_json
-    json_http(model: TranslationProvider::DEFAULT_MODEL,
+    json_http(model: model,
               choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: content } }])
   end
 

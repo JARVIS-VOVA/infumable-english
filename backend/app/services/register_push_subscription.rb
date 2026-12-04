@@ -14,11 +14,7 @@ class RegisterPushSubscription
 
         # Keep the previous account's history private when this browser changes hands.
         subscription.push_notification_deliveries.update_all(push_subscription_id: nil)
-        subscription.assign_attributes(
-          device_name: nil, failure_count: 0, last_delivery_status: nil,
-          last_delivery_error: nil, last_delivery_at: nil,
-          last_successful_delivery_at: nil, last_failed_delivery_at: nil
-        )
+        subscription.device_name = nil
       end
 
       subscription.assign_attributes(

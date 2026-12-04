@@ -2,9 +2,11 @@
 
 class Api::V1::PushSubscriptionsController < ApplicationController
   def index
-    subscriptions = current_user.push_subscriptions.order(updated_at: :desc)
+    data = recent_subscriptions(current_user.push_subscriptions).map do |subscription, delivery|
+      subscription_payload(subscription, delivery)
+    end
 
-    render json: { data: subscriptions.map { |subscription| subscription_payload(subscription) } }, status: :ok
+    render json: { data: data }, status: :ok
   end
 
   def vapid_public_key
@@ -82,10 +84,30 @@ class Api::V1::PushSubscriptionsController < ApplicationController
     endpoint = params[:endpoint].presence || params.dig(:subscription, :endpoint).presence
     return current_user.push_subscriptions.enabled.find_by(endpoint: endpoint) if endpoint.present?
 
-    current_user.push_subscriptions.enabled.order(updated_at: :desc).first
+    recent_subscriptions(current_user.push_subscriptions.enabled).first&.first
   end
 
-  def subscription_payload(subscription)
+  def recent_subscriptions(scope)
+    subscriptions = scope.to_a
+    deliveries = latest_deliveries(subscriptions.map(&:id))
+    subscriptions.map { |subscription| [subscription, deliveries[subscription.id]] }
+                 .sort_by { |subscription, delivery| [last_activity_at(subscription, delivery), subscription.id] }
+                 .reverse
+  end
+
+  def last_activity_at(subscription, delivery)
+    [subscription.updated_at, delivery&.sent_at].compact.max
+  end
+
+  def latest_deliveries(subscription_ids)
+    return {} if subscription_ids.empty?
+
+    current_user.push_notification_deliveries.where(push_subscription_id: subscription_ids)
+                .select('DISTINCT ON (push_subscription_id) push_subscription_id, status, metadata, sent_at')
+                .order(:push_subscription_id, sent_at: :desc, id: :desc).index_by(&:push_subscription_id)
+  end
+
+  def subscription_payload(subscription, delivery = latest_deliveries([subscription.id])[subscription.id])
     {
       id: subscription.id,
       endpoint: subscription.endpoint,
@@ -93,15 +115,12 @@ class Api::V1::PushSubscriptionsController < ApplicationController
       device_name: subscription.device_name,
       browser_name: subscription.browser_name,
       platform_name: subscription.platform_name,
-      last_delivery_status: subscription.last_delivery_status,
-      last_delivery_error: subscription.last_delivery_error,
-      last_delivery_at: subscription.last_delivery_at,
-      last_successful_delivery_at: subscription.last_successful_delivery_at,
-      last_failed_delivery_at: subscription.last_failed_delivery_at,
-      failure_count: subscription.failure_count,
+      last_delivery_status: delivery&.status,
+      last_delivery_error: delivery&.metadata&.fetch('error_message', nil),
+      last_delivery_at: delivery&.sent_at,
       last_seen_at: subscription.last_seen_at,
       created_at: subscription.created_at,
-      updated_at: subscription.updated_at
+      updated_at: last_activity_at(subscription, delivery)
     }
   end
 

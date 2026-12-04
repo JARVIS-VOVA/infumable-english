@@ -3,11 +3,12 @@ export type AuthUser = {
   email: string;
   username: string;
   notificationsEnabled: boolean;
-  notificationsPaused: boolean;
-  notificationIntervalHours: number;
+  notificationIntervalMinutes: number;
   notificationAllowedStartHour: number;
   notificationAllowedEndHour: number;
-  notificationTimeZone: string;
+  timeZone: string;
+  learningThreshold?: number;
+  translationLanguage?: string | null;
 };
 
 export type Session = {

@@ -13,7 +13,7 @@ Rails.application.routes.draw do
       resources :users, only: %w[index create show]
       resource :current_user, only: %w[show update]
       resource :sessions, only: %w[create show destroy]
-      resources :translation_provider_keys, only: %w[index update destroy], param: :provider
+      resources :ai_provider_keys, only: %w[index create update destroy]
       resources :push_subscriptions, only: %w[index create update destroy] do
         collection do
           get :vapid_public_key
@@ -21,14 +21,14 @@ Rails.application.routes.draw do
         end
       end
       resources :push_notification_deliveries, only: %w[index]
+      post 'push_reviews/answered', to: 'push_reviews#answered'
+      post 'push_reviews/dismissed', to: 'push_reviews#dismissed'
       post 'push_reviews/:presentation_id/answer', to: 'push_reviews#create'
       delete :push_subscriptions, to: 'push_subscriptions#destroy'
       resources :terms, only: %w[index create show update destroy] do
         get :practice, on: :collection
       end
-      resources :text_imports, only: %w[create destroy] do
-        post :confirm, on: :member
-      end
+      resources :text_imports, only: :create
       resources :sources, only: %w[index create show update destroy] do
         collection do
           get :public, action: :public_index

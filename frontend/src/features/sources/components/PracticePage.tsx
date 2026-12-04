@@ -21,22 +21,18 @@ type SessionSummary = {
   answered: number
   learnt: number
   paused: boolean
-  epoch?: number
   remaining?: number
   confirmedAnswer?: { snapshot: string; learnt: boolean }
 }
 const unconfirmedAnswerError = 'Could not confirm your answer was saved.'
 const returnedToLearningFeedback = 'Returned to learning after this answer. Reach the threshold to mark it learnt again.'
 
-const hasNewTranslation = (card: PracticePresentation['card'] | undefined, versions: Map<number, number>) =>
-  card && (versions.get(card.id) ?? -1) > card.contentVersion
-
 const formatAnswerFeedback = ({ card, newlyLearnt, returnedToLearning }: RecallResult, answer: PracticeAnswer) => {
   const phrase = card.phrase || 'This card'
   const translation = answer === 'forgot' && card.phrase && card.meaning ? ` — ${card.meaning}` : ''
   const status = returnedToLearning ? `${returnedToLearningFeedback} `
     : newlyLearnt ? 'Reached the learnt threshold. ' : ''
-  return `${phrase}${translation}. ${status}Score after this answer: ${card.learningScore} / ${card.learningThreshold}.`
+  return `${phrase}${translation}. ${status}Score after this answer: ${card.successCount} / ${card.learningThreshold}.`
 }
 
 const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: number }) => {
@@ -64,7 +60,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
   const resumeSnapshot = React.useRef<string | undefined>(undefined)
   const lastRead = React.useRef<PracticePresentation | undefined>(undefined)
   const conflictedRead = React.useRef<PracticePresentation | undefined>(undefined)
-  const translatedVersions = React.useRef(new Map<number, number>())
+  const translatedCards = React.useRef(new Set<number>())
   const cardHeading = React.useRef<HTMLHeadingElement>(null)
   const currentSummary = React.useRef(summary)
   const confirmedFeedback = React.useRef<{ details?: string; returnedToLearning?: boolean }>(undefined)
@@ -108,22 +104,20 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
       // NOTE: Keep the prior signed resume context for a read-only card without an answer snapshot.
       const nextResumeSnapshot = next.snapshot ?? (next.card ? previousSnapshot : undefined)
       rememberSnapshot(nextResumeSnapshot)
-      const translatedDuringRead = hasNewTranslation(next.card, translatedVersions.current)
-      translatedVersions.current.clear()
+      const translatedDuringRead = next.card && translatedCards.current.has(next.card.id)
+      translatedCards.current.clear()
       if (nextResumeSnapshot && translatedDuringRead) {
         await readCard(nextResumeSnapshot, preserveDraft)
         return
       }
 
       setUnconfirmedAnswer((answer) => answer?.inFlight || answer?.snapshot === next.snapshot ? answer : undefined)
-      const sameCycle = currentSummary.current.epoch === next.learningEpoch
       const currentAnswer = next.answeredSnapshotCurrent ? confirmedAnswer : undefined
       updateSummary({
-        answered: (sameCycle ? currentSummary.current.answered : 0) + Number(Boolean(currentAnswer)),
-        learnt: (sameCycle ? currentSummary.current.learnt : 0) + Number(Boolean(currentAnswer?.learnt && next.answeredCardLearnt)),
+        answered: currentSummary.current.answered + Number(Boolean(currentAnswer)),
+        learnt: currentSummary.current.learnt + Number(Boolean(currentAnswer?.learnt && next.answeredCardLearnt)),
         paused: false,
         remaining: next.progress.unlearntCount,
-        epoch: next.learningEpoch,
       })
       if (confirmedAnswer) {
         const answerFeedback = confirmedFeedback.current
@@ -132,11 +126,9 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
         const currentMessage = cardRelearnt ? 'Answer saved.' : answerFeedback?.details || conciseMessage
         setFeedback(currentAnswer ? currentMessage : 'Previous answer confirmed. Showing current progress.')
         confirmedFeedback.current = undefined
-      } else if (!sameCycle) {
-        setFeedback('')
       }
       const previousCard = lastRead.current?.card
-      const sameCard = sameCycle && previousCard?.id === next.card?.id && previousCard?.contentVersion === next.card?.contentVersion
+      const sameCard = previousCard?.id === next.card?.id && previousCard?.meaning === next.card?.meaning
       lastRead.current = next
       setPresentation(next)
       setConnectionChecked(true)
@@ -148,7 +140,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     } catch (requestError) {
       if (presentationRequest.current !== request || !navigator.onLine) return
 
-      translatedVersions.current.clear()
+      translatedCards.current.clear()
       if (confirmedAnswer) setFeedback('Answer saved.')
       const accessError = isApiAccessError(requestError)
       if (accessError || (previousSnapshot && getApiErrorStatus(requestError) === 400)) {
@@ -174,8 +166,8 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
 
     const shown = lastRead.current ?? conflictedRead.current
     const previousSnapshot = shown?.snapshot ?? getResumeSnapshot()
-    if (previousSnapshot && hasNewTranslation(shown?.card, translatedVersions.current)) {
-      translatedVersions.current.clear()
+    if (previousSnapshot && shown?.card && translatedCards.current.has(shown.card.id)) {
+      translatedCards.current.clear()
       void loadCard(previousSnapshot, true)
     }
   }, [getResumeSnapshot, loadCard])
@@ -200,7 +192,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     const disconnect = () => {
       disconnectCount.current += 1
       cancelRead()
-      translatedVersions.current.clear()
+      translatedCards.current.clear()
       setOnline(false)
       setConnectionChecked(false)
       setIsReading(false)
@@ -217,18 +209,13 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
 
     let active = true
     const unsubscribe = subscribeToTranslationUpdates((update) => {
-      if (update?.viewerId !== viewerId || update.sourceId !== sourceId || !Array.isArray(update.cards)
+      if (update?.viewerId !== viewerId || update.sourceId !== sourceId || !Array.isArray(update.cardIds)
         || currentSummary.current.paused || !navigator.onLine) return
 
       const shown = (lastRead.current ?? conflictedRead.current)?.card
-      const versions = translatedVersions.current
-      for (const change of update.cards) {
-        if (!change || !Number.isSafeInteger(change.id) || !Number.isSafeInteger(change.contentVersion)) continue
-        const { id, contentVersion } = change
-        if (!presentationRequest.current && (shown?.id !== id || shown.contentVersion >= contentVersion)) continue
-        if (contentVersion > (versions.get(id) ?? -1)) {
-          versions.set(id, contentVersion)
-        }
+      for (const id of update.cardIds) {
+        if (!Number.isSafeInteger(id) || (!presentationRequest.current && shown?.id !== id)) continue
+        translatedCards.current.add(id)
       }
       refreshTranslatedCard()
     })
@@ -332,7 +319,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     void run(async () => {
       setError('')
       try {
-        await updateTerm({ id: card.id, term: { meaning }, expectedContentVersion: card.contentVersion })
+        await updateTerm({ id: card.id, term: { meaning } })
         void invalidateVocabulary(client)
         if (!mounted.current) return
 

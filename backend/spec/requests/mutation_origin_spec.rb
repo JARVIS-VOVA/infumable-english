@@ -67,7 +67,7 @@ RSpec.describe 'API mutation origin checks', type: :request do
     end
 
     it 'allows a credentialed bodyless POST from the configured frontend' do
-      public_source = Source.create!(user: create(:user), title: 'Public source', is_public: true)
+      public_source = Source.create!(user: create(:user), title: 'Public source')
 
       post "/api/v1/sources/#{public_source.id}/clone",
            headers: { 'Origin' => frontend_origin, 'Sec-Fetch-Site' => 'cross-site' }

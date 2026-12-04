@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 RSpec.describe TranslationBatch do
-  let(:source) { create(:user).sources.create!(title: 'Dictionary', target_language: 'uk') }
+  let(:owner) { create(:user, translation_language: 'uk') }
+  let(:source) { owner.sources.create!(title: 'Dictionary') }
 
   def batch_for(*terms)
     snapshot = described_class.capture(source: source, term_ids: terms.map(&:id))
@@ -25,31 +26,30 @@ RSpec.describe TranslationBatch do
     expect(result).to eq(bank.id => :applied, legacy.id => :applied)
     expect([bank, legacy, translated, unselected, other].map { |term| term.reload.meaning })
       .to eq(['банк', 'не роби', 'берег', nil, nil])
-    expect([bank, legacy, translated, unselected, other].map(&:automatic_translation?)).to eq([true, true, false, false, false])
   end
 
-  it 'rechecks exact spelling, translation and semantic content version before sending' do
-    case_edit = source.terms.create!(phrase: 'Polish')
-    phrase_edit = source.terms.create!(phrase: 'Bank')
+  it 'rechecks actual changes to the phrase and eligibility before sending' do
+    same_word = source.terms.create!(phrase: 'Polish')
+    renamed = source.terms.create!(phrase: 'Bank')
     translated = source.terms.create!(phrase: 'Stone')
-    batch = batch_for(case_edit, phrase_edit, translated)
-    case_edit.update_card({ phrase: 'polish' })
-    phrase_edit.update_card({ phrase: 'Shore' })
-    phrase_edit.update_card({ phrase: 'Bank' })
-    translated.update_card({ meaning: 'камінь' })
+    batch = batch_for(same_word, renamed, translated)
+    same_word.update_card(phrase: 'polish')
+    renamed.update_card(phrase: 'Shore')
+    translated.update_card(meaning: 'камінь')
 
-    result = batch.call { raise 'Provider must not receive stale cards' }
+    result = batch.call do |_language, phrases|
+      expect(phrases).to eq(same_word.id => 'Polish')
+      { same_word.id => 'польський' }
+    end
 
-    expect(case_edit.reload.content_version).to eq(0)
-    expect(result).to eq(case_edit.id => :skipped, phrase_edit.id => :skipped, translated.id => :skipped)
+    expect(result).to eq(same_word.id => :applied, renamed.id => :skipped, translated.id => :skipped)
   end
 
-  it 'keeps concurrent edits and resets progress only on the card receiving a translation', :aggregate_failures do
+  it 'applies the latest translation writes but skips a replaced record', :aggregate_failures do
     manual = source.terms.create!(phrase: 'Bank')
     edited = source.terms.create!(phrase: 'Shore')
     deleted = source.terms.create!(phrase: 'Water')
-    ready = source.terms.create!(phrase: 'Stone', learnt_at: 1.day.ago, learning_score: 3,
-                                 success_count: 4, next_review_at: 1.day.from_now)
+    ready = source.terms.create!(phrase: 'Stone', learnt_at: 1.day.ago, success_count: 4, last_reviewed_at: 1.day.from_now)
 
     result = batch_for(manual, edited, deleted, ready).call do
       expect(Source.current_transaction).not_to be_open
@@ -62,73 +62,49 @@ RSpec.describe TranslationBatch do
       { manual.id => 'банк', edited.id => 'берег', deleted.id => 'вода', ready.id => 'камінь' }
     end
 
-    expect(result).to eq(manual.id => :skipped, edited.id => :skipped, deleted.id => :skipped, ready.id => :applied)
+    expect(result).to eq(manual.id => :applied, edited.id => :applied, deleted.id => :skipped, ready.id => :applied)
     expect([manual.reload.meaning, edited.reload.meaning, source.terms.find(deleted.id).meaning])
-      .to eq(['установа', nil, nil])
-    expect(manual).not_to be_automatic_translation
-    expect(ready.reload).to have_attributes(meaning: 'камінь', automatic_translation: true, content_version: 1, learnt_at: nil,
-                                            learning_score: 0, success_count: 0, next_review_at: nil)
+      .to eq(['банк', 'берег', nil])
+    expect(ready.reload).to have_attributes(meaning: 'камінь', learnt_at: nil,
+                                            success_count: 0, last_reviewed_at: nil)
   end
 
-  it 'skips the old batch before sending and uses the new language for a fresh selection' do
-    term = source.terms.create!(phrase: 'Bank')
-    batch = batch_for(term)
-    source.with_learning_lock { source.update!(target_language: ' PL ') }
+  it 'uses the language captured for the batch and the new language for a fresh selection' do
+    old_term = source.terms.create!(phrase: 'Bank')
+    new_term = source.terms.create!(phrase: 'River')
+    old_batch = batch_for(old_term)
+    owner.update!(translation_language: ' PL ')
 
-    expect(batch.call { raise 'Provider must not receive a batch for the old language' }).to eq(term.id => :skipped)
-    result = batch_for(term).call do |language, _phrases|
-      expect(language).to eq('pl')
-      { term.id => 'bank' }
-    end
-    expect(result).to eq(term.id => :applied)
+    expect(old_batch.call { |language, _| { old_term.id => language } }).to eq(old_term.id => :applied)
+    expect(batch_for(new_term).call { |language, _| { new_term.id => language } }).to eq(new_term.id => :applied)
+    expect([old_term.reload.meaning, new_term.reload.meaning]).to eq(%w[uk pl])
   end
 
-  it 'discards an in-flight result if the language changed and then changed back' do
+  it 'saves the in-flight result after a language change' do
     term = source.terms.create!(phrase: 'Bank')
 
     result = batch_for(term).call do
-      source.with_learning_lock { source.update!(target_language: 'pl') }
-      source.with_learning_lock { source.update!(target_language: 'uk') }
+      source.with_learning_lock { owner.update!(translation_language: 'pl') }
       { term.id => 'банк' }
     end
 
-    expect(source.reload).to have_attributes(target_language: 'uk', target_language_revision: 2)
-    expect(result).to eq(term.id => :skipped)
-    expect(term.reload.meaning).to be_nil
+    expect(owner.reload.translation_language).to eq('pl')
+    expect(result).to eq(term.id => :applied)
+    expect(term.reload.meaning).to eq('банк')
   end
 
   it 'accepts the result through unrelated settings changes and a normalized language no-op' do
     term = source.terms.create!(phrase: 'Bank')
 
     result = batch_for(term).call do
-      source.with_learning_lock { source.update!(title: 'New title', push_enabled: true, target_language: ' UK ') }
+      source.update!(title: 'New title')
+      owner.update!(translation_language: ' UK ')
       { term.id => 'банк' }
     end
 
-    expect(source.reload).to have_attributes(target_language_revision: 0, settings_revision: 1)
+    expect(source.reload.title).to eq('New title')
+    expect(owner.reload.translation_language).to eq('uk')
     expect(result).to eq(term.id => :applied)
-  end
-
-  [nil, 'ca-ES-valencia'].each do |language|
-    it "skips the provider when the stored language is #{language.inspect}" do
-      source.update_columns(target_language: language)
-      term = source.terms.create!(phrase: 'Bank')
-
-      expect(batch_for(term).call { raise 'Provider requires a valid target language' }).to eq(term.id => :skipped)
-    end
-  end
-
-  it 'uses the normalized equivalent of a supported legacy language code' do
-    source.update_columns(target_language: 'pt-BR')
-    term = source.terms.create!(phrase: 'Bank')
-
-    result = batch_for(term).call do |language, _phrases|
-      expect(language).to eq('pt-br')
-      { term.id => 'banco' }
-    end
-
-    expect(result).to eq(term.id => :applied)
-    expect(source.reload.target_language).to eq('pt-BR')
   end
 
   it 'applies valid partial results and leaves duplicate, missing and malformed meanings blank' do
@@ -150,7 +126,6 @@ RSpec.describe TranslationBatch do
                          blank.id => :failed, valid.id => :applied)
     expect([duplicate, missing, malformed, bad_encoding, blank, valid].map { |term| term.reload.meaning })
       .to eq([nil, nil, nil, nil, nil, 'вода'])
-    expect(source.terms.where(automatic_translation: true).pluck(:id)).to eq([valid.id])
   end
 
   it 'skips an in-flight result if the source is deleted' do
@@ -172,10 +147,10 @@ RSpec.describe TranslationBatch do
     allow(translations).to receive(:fetch).with(second.id, nil).and_raise(ActiveRecord::RecordNotFound)
 
     expect { batch_for(first, second).call { translations } }.to raise_error(ActiveRecord::RecordNotFound)
-    expect(first.reload).to have_attributes(meaning: nil, automatic_translation: false, content_version: 0)
+    expect(first.reload).to have_attributes(meaning: nil)
   end
 
-  it 'applies one result for overlapping requests and skips completed cards on retry', :aggregate_failures do
+  it 'keeps the last applied result from overlapping requests', :aggregate_failures do
     term = source.terms.create!(phrase: 'Bank')
     first = batch_for(term)
     second = batch_for(term)
@@ -185,9 +160,9 @@ RSpec.describe TranslationBatch do
       { term.id => 'банк' }
     end
 
-    expect(result).to eq(term.id => :skipped)
+    expect(result).to eq(term.id => :applied)
     expect(first.call { raise 'Provider must not receive a completed card' }).to eq(term.id => :skipped)
-    expect(term.reload).to have_attributes(meaning: 'установа', content_version: 1)
+    expect(term.reload).to have_attributes(meaning: 'банк')
   end
 
   it 'does not send a batch from inside a learning transaction' do

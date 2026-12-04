@@ -3,11 +3,9 @@ import { isTermRead } from 'src/features/terms/api/getTerms'
 import api from 'src/lib/axios'
 import { ApiMessageError, getApiErrorMessage, getApiErrorStatus, isApiAccessError } from 'src/lib/apiError'
 import { isOnline } from 'src/lib/connection'
-import type { TranslationProvider } from 'src/features/translation/api/translationProviderKeys'
 import type { SourceTerm } from '../types'
 
 export const MAX_TRANSLATION_CARDS = 20
-export const TRANSLATION_MODEL = 'openai/gpt-oss-20b'
 
 export type TranslationSelectionCard = Pick<SourceTerm, 'id' | 'phrase'>
 
@@ -21,11 +19,9 @@ const isTranslationCard = (card: unknown, id: number, sourceId: number): card is
   isTermRead(card) && card.id === id && card.sourceId === sourceId &&
   (card.phrase === null || typeof card.phrase === 'string') &&
   (card.meaning === null || typeof card.meaning === 'string') &&
-  Number.isSafeInteger(card.contentVersion) && card.contentVersion >= 0 &&
-  [card.automaticTranslation, card.learnt].every((value) => value === undefined || typeof value === 'boolean') &&
-  [card.priority, card.learningScore, card.learningThreshold].every((value) => value === undefined || Number.isSafeInteger(value)) &&
+  (card.learnt === undefined || typeof card.learnt === 'boolean') &&
+  [card.priority, card.successCount, card.learningThreshold].every((value) => value === undefined || Number.isSafeInteger(value)) &&
   (card.observedFrequency == null || Number.isSafeInteger(card.observedFrequency)) &&
-  (card.nextReviewAt == null || typeof card.nextReviewAt === 'string') &&
   (card.learningSnapshot === undefined || typeof card.learningSnapshot === 'string')
 
 const isTranslationResult = (value: unknown, sourceId: number, selectedPhrases: ReadonlyMap<number, string>): value is TranslationResult => {
@@ -38,17 +34,15 @@ const isTranslationResult = (value: unknown, sourceId: number, selectedPhrases: 
   if (card === null) return outcome === 'skipped'
   if (!isTranslationCard(card, id, sourceId)) return false
 
-  // NOTE: A skipped card may have been renamed while the request was in progress.
-  return outcome === 'skipped' || (card.phrase === selectedPhrase &&
-    (outcome === 'failed' || !!(selectedPhrase.trim() && card.meaning?.trim())))
+  return outcome !== 'applied' || Boolean(card.meaning?.trim())
 }
 
 export const translateSourceSelection = async (
-  sourceId: number, expectedUserId: number, provider: TranslationProvider, cards: TranslationSelectionCard[],
+  sourceId: number, expectedUserId: number, providerKeyId: number, model: string, cards: TranslationSelectionCard[],
 ): Promise<TranslationResult[]> => {
   try {
     const { data } = await api.post<{ results: unknown }>(`/api/v1/sources/${sourceId}/translate`, {
-      expectedUserId, provider, cards,
+      expectedUserId, providerKeyId, model, cards,
     })
     const remainingPhrases = new Map(cards.map(({ id, phrase }) => [id, phrase]))
     const results = data?.results

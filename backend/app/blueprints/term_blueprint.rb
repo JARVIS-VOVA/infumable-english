@@ -1,11 +1,10 @@
 # frozen_string_literal: true
 
 class TermBlueprint < PublicTermBlueprint
-  fields :learnt, :learnt_at, :content_version, :learning_score, :success_count, :next_review_at, :next_review_kind
-  field :automatic_translation
+  fields :learnt, :learnt_at, :success_count, :last_reviewed_at
 
   field :learning_threshold do |term, _options|
-    RecallRules.new(term).threshold
+    term.source.user.learning_threshold
   end
 
   view :dictionary do

@@ -6,10 +6,9 @@ class Api::V1::SourceTranslationsController < ApplicationController
 
   def create
     source = current_user.sources.find(params[:id])
-    provider = params[:provider]
-    unless TranslationProvider.supported?(provider, TranslationProvider::DEFAULT_MODEL)
-      return render_error('Choose Groq or OpenRouter.')
-    end
+    connection = translation_connection
+    model = params[:model]
+    return render_error('Choose a connected key and a supported model.') unless supported_selection?(connection, model)
 
     cards = selected_cards
     unless valid_selection?(cards)
@@ -17,7 +16,7 @@ class Api::V1::SourceTranslationsController < ApplicationController
     end
 
     selection = cards.to_h { |card| card.values_at('id', 'phrase') }
-    results = TranslateSourceSelection.new(source: source, selection: selection, provider: provider).call
+    results = TranslateSourceSelection.new(source: source, selection: selection, connection: connection, model: model).call
     render json: { results: results }
   rescue TranslateSourceSelection::Error => e
     kind = e.is_a?(TranslateSourceSelection::ProviderError) ? 'provider' : 'request'
@@ -26,9 +25,11 @@ class Api::V1::SourceTranslationsController < ApplicationController
 
   def estimate
     source = current_user.sources.find(params[:id])
-    provider = params[:provider]
-    model = TranslationProvider::DEFAULT_MODEL
-    return render_error('Choose Groq or OpenRouter.') unless TranslationProvider.supported?(provider, model)
+    connection = translation_connection
+    model = params[:model]
+    return render_error('Choose a connected key and a supported model.') unless supported_selection?(connection, model)
+
+    provider = connection.provider
 
     term_ids = estimate_term_ids
     return render_error('Choose saved cards to estimate translation cost.') unless term_ids
@@ -41,6 +42,18 @@ class Api::V1::SourceTranslationsController < ApplicationController
   end
 
   private
+
+  def translation_connection
+    value = params[:provider_key_id]
+    return unless value.is_a?(String) || value.is_a?(Integer)
+
+    id = Integer(value.to_s, 10, exception: false)
+    current_user.ai_provider_keys.connected.find_by(id: id) if id&.positive?
+  end
+
+  def supported_selection?(connection, model)
+    connection && TranslationProvider.supported?(connection.provider, model)
+  end
 
   def verify_account
     return if params[:expected_user_id].to_s == current_user.id.to_s
@@ -57,8 +70,8 @@ class Api::V1::SourceTranslationsController < ApplicationController
   end
 
   def selection_estimate(source, provider, model, term_ids)
-    language = source.target_language_for_translation
-    return unless language && current_user.translation_provider_keys.connected.exists?(provider: provider)
+    language = current_user.translation_language
+    return unless language
 
     saved = source.terms.where(id: term_ids).pluck(:id, :phrase).to_h
     return unless saved.size == term_ids.size && saved.values.all?(&:present?)

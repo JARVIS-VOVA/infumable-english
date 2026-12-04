@@ -12,7 +12,7 @@ RSpec.describe SourceProcessor do
 
       described_class.new(text: 'Hello world hello', source_id: source.id).call
 
-      expect(source.terms.pluck(:phrase)).to match_array(%w[hello World])
+      expect(source.terms.pluck(:phrase)).to match_array(%w[Hello World])
       expect(source.terms.find_by(phrase: 'World')&.observed_frequency).to eq(1)
     end
 
@@ -26,16 +26,15 @@ RSpec.describe SourceProcessor do
       )
     end
 
-    it 'keeps combining marks and matches canonically equivalent legacy spellings' do
+    it 'keeps combining marks and matches canonically equivalent spellings' do
       legacy_phrase = "Cafe\u0301"
-      legacy_term = source.terms.create!(phrase: legacy_phrase, priority: 4)
-      legacy_term.update_column(:normalized_phrase, nil)
+      source.terms.create!(phrase: legacy_phrase, priority: 4)
       text = "Café CAFE\u0301 Cafe İ’m i\u0307'm X\u0301 King king\uFE0F ℹ️ a\u20E3 a"
 
       described_class.new(text: text, source_id: source.id).call
 
       expect(observed_counts).to contain_exactly(
-        [legacy_phrase, 2], ['Cafe', 1], ["İ'm", 2], ["X\u0301", 1], ['King', 2], ['A', 2]
+        ['Café', 6], ['Cafe', 1], ["İ'm", 2], ["X\u0301", 1], ['King', 2], ['A', 2]
       )
     end
 
@@ -56,16 +55,16 @@ RSpec.describe SourceProcessor do
       2.times { processor.call }
 
       expect(source.terms.pluck(:id)).to eq([term.id])
-      expect(term.reload.observed_frequency).to eq(2)
+      expect(term.reload.observed_frequency).to eq(3)
     end
 
-    it 'starts the count at actual observed occurrences for existing terms' do
+    it 'adds observed occurrences to the priority of existing terms' do
       term = source.terms.create!(phrase: 'hello', priority: 4)
-      expect(term.observed_frequency).to be_nil
+      expect(term.observed_frequency).to eq(4)
 
       described_class.new(text: 'Hello world hello', source_id: source.id).call
 
-      expect(term.reload).to have_attributes(observed_frequency: 2, priority: 4)
+      expect(term.reload).to have_attributes(observed_frequency: 6, priority: 6)
     end
 
     it 'accumulates observed frequencies across multiple calls' do
@@ -75,7 +74,7 @@ RSpec.describe SourceProcessor do
       described_class.new(text: 'hello again', source_id: source.id).call
 
       expect(source.terms.count).to eq(3)
-      expect(source.terms.find_by(phrase: 'hello')&.observed_frequency).to eq(3)
+      expect(source.terms.find_by(phrase: 'hello')&.observed_frequency).to eq(4)
       expect(source.terms.find_by(phrase: 'Again')&.observed_frequency).to eq(1)
     end
 
@@ -85,11 +84,11 @@ RSpec.describe SourceProcessor do
       described_class.new(text: 'hello world', source_id: source.id).call
 
       term.reload
-      expect(term.observed_frequency).to eq(1)
+      expect(term.observed_frequency).to eq(2)
       expect(term.meaning).to eq('привіт')
     end
 
-    it 'adds occurrences to matching legacy cards without changing their spelling, translations or learning state' do
+    it 'adds occurrences to matching canonical cards without altering translations or learning state' do
       learnt_at = 1.day.ago.change(usec: 0)
       term = source.terms.create!(phrase: 'DOn’T', meaning: 'не роби', priority: 6, learnt_at: learnt_at)
       other_meaning = source.terms.create!(phrase: 'donʼt', meaning: 'не треба', priority: 2)
@@ -97,14 +96,14 @@ RSpec.describe SourceProcessor do
       described_class.new(text: "don’t DON'T", source_id: source.id).call
 
       expect(source.terms.count).to eq(2)
-      expect(term.reload).to have_attributes(phrase: 'DOn’T', meaning: 'не роби', observed_frequency: 2, priority: 6,
+      expect(term.reload).to have_attributes(phrase: "Don't", meaning: 'не роби', observed_frequency: 8, priority: 8,
                                              learnt: true, learnt_at: learnt_at)
-      expect(other_meaning.reload).to have_attributes(phrase: 'donʼt', meaning: 'не треба', observed_frequency: 2,
-                                                      priority: 2, learnt: false)
+      expect(other_meaning.reload).to have_attributes(phrase: "Don't", meaning: 'не треба', observed_frequency: 4,
+                                                      priority: 4, learnt: false)
     end
 
     def observed_counts
-      source.terms.with_observed_frequency.map { |term| [term.phrase, term.observed_frequency] }
+      source.terms.map { |term| [term.phrase, term.observed_frequency] }
     end
   end
 end

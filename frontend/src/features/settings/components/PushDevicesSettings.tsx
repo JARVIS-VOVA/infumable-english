@@ -129,8 +129,8 @@ export const PushDevicesSettings = ({ settings }: { settings: ReturnType<typeof 
                     <p className={`mt-1 text-xs font-bold ${device.lastDeliveryStatus === 'failed' ? 'text-red-500' : 'text-slate-500 dark:text-slate-400'}`}>
                       {device.lastDeliveryStatus === 'failed'
                         ? `Last delivery failed${device.lastDeliveryError ? `: ${device.lastDeliveryError}` : ''}`
-                        : device.lastSuccessfulDeliveryAt
-                          ? `Last delivered ${formatDeviceDate(device.lastSuccessfulDeliveryAt)}`
+                        : device.lastDeliveryAt
+                          ? `Last delivered ${formatDeviceDate(device.lastDeliveryAt)}`
                           : 'No deliveries yet'}
                     </p>
                   </div>

@@ -24,7 +24,7 @@ RSpec.describe 'Practice terms', type: :request do
   end
 
   it 'denies practice on a public source owned by another account' do
-    other_source = Source.create!(user: create(:user), title: 'Another account', is_public: true)
+    other_source = Source.create!(user: create(:user), title: 'Another account')
 
     get '/api/v1/terms/practice', params: { source_id: other_source.id }
 
@@ -60,7 +60,7 @@ RSpec.describe 'Practice terms', type: :request do
     expect(json_response.dig(:meta, :next_cursor)).to be_nil
   end
 
-  it 'ranks confirmed occurrences first and paginates into the legacy order' do
+  it 'ranks imported and manual cards by their stored priority' do
     banks = Array.new(20) do |index|
       source.terms.create!(phrase: 'bank', meaning: "Meaning #{index}")
     end
@@ -68,13 +68,13 @@ RSpec.describe 'Practice terms', type: :request do
     SourceProcessor.new(text: 'bank BANK rare', source_id: source.id).call
 
     get '/api/v1/terms/practice', params: { source_id: source.id }
-    expect(json_response[:data].pluck(:id)).to eq(banks.reverse.map(&:id))
+    expect(json_response[:data].pluck(:id)).to eq([legacy.id, *banks.reverse.take(19).map(&:id)])
 
     cursor = json_response.dig(:meta, :next_cursor)
     get '/api/v1/terms/practice', params: { source_id: source.id, cursor: cursor }
     expect(json_response[:data]).to match([
-      a_hash_including(phrase: 'Rare', observed_frequency: 1),
-      a_hash_including(id: legacy.id, observed_frequency: nil)
+      a_hash_including(id: banks.first.id, observed_frequency: 3),
+      a_hash_including(phrase: 'Rare', observed_frequency: 1)
     ])
     expect(json_response.dig(:meta, :next_cursor)).to be_nil
   end
@@ -84,23 +84,23 @@ RSpec.describe 'Practice terms', type: :request do
     sibling = source.terms.create!(phrase: 'Stop', meaning: 'warning', priority: 2)
     path = "/api/v1/terms/#{legacy.id}"
 
-    patch path, params: { term: { phrase: 'don’t' }, expected_content_version: 0 }, as: :json
+    patch path, params: { term: { phrase: 'don’t' } }, as: :json
     expect(response).to have_http_status(:accepted)
-    expect(json_response).to include(priority: 99, content_version: 0)
+    expect(json_response).to include(priority: 99)
 
     expect do
-      patch path, params: { term: { phrase: 'STOP' }, expected_content_version: 0 }, as: :json
+      patch path, params: { term: { phrase: 'STOP' } }, as: :json
       expect(response).to have_http_status(:unprocessable_content)
     end.not_to change { legacy.reload.attributes }
 
-    patch path, params: { term: { phrase: 'Wait' }, expected_content_version: 0 }, as: :json
+    patch path, params: { term: { phrase: 'Wait' } }, as: :json
     expect(response).to have_http_status(:accepted)
-    expect(json_response).to include(priority: 1, content_version: 1)
+    expect(json_response).to include(priority: 1)
 
     get '/api/v1/terms/practice', params: { source_id: source.id }
     expect(json_response[:data]).to match([
-      a_hash_including(id: sibling.id, observed_frequency: nil),
-      a_hash_including(id: legacy.id, observed_frequency: nil)
+      a_hash_including(id: sibling.id, observed_frequency: 2),
+      a_hash_including(id: legacy.id, observed_frequency: 1)
     ])
   end
 end

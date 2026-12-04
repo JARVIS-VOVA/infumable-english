@@ -45,8 +45,8 @@ it('lets the user choose a source when creating a term without a preset source',
   await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/v1/terms', { term: { phrase: 'hello', meaning: null, sourceId: 2 } }))
 })
 
-it('edits the loaded term version without offering or sending a source change', async () => {
-  renderForm({ initialValues: { id: 7, phrase: 'hello', meaning: null, sourceId: 2, contentVersion: 3 } })
+it('edits the loaded term without offering or sending a source change', async () => {
+  renderForm({ initialValues: { id: 7, phrase: 'hello', meaning: null, sourceId: 2} })
 
   expect(screen.queryByRole('combobox', { name: 'Source' })).toBeNull()
   const actions = userEvent.setup()
@@ -54,45 +54,17 @@ it('edits the loaded term version without offering or sending a source change', 
   await actions.click(screen.getByRole('button', { name: 'Save changes' }))
 
   await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/api/v1/terms/7', {
-    term: { phrase: 'hello', meaning: 'привіт' }, expectedContentVersion: 3,
-  }))
-})
-
-it('keeps the draft after a conflict and after a failed reload', async () => {
-  vi.mocked(api.patch).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
-  vi.mocked(api.get).mockRejectedValueOnce({ response: { status: 503 } })
-  renderForm({ initialValues: { id: 7, phrase: 'hello', meaning: null, contentVersion: 3 } })
-  const actions = userEvent.setup()
-  const definition = screen.getByLabelText<HTMLInputElement>('Definition')
-  await actions.type(definition, 'my draft')
-  await actions.click(screen.getByRole('button', { name: 'Save changes' }))
-  const reload = await screen.findByRole('button', { name: 'Reload card' })
-  expect(definition.value).toBe('my draft')
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save changes' }).disabled).toBe(true)
-
-  await actions.click(reload)
-  await screen.findByText('Could not reload the card. Please try again.')
-  expect(definition.value).toBe('my draft')
-
-  vi.mocked(api.get).mockResolvedValueOnce({ data: { id: 7, phrase: 'hello', meaning: null, contentVersion: 5 } })
-  await actions.click(reload)
-  await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('Definition').value).toBe(''))
-  await actions.type(screen.getByLabelText('Definition'), 'fresh draft')
-  await actions.click(screen.getByRole('button', { name: 'Save changes' }))
-  await waitFor(() => expect(api.patch).toHaveBeenLastCalledWith('/api/v1/terms/7', {
-    term: { phrase: 'hello', meaning: 'fresh draft' }, expectedContentVersion: 5,
+    term: { phrase: 'hello', meaning: 'привіт' },
   }))
 })
 
 it.each([401, 403, 404])('hides editor inputs after a reload returns %s and requires a fresh card to reopen', async (status) => {
-  vi.mocked(api.patch).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
-  vi.mocked(api.get).mockRejectedValueOnce({ response: { status } })
+  vi.mocked(api.patch).mockRejectedValueOnce({ response: { status } })
   const onCancel = vi.fn()
-  renderForm({ initialValues: { id: 7, phrase: 'stale phrase', meaning: null, contentVersion: 3 }, onCancel })
+  renderForm({ initialValues: { id: 7, phrase: 'stale phrase', meaning: null}, onCancel })
   const actions = userEvent.setup()
   await actions.type(screen.getByLabelText('Definition'), 'my draft')
   await actions.click(screen.getByRole('button', { name: 'Save changes' }))
-  await actions.click(await screen.findByRole('button', { name: 'Reload card' }))
 
   await screen.findByRole('heading', { name: 'Card unavailable' })
   expect(screen.queryByLabelText('Phrase')).toBeNull()
@@ -100,7 +72,7 @@ it.each([401, 403, 404])('hides editor inputs after a reload returns %s and requ
   expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Close editor' })).toBeTruthy()
 
-  vi.mocked(api.get).mockResolvedValueOnce({ data: { id: 7, phrase: 'fresh phrase', meaning: 'fresh definition', contentVersion: 4 } })
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { id: 7, phrase: 'fresh phrase', meaning: 'fresh definition'} })
   await actions.click(screen.getByRole('button', { name: 'Try again' }))
   expect(await screen.findByDisplayValue('fresh definition')).toBeTruthy()
   expect(screen.queryByDisplayValue('my draft')).toBeNull()
@@ -109,7 +81,7 @@ it.each([401, 403, 404])('hides editor inputs after a reload returns %s and requ
 it('closes the unavailable editor after a denied save', async () => {
   vi.mocked(api.patch).mockRejectedValueOnce({ response: { status: 404 } })
   const onCancel = vi.fn()
-  renderForm({ initialValues: { id: 7, phrase: 'old phrase', meaning: null, contentVersion: 3 }, onCancel })
+  renderForm({ initialValues: { id: 7, phrase: 'old phrase', meaning: null}, onCancel })
   const actions = userEvent.setup()
   await actions.type(screen.getByLabelText('Definition'), 'my draft')
   await actions.click(screen.getByRole('button', { name: 'Save changes' }))

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-class TranslationProviderKey < ApplicationRecord
+class AiProviderKey < ApplicationRecord
   API_KEY_FORMAT = /\A[!-~]{1,512}\z/
 
   belongs_to :user
@@ -12,6 +12,9 @@ class TranslationProviderKey < ApplicationRecord
   scope :connected, -> { where.not(api_key: nil) }
 
   validates :provider, inclusion: { in: TranslationProviderKeyVerification::ENDPOINTS.keys }
+  normalizes :name, with: ->(name) { name.strip }
+  validates :name, presence: true, length: { maximum: 80 }
+  validates :default_model, inclusion: { in: TranslationProvider::MODELS }
   validates :api_key, format: { with: API_KEY_FORMAT }, allow_nil: true
 
   def translation_api_key

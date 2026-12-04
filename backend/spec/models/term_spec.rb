@@ -43,7 +43,7 @@ RSpec.describe Term, type: :model do
     it 'normalizes text consistently for creation and editing' do
       term = described_class.create!(source: source, phrase: '  hello  ', meaning: '  привіт  ')
 
-      expect(term).to have_attributes(phrase: 'hello', meaning: 'привіт')
+      expect(term).to have_attributes(phrase: 'Hello', meaning: 'привіт')
       term.update!(phrase: '   ', meaning: ' definition only ')
       expect(term.reload).to have_attributes(phrase: nil, meaning: 'definition only')
     end

@@ -104,9 +104,9 @@ async function handleNotificationClick(event) {
   const target = notificationUrl(event.notification.data)
   const presentationId = target.searchParams.get('push_review')
   if (target.pathname === '/terms' && presentationId && ['remember', 'forgot'].includes(event.action)) {
-    const confirmed = await answerReview(presentationId, target.searchParams.get('term_id'), event.action)
-    if (confirmed) return
-    target.searchParams.set('push_answer', 'unconfirmed')
+    const outcome = await answerReview(presentationId, target.searchParams.get('term_id'), event.action)
+    if (outcome === 'saved') return
+    target.searchParams.set('push_answer', outcome || 'unconfirmed')
   }
 
   try {
@@ -114,6 +114,7 @@ async function handleNotificationClick(event) {
     const client = clients.find(({ url }) => url === target.href)
     return await (client ? client.focus() : self.clients.openWindow(target.href))
   } catch (error) {
+    if (target.searchParams.get('push_answer') === 'answered') return
     if (target.searchParams.get('push_answer') !== 'unconfirmed') throw error
 
     // NOTE: A slow failure can outlive the permission to open a window from this click.
@@ -163,10 +164,14 @@ async function answerReview(presentationId, termId, answer) {
       body: JSON.stringify({ term_id: termId, answer, subscription: subscription.toJSON() }),
       signal: controller.signal,
     })
+    if (response.status === 409) {
+      const conflict = await response.json()
+      return conflict?.code === 'push_review_answered' ? 'answered' : false
+    }
     if (!response.ok) return false
 
     const result = await response.json()
-    return result?.card?.id === Number(termId)
+    return result?.card?.id === Number(termId) ? 'saved' : false
   } catch {
     return false
   } finally {

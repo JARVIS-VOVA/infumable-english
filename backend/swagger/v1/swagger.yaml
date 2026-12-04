@@ -121,8 +121,6 @@ paths:
                   properties:
                     title:
                       type: string
-                    is_public:
-                      type: boolean
                   required:
                   - title
               required:
@@ -146,19 +144,15 @@ paths:
       summary: "#show"
       tags:
       - Sources
-      description: Returns source details and card counts. Learning counts and the push
-        setting are owner-only.
+      description: Returns source details and card counts. Learning counts are owner-only.
       responses:
         '200':
           description: source found
-        '403':
-          description: forbidden for private source from other user
     patch:
       summary: "#update"
       tags:
       - Sources
-      description: Updates source settings. Changing the target language preserves cards
-        and learning progress.
+      description: Updates the source title.
       parameters: []
       responses:
         '202':
@@ -178,17 +172,6 @@ paths:
                   properties:
                     title:
                       type: string
-                    is_public:
-                      type: boolean
-                    push_enabled:
-                      type: boolean
-                      description: Allows this source to participate in account push reminders.
-                    target_language:
-                      type: string
-                      nullable: true
-                      example: uk
-                      description: Language code with optional script and region. Null
-                        clears it.
               required:
               - source
     delete:
@@ -225,8 +208,6 @@ paths:
       responses:
         '200':
           description: source terms page returned
-        '403':
-          description: forbidden for private source from other user
   "/api/v1/sources/{id}/clone":
     parameters:
     - name: id
@@ -353,8 +334,7 @@ paths:
       summary: "#update"
       tags:
       - Terms
-      description: Content edits reset learning progress. Send the content version
-        from the loaded card to guard against concurrent edits.
+      description: Content edits reset learning progress. The last successful save is final.
       parameters: []
       responses:
         '202':
@@ -380,23 +360,6 @@ paths:
                     meaning:
                       type: string
                       nullable: true
-                expected_content_version:
-                  type: integer
-                  format: int64
-                  minimum: 0
-                expected_content:
-                  deprecated: true
-                  type: object
-                  properties:
-                    phrase:
-                      type: string
-                      nullable: true
-                    meaning:
-                      type: string
-                      nullable: true
-                  required:
-                  - phrase
-                  - meaning
               required:
               - term
     delete:
@@ -432,8 +395,6 @@ paths:
                   properties:
                     title:
                       type: string
-                    is_public:
-                      type: boolean
                   required:
                   - title
                 frequencies:

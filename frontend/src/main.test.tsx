@@ -12,7 +12,7 @@ vi.mock('react-dom/client', { spy: true })
 it('keeps a submitted Practice answer in place when the service worker takes control during the save', async () => {
   const practicePath = '/api/v1/sources/1/practice'
   const recallPath = '/api/v1/sources/1/terms/7/recall'
-  const card = { id: 7, phrase: 'harbor', meaning: 'гавань', content_version: 0, learning_score: 1, learning_threshold: 3 }
+  const card = { id: 7, phrase: 'harbor', meaning: 'гавань', success_count: 1, learning_threshold: 3 }
   const nextCard = { ...card, id: 8, phrase: 'shore', meaning: 'берег' }
   const recall = vi.fn<(body: unknown) => void>()
   let finishAnswer!: () => void
@@ -34,7 +34,7 @@ it('keeps a submitted Practice answer in place when the service worker takes con
       case recallPath:
         recall(JSON.parse(config.data))
         await answer
-        return response({ card: { ...card, learning_score: 2 }, newly_learnt: false })
+        return response({ card: { ...card, success_count: 2 }, newly_learnt: false })
       default: throw new Error(`Unexpected request to ${config.url}`)
     }
   }

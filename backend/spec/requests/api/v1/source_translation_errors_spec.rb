@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 RSpec.describe 'Source translation errors', type: :request do
-  let(:owner) { create(:user) }
-  let(:source) { owner.sources.create!(title: 'Vocabulary', target_language: 'uk') }
+  let(:owner) { create(:user, translation_language: 'uk') }
+  let(:source) { owner.sources.create!(title: 'Vocabulary') }
   let(:card) { source.terms.create!(phrase: 'Water') }
   let(:origin) { Rails.application.credentials.dig(:frontend_url) }
 
@@ -11,7 +11,7 @@ RSpec.describe 'Source translation errors', type: :request do
   end
 
   it 'exposes an explicit provider error and returns the sanitized message', :aggregate_failures do
-    owner.translation_provider_keys.create!(provider: 'groq', api_key: 'stored-secret')
+    owner.ai_provider_keys.create!(provider: 'groq', name: 'Test key', default_model: TranslationProvider::DEFAULT_MODEL, api_key: 'stored-secret')
     http = instance_double(Net::HTTP).as_null_object
     allow(Net::HTTP).to receive(:new).and_return(http)
     allow(http).to receive(:request).and_raise(Net::ReadTimeout, 'upstream-secret')
@@ -29,7 +29,7 @@ RSpec.describe 'Source translation errors', type: :request do
 
     expect(response).to have_http_status(:unprocessable_content)
     expect(response.headers['Translation-Error']).to eq('request')
-    expect(json_response).to eq(errors: ['Connect your Groq API key in Settings.'])
+    expect(json_response).to eq(errors: ['Choose a connected key and a supported model.'])
   end
 
   it 'marks an account conflict as a request error', :aggregate_failures do
@@ -41,7 +41,7 @@ RSpec.describe 'Source translation errors', type: :request do
   end
 
   it 'marks a provider rate limit as a provider error', :aggregate_failures do
-    owner.translation_provider_keys.create!(provider: 'groq', api_key: 'stored-secret')
+    owner.ai_provider_keys.create!(provider: 'groq', name: 'Test key', default_model: TranslationProvider::DEFAULT_MODEL, api_key: 'stored-secret')
     http = instance_double(Net::HTTP).as_null_object
     allow(Net::HTTP).to receive(:new).and_return(http)
     allow(http).to receive(:request).and_yield(Net::HTTPTooManyRequests.new('1.1', '429', 'upstream-secret'))
@@ -55,7 +55,8 @@ RSpec.describe 'Source translation errors', type: :request do
 
   def translate(expected_user_id: owner.id)
     post "/api/v1/sources/#{source.id}/translate",
-         params: { cards: [{ id: card.id, phrase: card.phrase }], expected_user_id: expected_user_id, provider: 'groq' },
+         params: { cards: [{ id: card.id, phrase: card.phrase }], expected_user_id: expected_user_id,
+                   provider_key_id: owner.ai_provider_keys.first&.id, model: TranslationProvider::DEFAULT_MODEL },
          headers: { 'Origin' => origin }, as: :json
   end
 end

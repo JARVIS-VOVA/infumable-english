@@ -5,7 +5,9 @@ class PushNotificationDelivery < ApplicationRecord
 
   belongs_to :user
   belongs_to :push_subscription, optional: true
-  belongs_to :term, optional: true
+  belongs_to :notifiable, polymorphic: true, optional: true
+
+  validates :notification_type, presence: true
 
   validates :status, inclusion: { in: STATUSES }
   validates :title, :body, :url, :sent_at, presence: true

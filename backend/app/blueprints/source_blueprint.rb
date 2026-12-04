@@ -3,7 +3,7 @@
 class SourceBlueprint < Blueprinter::Base
   identifier :id
 
-  fields :title, :is_public, :user_id, :target_language, :created_at
+  fields :title, :user_id, :created_at
 
   field :author_username do |source, _options|
     source.user.username
@@ -16,14 +16,14 @@ class SourceBlueprint < Blueprinter::Base
   end
 
   view :owner do
-    fields :push_enabled, :settings_revision, :updated_at
+    field :updated_at
   end
 
   view :with_terms do
     include_view :owner
 
     association :terms, blueprint: TermBlueprint do |source, _options|
-      source.terms.in_source_order.with_observed_frequency
+      source.terms.in_source_order
     end
   end
 end

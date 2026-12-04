@@ -1,10 +1,7 @@
 # frozen_string_literal: true
 
 class Api::V1::CurrentUsersController < ApplicationController
-  NOTIFICATION_SCHEDULE_ATTRIBUTES = %i[
-    notifications_enabled notifications_paused notification_interval_hours
-    notification_allowed_start_hour notification_allowed_end_hour notification_time_zone
-  ].freeze
+  LOCKED_SETTINGS_ATTRIBUTES = User::SETTINGS_ATTRIBUTES
 
   def show
     render json: UserBlueprint.render_as_hash(current_user), status: :ok
@@ -17,7 +14,15 @@ class Api::V1::CurrentUsersController < ApplicationController
       return render_account_changed if params[:expected_user_id].to_s != current_user.id.to_s
     end
 
-    if update_current_user(current_user_params)
+    user_params = params.require(:user)
+    raise ActionController::ParameterMissing, :user unless user_params.is_a?(ActionController::Parameters)
+    language = user_params[:translation_language]
+    unless language.nil? || language.is_a?(String)
+      return render json: { errors: ['Translation language must be a language code or null'] },
+                    status: :unprocessable_content
+    end
+
+    if update_current_user(user_params.permit(:username, *LOCKED_SETTINGS_ATTRIBUTES))
       return render json: UserBlueprint.render_as_hash(current_user), status: :ok
     end
 
@@ -27,18 +32,14 @@ class Api::V1::CurrentUsersController < ApplicationController
   private
 
   def update_current_user(attributes)
-    return current_user.update(attributes) unless NOTIFICATION_SCHEDULE_ATTRIBUTES.any? { |name| attributes.key?(name) }
+    return current_user.update(attributes) unless LOCKED_SETTINGS_ATTRIBUTES.any? { |name| attributes.key?(name) }
 
     # NOTE: Compare submitted schedule values with the persisted settings under the scheduler's account lock.
     current_user.with_learning_lock { current_user.update(attributes) }
   end
 
   def render_account_changed
-    render json: { errors: ['The signed-in account changed. Review the current notification settings.'] },
+    render json: { errors: ['The signed-in account changed. Review the current settings.'] },
            status: :conflict
-  end
-
-  def current_user_params
-    params.require(:user).permit(:username, *NOTIFICATION_SCHEDULE_ATTRIBUTES)
   end
 end

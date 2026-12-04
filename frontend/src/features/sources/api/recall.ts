@@ -20,7 +20,6 @@ export type RecallResult = {
 export type PracticePresentation = {
   card: Term | null
   snapshot: string | null
-  learningEpoch: number
   answeredSnapshotCurrent: boolean
   answeredCardLearnt: boolean
   progress: SourceProgress

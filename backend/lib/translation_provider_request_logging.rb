@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class TranslationProviderRequestLogging
-  PATH = '/api/v1/translation_provider_keys'
+  PATH = '/api/v1/ai_provider_keys'
   PATH_PATTERN = %r{\A#{Regexp.escape(PATH)}(?:[/.]|\z)}
   LOG_PATH = 'translation_provider_request.log_path'
 

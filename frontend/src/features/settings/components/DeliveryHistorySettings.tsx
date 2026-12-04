@@ -46,6 +46,15 @@ export const DeliveryHistorySettings = ({ deliveries, deliveryMeta, setDeliveryP
             {delivery.errorMessage && (
               <p className="mt-1 text-xs font-bold text-red-500">{delivery.errorMessage}</p>
             )}
+            {delivery.answer && (
+              <p className="mt-1 text-xs">Answer accepted: {reviewAnswerLabel(delivery.answer)}</p>
+            )}
+            {delivery.lateAnswer && (
+              <p className="mt-1 text-xs">Already answered on another device: {reviewAnswerLabel(delivery.lateAnswer)} wasn’t counted.</p>
+            )}
+            {delivery.dismissedAt && (
+              <p className="mt-1 text-xs">Closed by the app · {formatDeviceDate(delivery.dismissedAt)}</p>
+            )}
           </div>
         ))}
         {deliveryMeta && (
@@ -60,3 +69,5 @@ export const DeliveryHistorySettings = ({ deliveries, deliveryMeta, setDeliveryP
     )}
   </section>
 )
+
+const reviewAnswerLabel = (answer: 'remember' | 'forgot') => answer === 'remember' ? 'Remember' : 'Forgot'

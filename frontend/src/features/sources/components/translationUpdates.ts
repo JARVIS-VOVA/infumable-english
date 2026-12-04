@@ -1,7 +1,7 @@
 type TranslationUpdate = {
   viewerId: number
   sourceId: number
-  cards: { id: number; contentVersion: number }[]
+  cardIds: number[]
 }
 
 const channelName = 'source-translation-applied'

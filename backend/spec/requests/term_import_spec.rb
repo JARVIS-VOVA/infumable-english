@@ -30,8 +30,8 @@ RSpec.describe 'Excel term import', type: :request do
     ])
 
     expect(response).to have_http_status(:created)
-    expect(json_response).to match([a_hash_including(phrase: 'example', meaning: 'definition')])
-    expect(source.terms.pluck(:phrase, :meaning)).to eq([['example', 'definition']])
+    expect(json_response).to match([a_hash_including(phrase: 'Example', meaning: 'definition')])
+    expect(source.terms.pluck(:phrase, :meaning)).to eq([['Example', 'definition']])
   end
 
   it 'reports a NUL-only phrase with a translation by Excel row and creates no cards' do
@@ -127,14 +127,11 @@ RSpec.describe 'Excel term import', type: :request do
   it 'skips only exact normalized pairs in each source and preserves prior learning state', :aggregate_failures do
     reviewed_at = 1.day.ago.change(usec: 0)
     learnt = source.terms.create!(
-      phrase: 'DOn’T', meaning: "cafe\u0301", learning_score: 3, learning_threshold: 3, success_count: 5,
-      learnt_at: reviewed_at, next_review_at: reviewed_at + 3.days, last_reviewed_at: reviewed_at,
-      last_notified_at: reviewed_at, rules_version: 1, spacing_step: 1, content_version: 2
-    )
-    learnt.update_column(:normalized_phrase, nil)
+      phrase: 'DOn’T', meaning: "cafe\u0301", success_count: 5,
+      learnt_at: reviewed_at, last_reviewed_at: reviewed_at)
     unlearnt = source.terms.create!(
-      phrase: "Don't", meaning: 'arrête', learning_score: 2, learning_threshold: 3, success_count: 4,
-      learnt_at: nil, next_review_at: 5.minutes.from_now, last_reviewed_at: Time.current, rules_version: 1
+      phrase: "Don't", meaning: 'arrête', success_count: 4,
+      learnt_at: nil, last_reviewed_at: Time.current
     )
     existing_cards = [learnt, unlearnt]
     original_attributes = existing_cards.map { |card| card.reload.attributes }
@@ -156,9 +153,9 @@ RSpec.describe 'Excel term import', type: :request do
 
     expect(response).to have_http_status(:created)
     expect(json_response).to match([
-      a_hash_including(phrase: "Don't", meaning: 'Café', source_id: source.id, observed_frequency: nil),
-      a_hash_including(phrase: 'Leave', meaning: nil, source_id: source.id, observed_frequency: nil),
-      a_hash_including(phrase: "Don't", meaning: 'café', source_id: other_source.id, observed_frequency: nil)
+      a_hash_including(phrase: "Don't", meaning: 'Café', source_id: source.id, observed_frequency: 1),
+      a_hash_including(phrase: 'Leave', meaning: nil, source_id: source.id, observed_frequency: 1),
+      a_hash_including(phrase: "Don't", meaning: 'café', source_id: other_source.id, observed_frequency: 1)
     ])
     variant_id, blank_id, other_id = json_response.pluck(:id)
     expect(existing_cards.map { |card| card.reload.attributes }).to eq(original_attributes)
@@ -180,14 +177,13 @@ RSpec.describe 'Excel term import', type: :request do
     blank = source.terms.first
     reviewed_at = 1.day.ago.change(usec: 0)
     progress = {
-      learning_score: 3, success_count: 5, learnt_at: reviewed_at, learning_threshold: 3, rules_version: 1,
-      spacing_step: 1, next_review_at: reviewed_at + 3.days, last_reviewed_at: reviewed_at, last_notified_at: reviewed_at
+      success_count: 5, learnt_at: reviewed_at,
+      last_reviewed_at: reviewed_at
     }
-    blank.update!(**progress, content_version: 4)
+    blank.update!(**progress)
     legacy_blank = source.terms.create!(phrase: "cafe\u0301", learnt_at: reviewed_at)
-    legacy_blank.update_column(:normalized_phrase, nil)
     translated = source.terms.create!(phrase: 'CAFÉ', meaning: "cre\u0300me", **progress)
-    expect(blank.reload).to have_attributes(**progress, meaning: nil, learnt: true, next_review_kind: 'long')
+    expect(blank.reload).to have_attributes(**progress, meaning: nil, learnt: true)
 
     expect { import([{ source_id: source.id, phrase: 'café', meaning: ' crème ' }]) }
       .not_to change { [blank, legacy_blank, translated].map { |card| card.reload.attributes } }
@@ -205,13 +201,13 @@ RSpec.describe 'Excel term import', type: :request do
 
     expect(response).to have_http_status(:created)
     expect(json_response).to match([a_hash_including(
-      id: blank.id, phrase: 'Café', meaning: 'coffee shop', learnt: false, content_version: 5, observed_frequency: 2,
-      learning_score: 0, success_count: 0, learnt_at: nil, next_review_at: nil, next_review_kind: nil
+      id: blank.id, phrase: 'Café', meaning: 'coffee shop', learnt: false, observed_frequency: 2,
+      success_count: 0, learnt_at: nil
     )])
     expect(blank.reload).to have_attributes(
-      phrase: 'Café', meaning: 'coffee shop', content_version: 5, learning_score: 0, success_count: 0,
-      learnt: false, learnt_at: nil, learning_threshold: nil, rules_version: nil, spacing_step: nil,
-      next_review_at: nil, last_reviewed_at: nil, last_notified_at: nil
+      phrase: 'Café', meaning: 'coffee shop', success_count: 0,
+      learnt: false, learnt_at: nil,
+      last_reviewed_at: nil
     )
     expect([legacy_blank, translated].map { |card| card.reload.attributes }).to eq(untouched_cards)
 
@@ -220,12 +216,12 @@ RSpec.describe 'Excel term import', type: :request do
     expect(response).to have_http_status(:created)
     expect(json_response).to be_empty
     expect(source.terms.pluck(:id)).to contain_exactly(blank.id, legacy_blank.id, translated.id)
-    expect(source.phrase_frequencies.pluck(:occurrences)).to eq([2])
+    expect(blank.reload.priority).to eq(2)
   end
 
   it 'skips blank rows for translated forms only within the destination source', :aggregate_failures do
     translated = source.terms.create!(phrase: 'Bank', meaning: 'institution', learnt_at: 1.day.ago,
-                                      learning_score: 3, success_count: 4, next_review_at: 1.day.from_now)
+                                      success_count: 4, last_reviewed_at: 1.day.from_now)
     saved_card = translated.reload.attributes
     other_source = user.sources.create!(title: 'Another dictionary')
 
@@ -243,12 +239,11 @@ RSpec.describe 'Excel term import', type: :request do
     ])
     expect(source.terms.pluck(:meaning)).to contain_exactly('institution', 'shore')
     expect(translated.reload.attributes).to eq(saved_card)
-    expect(other_source.terms.sole).to have_attributes(meaning: nil, learning_score: 0, observed_frequency: nil)
+    expect(other_source.terms.sole).to have_attributes(meaning: nil, success_count: 0, observed_frequency: 1)
   end
 
   it 'fills a legacy card and adds a blank row without considering another account’s cards', :aggregate_failures do
     blank = source.terms.create!(phrase: 'Bank')
-    blank.update_column(:normalized_phrase, nil)
     foreign_source = create(:user).sources.create!(title: 'Another account')
     foreign_cards = [
       foreign_source.terms.create!(phrase: 'BANK', meaning: 'shore'),
@@ -261,10 +256,10 @@ RSpec.describe 'Excel term import', type: :request do
 
     expect(response).to have_http_status(:created)
     expect(json_response).to match([
-      a_hash_including(id: blank.id, meaning: 'shore', content_version: 1),
-      a_hash_including(phrase: 'tree', meaning: nil, content_version: 0)
+      a_hash_including(id: blank.id, meaning: 'shore'),
+      a_hash_including(phrase: 'Tree', meaning: nil)
     ])
-    expect(blank.reload).to have_attributes(source_id: source.id, normalized_phrase: 'bank')
+    expect(blank.reload).to have_attributes(source_id: source.id, phrase: 'Bank')
     expect(foreign_cards.map { |card| card.reload.attributes }).to eq(original_foreign_attributes)
 
     import(rows)
@@ -285,7 +280,7 @@ RSpec.describe 'Excel term import', type: :request do
     expect(response).to have_http_status(:created)
     expect(json_response).to match([
       a_hash_including(phrase: 'Bank', meaning: 'institution'),
-      a_hash_including(phrase: 'bank', meaning: 'shore')
+      a_hash_including(phrase: 'Bank', meaning: 'shore')
     ])
     expect(source.terms.pluck(:meaning)).to contain_exactly('institution', 'shore')
   end
@@ -294,7 +289,7 @@ RSpec.describe 'Excel term import', type: :request do
     post '/api/v1/terms', params: { term: { meaning: 'Definition only', source_id: source.id } }, as: :json
 
     expect(response).to have_http_status(:created)
-    expect(json_response.first).to include(phrase: nil, meaning: 'Definition only', observed_frequency: nil)
+    expect(json_response.first).to include(phrase: nil, meaning: 'Definition only', observed_frequency: 1)
   end
 
   it 'rejects a fully empty manual card' do
@@ -304,11 +299,9 @@ RSpec.describe 'Excel term import', type: :request do
     expect(source.terms).to be_empty
   end
 
-  it 'looks up observations for the current form even after renaming and removing cards', :aggregate_failures do
+  it 'resets priority when renaming or recreating a card', :aggregate_failures do
     frequencies = [{ key: 'king', occurrences: 2 }, { key: 'knight', occurrences: 1 }]
     post '/api/v1/text_imports', params: { source: { title: 'Text import' }, frequencies: }, as: :json
-    post "/api/v1/text_imports/#{json_response.fetch(:id)}/confirm",
-         params: { selected_keys: %w[king knight] }, as: :json
     expect(response).to have_http_status(:ok)
     source_id = json_response.fetch(:id)
     get "/api/v1/sources/#{source_id}/terms"
@@ -323,12 +316,12 @@ RSpec.describe 'Excel term import', type: :request do
     change_card(king_id, phrase: 'Knight')
     expect(json_response).to include(phrase: 'Knight', observed_frequency: 1)
     change_card(king_id, phrase: 'Queen')
-    expect(json_response).to include(phrase: 'Queen', observed_frequency: nil)
+    expect(json_response).to include(phrase: 'Queen', observed_frequency: 1)
 
     import([{ source_id: source_id, phrase: 'king', meaning: 'monarch' }])
-    expect(json_response.first).to include(observed_frequency: 2)
+    expect(json_response.first).to include(observed_frequency: 1)
     original = user.terms.find(json_response.first.fetch(:id))
-    original.update!(learnt_at: 3.days.ago, learning_score: 3, success_count: 5, next_review_at: 1.day.from_now)
+    original.update!(learnt_at: 3.days.ago, success_count: 5, last_reviewed_at: 1.day.from_now)
     other = user.sources.create!(title: 'Other meanings')
     other.terms.create!(phrase: 'King', meaning: 'chief', learnt_at: 1.day.ago)
     foreign = create(:user).sources.create!(title: 'Another account')
@@ -338,8 +331,8 @@ RSpec.describe 'Excel term import', type: :request do
     expect(response).to have_http_status(:ok)
     import([{ source_id: source_id, phrase: 'KING', meaning: 'monarch' }])
     expect(response).to have_http_status(:created)
-    expect(json_response.first).to include(observed_frequency: 2, learnt: false, learnt_at: nil, content_version: 0,
-                                           learning_score: 0, success_count: 0, next_review_at: nil)
+    expect(json_response.first).to include(observed_frequency: 1, learnt: false, learnt_at: nil,
+                                           success_count: 0, last_reviewed_at: nil)
     expect(json_response.first.fetch(:id)).not_to eq(original.id)
   end
 

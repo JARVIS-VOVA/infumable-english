@@ -3,8 +3,8 @@
 RSpec.describe 'Source translation cost estimates', type: :request do
   include ActiveSupport::Testing::TimeHelpers
 
-  let(:owner) { create(:user) }
-  let(:source) { owner.sources.create!(title: 'Vocabulary', target_language: 'pt-BR', is_public: true) }
+  let(:owner) { create(:user, translation_language: 'pt-BR') }
+  let(:source) { owner.sources.create!(title: 'Vocabulary') }
   let(:card) { source.terms.create!(phrase: 'Jump') }
   let(:http) { instance_double(Net::HTTP).as_null_object }
   let(:secret) { 'saved-translation-key' }
@@ -132,17 +132,17 @@ RSpec.describe 'Source translation cost estimates', type: :request do
      :aggregate_failures do
     sign_in_account(owner)
     estimate([card.id], provider: 'openrouter')
-    expect(json_response).to include(estimate: nil)
+    expect(response).to have_http_status(:unprocessable_content)
 
     connect('groq')
     unsaved_for_source = owner.sources.create!(title: 'Another').terms.create!(phrase: 'Outside')
     estimate([card.id, unsaved_for_source.id])
     expect(json_response).to include(estimate: nil)
-    source.update!(target_language: nil)
+    owner.update!(translation_language: nil)
     estimate([card.id])
     expect(json_response).to include(estimate: nil)
 
-    source.update!(target_language: 'pt-br')
+    owner.update!(translation_language: 'pt-br')
     travel 91.days
     estimate([card.id])
     expect(json_response).to include(estimate: nil)
@@ -163,7 +163,7 @@ RSpec.describe 'Source translation cost estimates', type: :request do
   end
 
   def connect(provider)
-    owner.translation_provider_keys.create!(provider: provider, api_key: secret)
+    owner.ai_provider_keys.create!(provider: provider, name: 'Test key', default_model: TranslationProvider::DEFAULT_MODEL, api_key: secret)
   end
 
   def sign_in_account(user)
@@ -175,8 +175,9 @@ RSpec.describe 'Source translation cost estimates', type: :request do
   end
 
   def estimate(ids, provider: 'groq', account: owner)
+    connection = owner.ai_provider_keys.find_by(provider: provider)
     get "/api/v1/sources/#{source.id}/translation_cost_estimate",
-        params: { expected_user_id: account.id, provider: provider, term_ids: ids }
+        params: { expected_user_id: account.id, provider_key_id: connection&.id, model: model, term_ids: ids }
   end
 
   def endpoint(tag, pricing)

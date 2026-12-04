@@ -20,6 +20,23 @@ RSpec.describe Api::V1::PushSubscriptionsController, type: :controller do
       expect(response).to have_http_status(:ok)
       expect(json_response[:data].pluck(:id)).to include(subscription.id)
     end
+
+    it 'reports the last delivery attempt from the journal for each subscription' do
+      subscription = create(:push_subscription, user: user, updated_at: 2.hours.ago)
+      unused_subscription = create(:push_subscription, user: user, updated_at: 30.minutes.ago)
+      details = { user: user, title: 'Test', body: 'test', url: '/terms', notification_type: 'test' }
+      subscription.push_notification_deliveries.create!(**details, status: 'sent', sent_at: 1.hour.ago)
+      subscription.push_notification_deliveries.create!(
+        **details, status: 'failed', sent_at: 1.minute.ago, metadata: { error_message: 'timeout' }
+      )
+
+      get :index
+
+      devices = json_response[:data].index_by { |device| device[:id] }
+      expect(devices.keys).to eq([subscription.id, unused_subscription.id])
+      expect(devices[subscription.id]).to include(last_delivery_status: 'failed', last_delivery_error: 'timeout')
+      expect(devices[unused_subscription.id]).to include(last_delivery_status: nil, last_delivery_error: nil)
+    end
   end
 
   describe '#vapid_public_key' do
@@ -96,11 +113,11 @@ RSpec.describe Api::V1::PushSubscriptionsController, type: :controller do
     end
 
     it 'preserves the users chosen timezone when refreshing access' do
-      user.update!(notification_time_zone: 'UTC')
+      user.update!(time_zone: 'UTC')
 
       post :create, params: { subscription: subscription_params.merge(time_zone: 'Europe/Kyiv') }
 
-      expect(user.reload.notification_time_zone).to eq('UTC')
+      expect(user.reload.time_zone).to eq('UTC')
     end
   end
 
@@ -146,7 +163,7 @@ RSpec.describe Api::V1::PushSubscriptionsController, type: :controller do
   end
 
   describe '#destroy' do
-    it 'deletes current user subscription by id' do
+    it 'deletes the current user subscription by id and keeps its delivery history' do
       subscription = user.push_subscriptions.create!(
         endpoint: 'https://fcm.googleapis.com/fcm/send/subscription',
         p256dh: attributes_for(:push_subscription)[:p256dh],
@@ -154,10 +171,15 @@ RSpec.describe Api::V1::PushSubscriptionsController, type: :controller do
         enabled: true,
         last_seen_at: Time.current
       )
+      delivery = subscription.push_notification_deliveries.create!(
+        user: user, notification_type: 'test', status: 'sent', title: 'Test', body: 'Test push', url: '/terms',
+        sent_at: Time.current
+      )
 
       delete :destroy, params: { id: subscription.id }
 
       expect(user.push_subscriptions.where(id: subscription.id)).not_to exist
+      expect(delivery.reload.push_subscription_id).to be_nil
     end
 
     it 'deletes current user subscription by endpoint' do
@@ -208,7 +230,12 @@ RSpec.describe Api::V1::PushSubscriptionsController, type: :controller do
     end
 
     it 'defaults to the current users latest enabled subscription' do
-      subscription = create(:push_subscription, user: user)
+      subscription = create(:push_subscription, user: user, updated_at: 2.hours.ago)
+      create(:push_subscription, user: user, updated_at: 1.hour.ago)
+      subscription.push_notification_deliveries.create!(
+        user: user, title: 'Test', body: 'test', url: '/terms', notification_type: 'test',
+        status: 'failed', sent_at: 1.minute.ago
+      )
       sender = instance_double(PushNotificationSender)
       allow(PushNotificationSender).to receive(:new).with(subscription).and_return(sender)
       allow(sender).to receive(:call)

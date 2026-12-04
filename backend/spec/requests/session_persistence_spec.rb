@@ -12,8 +12,8 @@ RSpec.describe 'Session persistence', type: :request do
   end
 
   it 'rejects a stale tab schedule update after switching accounts in the same browser', :aggregate_failures do
-    first_account = create(:user, password: 'password123', notification_interval_hours: 2)
-    second_account = create(:user, password: 'password123', notification_interval_hours: 4)
+    first_account = create(:user, password: 'password123', notification_interval_minutes: 120)
+    second_account = create(:user, password: 'password123', notification_interval_minutes: 240)
     current_user_path = '/api/v1/current_user'
 
     post '/api/v1/sessions', params: { session: { email: first_account.email, password: 'password123' } }, as: :json
@@ -24,23 +24,23 @@ RSpec.describe 'Session persistence', type: :request do
     post '/api/v1/sessions', params: { session: { email: second_account.email, password: 'password123' } }, as: :json
     expect(response).to have_http_status(:ok)
     expect(response.headers.key?('Set-Cookie')).to be(true)
-    stale_settings = { notification_interval_hours: 8, notifications_paused: true }
+    stale_settings = { notification_interval_minutes: 480, notifications_enabled: false }
     expect do
       patch current_user_path, params: { expected_user_id: stale_user_id, user: stale_settings }, as: :json
-    end.not_to change { [first_account.reload.attributes, second_account.reload.attributes] }
+    end.not_to change { [first_account, second_account].map { |user| user.reload.user_settings.attributes } }
     expect(response).to have_http_status(:conflict)
     expect(response.headers.key?('Set-Cookie')).to be(false)
 
     get current_user_path, as: :json
-    expect(json_response).to include(id: second_account.id, notification_interval_hours: 4, notifications_paused: false)
+    expect(json_response).to include(id: second_account.id, notification_interval_minutes: 240, notifications_enabled: true)
     schedule = {
-      notifications_paused: true, notification_allowed_start_hour: 19, notification_allowed_end_hour: 7,
-      notification_time_zone: 'Europe/Kyiv'
+      notifications_enabled: false, notification_allowed_start_hour: 19, notification_allowed_end_hour: 7,
+      time_zone: 'Europe/Kyiv'
     }
     patch current_user_path, params: { expected_user_id: second_account.id, user: schedule }, as: :json
     expect(response).to have_http_status(:ok)
     expect(response.headers.key?('Set-Cookie')).to be(false)
-    expected_schedule = schedule.merge(id: second_account.id, notification_interval_hours: 4)
+    expected_schedule = schedule.merge(id: second_account.id, notification_interval_minutes: 240)
     expect(json_response).to include(expected_schedule)
     expect(second_account.reload).to have_attributes(expected_schedule)
 
@@ -49,26 +49,26 @@ RSpec.describe 'Session persistence', type: :request do
   end
 
   it 'persists an explicit interval after another write changes it during authentication', :aggregate_failures do
-    account = create(:user, password: 'password123', notification_interval_hours: 1)
+    account = create(:user, password: 'password123', notification_interval_minutes: 60)
     post '/api/v1/sessions', params: { session: { email: account.email, password: 'password123' } }, as: :json
     expect(response).to have_http_status(:ok)
 
     allow(User).to receive(:serialize_from_session).and_wrap_original do |deserialize, *args|
       deserialize.call(*args).tap do |authenticated_user|
-        expect(authenticated_user.notification_interval_hours).to eq(1)
-        User.find(account.id).update!(notification_interval_hours: 2, notifications_paused: true,
-                                      notification_time_zone: 'Europe/Kyiv')
+        expect(authenticated_user.notification_interval_minutes).to eq(60)
+        User.find(account.id).update!(notification_interval_minutes: 120, notifications_enabled: false,
+                                      time_zone: 'Europe/Kyiv')
       end
     end
 
     patch '/api/v1/current_user', params: {
-      expected_user_id: account.id, user: { notification_interval_hours: 1 }
+      expected_user_id: account.id, user: { notification_interval_minutes: 60 }
     }, as: :json
 
     expect(response).to have_http_status(:ok)
     expect(response.headers.key?('Set-Cookie')).to be(false)
     expected_schedule = {
-      notification_interval_hours: 1, notifications_paused: true, notification_time_zone: 'Europe/Kyiv'
+      notification_interval_minutes: 60, notifications_enabled: false, time_zone: 'Europe/Kyiv'
     }
     expect(json_response).to include(expected_schedule)
     expect(account.reload).to have_attributes(expected_schedule)

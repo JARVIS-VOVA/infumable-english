@@ -3,7 +3,7 @@
 class Api::V1::SourcesController < ApplicationController
   TERMS_PAGE_SIZE = 10
 
-  around_action :read_source, only: %i[show terms]
+  before_action :read_source, only: %i[show terms]
 
   def index
     no_store
@@ -18,7 +18,7 @@ class Api::V1::SourcesController < ApplicationController
 
   def create
     no_store
-    attributes = params.expect(source: [:title, :is_public])
+    attributes = params.expect(source: [:title])
     if params[:source].key?(:text) || params[:source].key?(:files)
       return render json: { errors: ['Preview and confirm text imports before saving.'] }, status: :unprocessable_content
     end
@@ -35,7 +35,7 @@ class Api::V1::SourcesController < ApplicationController
   end
 
   def terms
-    scope = @source.terms.in_source_order.with_observed_frequency
+    scope = @source.terms.in_source_order
     learnt = params[:learnt]
     scope = scope.with_learnt_status(learnt == 'true') if source_owner? && %w[true false].include?(learnt)
 
@@ -51,17 +51,7 @@ class Api::V1::SourcesController < ApplicationController
     attributes = params.require(:source)
     raise ActionController::ParameterMissing, :source unless attributes.is_a?(ActionController::Parameters)
 
-    if attributes.key?(:push_enabled) && ![true, false].include?(attributes[:push_enabled])
-      return render json: { errors: ['Push enabled must be a boolean'] }, status: :unprocessable_content
-    end
-
-    target_language = attributes[:target_language]
-    unless target_language.nil? || target_language.is_a?(String)
-      return render json: { errors: ['Target language must be a language code or null'] },
-                    status: :unprocessable_content
-    end
-
-    if source.with_learning_lock { source.update(attributes.permit(:title, :is_public, :target_language, :push_enabled)) }
+    if source.with_learning_lock { source.update(attributes.permit(:title)) }
       return render json: SourceBlueprint.render_as_hash(source, view: :owner), status: :accepted
     end
 
@@ -80,7 +70,7 @@ class Api::V1::SourcesController < ApplicationController
 
   def public_index
     no_store
-    sources_scope = Source.publicly_available.with_terms_count.includes(:user).order(created_at: :desc, id: :desc)
+    sources_scope = Source.with_terms_count.includes(:user).order(created_at: :desc, id: :desc)
     sources, pagination_meta = paginate(sources_scope)
 
     render json: {
@@ -92,7 +82,6 @@ class Api::V1::SourcesController < ApplicationController
   def clone
     no_store
     copied_source = Source.find(params[:id]).copy_to_user(current_user)
-    return head :forbidden unless copied_source
 
     render json: SourceBlueprint.render_as_hash(copied_source, view: :with_terms), status: :created
   end
@@ -102,11 +91,6 @@ class Api::V1::SourcesController < ApplicationController
   def read_source
     no_store
     @source = Source.find(params[:id])
-    return yield if source_owner?
-
-    @source.with_lock('FOR SHARE') do
-      @source.is_public? ? yield : head(:forbidden)
-    end
   end
 
   def source_owner?
@@ -114,7 +98,7 @@ class Api::V1::SourcesController < ApplicationController
   end
 
   def owner_source_details
-    progress = SourceLearningProgress.for(@source, current_user)
+    progress = SourceLearningProgress.for(@source)
     SourceBlueprint.render_as_hash(@source, view: :owner, terms_count: progress.fetch(:terms_count)).merge(
       progress,
       reset_progress_snapshot: RecallSnapshot.issue(source: @source, channel: 'source_reset')

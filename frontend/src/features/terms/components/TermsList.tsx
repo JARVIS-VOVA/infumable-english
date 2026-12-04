@@ -4,7 +4,6 @@ import { useTerm, useTerms } from '../api/getTerms'
 import { useDeleteTerm } from '../api/deleteTerm'
 import { TermForm } from './TermForm'
 import { TermProgress } from './TermProgress'
-import { AutomaticTranslationLabel } from './AutomaticTranslationLabel'
 import { PushReviewActions } from './PushReviewActions'
 import { Card, IconButton, Button } from 'src/features/shared/components/ui'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
@@ -188,6 +187,7 @@ export const TermsList: React.FC = () => {
                             key={reviewRoute}
                             presentationId={pushReview}
                             termId={term.id}
+                            alreadyAnswered={pushAnswer === 'answered'}
                             unconfirmed={answerUnconfirmed}
                             onUnconfirmedChange={setAnswerUnconfirmed}
                           >
@@ -215,7 +215,6 @@ const TermDetails = ({ term }: { term: Term }) => (
     <div className="bg-slate-50 dark:bg-black/20 p-4 sm:p-5 rounded-xl">
       <span className="text-[10px] uppercase font-black tracking-[0.3em] text-slate-400 dark:text-slate-500 block mb-3 leading-none">Definition</span>
       <p className="text-slate-800 dark:text-slate-100 leading-relaxed font-medium text-lg sm:text-xl [overflow-wrap:anywhere]">{term.meaning}</p>
-      {term.automaticTranslation && <AutomaticTranslationLabel />}
     </div>
     <TermProgress term={term} />
     {term.example && (

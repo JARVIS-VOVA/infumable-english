@@ -8,11 +8,12 @@ type UpdateCurrentUserDTO = {
   user: {
     username?: string;
     notificationsEnabled?: boolean;
-    notificationsPaused?: boolean;
-    notificationIntervalHours?: number;
+    notificationIntervalMinutes?: number;
     notificationAllowedStartHour?: number;
     notificationAllowedEndHour?: number;
-    notificationTimeZone?: string;
+    timeZone?: string;
+    learningThreshold?: number;
+    translationLanguage?: string | null;
   };
 }
 

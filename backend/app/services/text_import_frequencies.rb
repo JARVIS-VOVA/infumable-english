@@ -29,21 +29,6 @@ class TextImportFrequencies
     counts
   end
 
-  def self.totals_for!(source, counts)
-    counts.keys.each_slice(1_000).each_with_object({}) do |keys, totals|
-      current = source.phrase_frequencies.where(phrase_key: keys).pluck(:phrase_key, :occurrences).to_h
-      keys.each do |key|
-        total = current.fetch(key, 0) + counts.fetch(key)
-        # NOTE: Preview and dictionary frequencies are represented by JavaScript numbers.
-        if total > MAX_SAFE_INTEGER
-          raise InexactTotal, 'This import would make a word frequency too large to represent exactly.'
-        end
-
-        totals[key] = total
-      end
-    end
-  end
-
   def self.valid_candidate?(key)
     return false unless key.is_a?(String) && key.valid_encoding? && Term.phrase_key(key) == key
     return false if key.match?(VocabularyWords::EMOJI) || key.match?(VocabularyWords::DECORATIVE_MARK)

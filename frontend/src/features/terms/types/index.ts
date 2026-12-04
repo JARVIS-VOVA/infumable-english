@@ -2,13 +2,10 @@ export type Term = {
   id: number;
   phrase: string;
   meaning: string | null;
-  automaticTranslation?: boolean;
-  contentVersion: number;
   learnt?: boolean;
-  learningScore?: number;
   learningThreshold?: number;
   successCount?: number;
-  nextReviewAt?: string | null;
+  lastReviewedAt?: string | null;
   learningSnapshot?: string;
   priority?: number;
   observedFrequency?: number | null;
@@ -17,10 +14,9 @@ export type Term = {
 };
 
 export type CreateTermDTO = {
-  term: Omit<Term, 'id' | 'contentVersion' | 'automaticTranslation'>;
+  term: Omit<Term, 'id'>;
 };
 
 export type UpdateTermDTO = {
   term: Partial<Pick<Term, 'phrase' | 'meaning'>>;
-  expectedContentVersion?: number;
 };

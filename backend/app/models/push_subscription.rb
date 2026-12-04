@@ -2,21 +2,26 @@
 
 class PushSubscription < ApplicationRecord
   belongs_to :user
-  has_many :push_notification_deliveries, dependent: :nullify
+  # NOTE: The foreign key nullifies deliveries after the subscription row is locked for deletion.
+  has_many :push_notification_deliveries
 
   scope :enabled, -> { where(enabled: true) }
 
   validates :endpoint, :p256dh, :auth, :last_seen_at, presence: true
   validates :enabled, inclusion: { in: [true, false] }
   validates :endpoint, uniqueness: true
-  validates :failure_count, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
   validate :endpoint_is_safe, if: :will_save_change_to_endpoint?
   validate :push_keys_are_valid, if: :push_keys_changed?
 
-  before_update :advance_review_revision
-
   def self.disable_for_sign_out
-    where(enabled: true).update_all(['enabled = ?, review_revision = review_revision + 1', false])
+    transaction do
+      order(:id).lock.each do |subscription|
+        subscription.update_columns(enabled: false) if subscription.enabled?
+        subscription.push_notification_deliveries.where(notification_type: 'term_review', status: 'sent')
+                    .where.not('metadata @> ?', { revoked: true }.to_json)
+                    .update_all(%q(metadata = metadata || '{"revoked": true}'::jsonb))
+      end
+    end
   end
 
   def matches_browser_keys?(keys)
@@ -26,30 +31,6 @@ class PushSubscription < ApplicationRecord
 
   def device_name
     self[:device_name].presence || auto_device_name
-  end
-
-  def healthy?
-    last_delivery_status.blank? || last_delivery_status == 'sent'
-  end
-
-  def record_delivery_success!
-    update!(
-      last_delivery_status: 'sent',
-      last_delivery_error: nil,
-      last_delivery_at: Time.current,
-      last_successful_delivery_at: Time.current,
-      failure_count: 0
-    )
-  end
-
-  def record_delivery_failure!(error_message:)
-    update!(
-      last_delivery_status: 'failed',
-      last_delivery_error: error_message,
-      last_delivery_at: Time.current,
-      last_failed_delivery_at: Time.current,
-      failure_count: failure_count + 1
-    )
   end
 
   def browser_name
@@ -76,12 +57,6 @@ class PushSubscription < ApplicationRecord
   end
 
   private
-
-  def advance_review_revision
-    if will_save_change_to_enabled? || will_save_change_to_user_id? || will_save_change_to_endpoint? || push_keys_changed?
-      self.review_revision += 1
-    end
-  end
 
   def push_keys_changed?
     new_record? || will_save_change_to_p256dh? || will_save_change_to_auth?

@@ -15,6 +15,7 @@ RSpec.describe Api::V1::PushNotificationDeliveriesController, type: :controller 
       )
       user.push_notification_deliveries.create!(
         push_subscription: subscription,
+        notification_type: 'test',
         status: 'sent',
         title: 'Infumable English',
         body: 'hello - привіт',

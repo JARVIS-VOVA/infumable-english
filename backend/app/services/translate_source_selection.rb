@@ -25,13 +25,13 @@ class TranslateSourceSelection
     invalid_response: ['returned an unreadable translation response.', :bad_gateway]
   }.freeze
 
-  def initialize(source:, selection:, provider:)
+  def initialize(source:, selection:, connection:, model:)
     @source = source
     @selection = selection
     @term_ids = selection.keys
-    @provider = provider
-    @provider_name = PROVIDER_NAMES.fetch(provider)
-    @transport = TranslationProvider.new(provider: provider, model: TranslationProvider::DEFAULT_MODEL)
+    @connection_id = connection.id
+    @provider_name = PROVIDER_NAMES.fetch(connection.provider)
+    @transport = TranslationProvider.new(provider: connection.provider, model: model)
   end
 
   def call
@@ -52,8 +52,6 @@ class TranslateSourceSelection
 
   def capture_batch
     @source.with_learning_lock do
-      raise Error, 'Set a target language for this source before translating.' unless @source.target_language_for_translation
-
       stored_phrases = @source.terms.where(id: @term_ids).pluck(:id, :phrase).to_h
       if stored_phrases.size != @term_ids.size
         raise Error, 'Choose saved cards with an English word or phrase from this source.'
@@ -65,6 +63,8 @@ class TranslateSourceSelection
 
       @credential = credential_identity(connection)
       snapshot = TranslationBatch.capture(source: @source, term_ids: @term_ids, include_translated: true)
+      raise Error, 'Set your translation language in Settings before translating.' unless snapshot.target_language
+
       TranslationBatch.new(source: @source, snapshot: snapshot)
     end
   end
@@ -73,7 +73,7 @@ class TranslateSourceSelection
     @source.with_learning_lock do
       key = current_key!
       language, phrases = batch.current_phrases(include_translated: true)
-      raise Error.new('The source language changed. Review the selection and try again.', :conflict) unless language
+      raise Error.new('The selected cards are unavailable. Reload the source and try again.', :conflict) unless language
 
       verify_selected_phrases!(phrases)
       [language, phrases, key]
@@ -84,7 +84,7 @@ class TranslateSourceSelection
     @source.with_learning_lock do
       current_key!
       outcomes = batch.apply(translations, card_ids: @term_ids)
-      cards = @source.terms.where(id: @term_ids).with_observed_frequency.index_by(&:id)
+      cards = @source.terms.where(id: @term_ids).index_by(&:id)
       outcomes.map do |id, outcome|
         card = cards[id]
         { id: id, outcome: outcome,
@@ -94,7 +94,7 @@ class TranslateSourceSelection
   end
 
   def provider_connection
-    @source.user.translation_provider_keys.connected.lock.find_by(provider: @provider)
+    @source.user.ai_provider_keys.connected.lock.find_by(id: @connection_id)
   end
 
   def current_key!

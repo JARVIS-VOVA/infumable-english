@@ -15,7 +15,7 @@ class RecallMatches
     return unless key
 
     pairs = known_pairs || learnt_pairs(user, [key.first], excluding_source_id: term.source_id)
-    RecallRules.new(term).mark_learnt(term, at: Time.current) if pairs.include?(key)
+    RecallRules.new(user).mark_learnt(term, at: Time.current) if pairs.include?(key)
   end
 
   def self.propagate(term, user, at:)
@@ -26,7 +26,7 @@ class RecallMatches
         .matching_phrase_keys(key.first).find_each do |card|
       next unless pair(card.phrase, card.meaning) == key
 
-      RecallRules.new(card).mark_learnt(card, at: at)
+      RecallRules.new(user).mark_learnt(card, at: at)
       card.save!
     end
   end

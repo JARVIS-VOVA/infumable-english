@@ -10,15 +10,16 @@ import { invalidateVocabulary } from '../api/invalidateVocabulary'
 type Props = {
   presentationId: string
   termId: number
+  alreadyAnswered?: boolean
   unconfirmed: boolean
   onUnconfirmedChange: (unconfirmed: boolean) => void
   children: ReactNode
 }
 
-export const PushReviewActions = ({ presentationId, termId, unconfirmed, onUnconfirmedChange, children }: Props) => {
+export const PushReviewActions = ({ presentationId, termId, alreadyAnswered, unconfirmed, onUnconfirmedChange, children }: Props) => {
   const queryClient = useQueryClient()
   const answerHintId = useId()
-  const [status, setStatus] = useState<'ready' | 'saving' | 'saved' | 'unavailable' | 'answered'>('ready')
+  const [status, setStatus] = useState<'ready' | 'saving' | 'saved' | 'unavailable' | 'answered'>(alreadyAnswered ? 'answered' : 'ready')
   const [definitionVisible, setDefinitionVisible] = useState(false)
   const submitting = useRef(false)
   const mounted = useRef(false)

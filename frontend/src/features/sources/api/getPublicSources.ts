@@ -11,8 +11,8 @@ type GetPublicSourcesParams = {
 
 type PublicSourcesResponse = { data: PublicSource[]; meta?: PaginationMeta }
 
-const isPublicSourceRow = (source: PublicSource) =>
-  Number.isSafeInteger(source?.id) && source.id > 0 && typeof source.title === 'string' && source.isPublic === true &&
+const validPublicSourceRow = (source: PublicSource) =>
+  Number.isSafeInteger(source?.id) && source.id > 0 && typeof source.title === 'string' &&
   (source.authorUsername === undefined || typeof source.authorUsername === 'string') &&
   (source.termsCount === undefined || (Number.isSafeInteger(source.termsCount) && source.termsCount >= 0))
 
@@ -20,7 +20,7 @@ export const getPublicSources = async ({ page, perPage }: GetPublicSourcesParams
   const { data } = await readWithDeadline(signal, (requestSignal) =>
     api.get<PublicSourcesResponse>('/api/v1/sources/public', { params: { page, perPage }, signal: requestSignal }),
   )
-  if (!Array.isArray(data?.data) || !data.data.every(isPublicSourceRow)) {
+  if (!Array.isArray(data?.data) || !data.data.every(validPublicSourceRow)) {
     throw new Error('Invalid public sources response')
   }
   if (data.meta !== undefined && (!Number.isSafeInteger(data.meta?.currentPage) || data.meta.currentPage < 1 ||

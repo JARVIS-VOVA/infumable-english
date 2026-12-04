@@ -12,7 +12,7 @@ import { TermsList } from './TermsList'
 vi.mock('src/lib/axios', () => ({ default: { get: vi.fn(), patch: vi.fn(), post: vi.fn(), delete: vi.fn() } }))
 vi.mock('src/features/notifications/api/pushNotifications', () => ({ getCurrentPushSubscription: vi.fn() }))
 
-const term = { id: 7, phrase: 'hello', meaning: 'привіт', learnt: false, learningScore: 0, learningThreshold: 3 }
+const term = { id: 7, phrase: 'hello', meaning: 'привіт', learnt: false, successCount: 0, learningThreshold: 3 }
 const presentationId = 'b3d292cd-79fe-422f-9300-46bc5131ec4d'
 const reviewPath = `/terms?term_id=7&push_review=${presentationId}`
 const subscription = { endpoint: 'https://fcm.example/device', keys: { p256dh: 'public-key', auth: 'secret' } }
@@ -77,27 +77,26 @@ it.each(['/terms?mark_learnt_term_id=7', '/terms?term_id=7'])('opens and reloads
   expect(api.post).not.toHaveBeenCalled()
 })
 
-it('labels only the automatic definition and opens it in the existing editor', async () => {
+it('opens an existing definition in the editor', async () => {
   vi.mocked(api.get).mockResolvedValue({ data: {
     data: [
-      { ...term, automaticTranslation: true, contentVersion: 1 },
-      { id: 8, phrase: 'manual', meaning: 'ручний', automaticTranslation: false, contentVersion: 0 },
-      { id: 9, phrase: 'blank', meaning: null, contentVersion: 0 },
+      { ...term},
+      { id: 8, phrase: 'manual', meaning: 'ручний'},
+      { id: 9, phrase: 'blank', meaning: null},
     ],
     meta: { totalCount: 3 },
   } })
   const user = userEvent.setup()
   renderTerms('/terms')
 
-  expect(await screen.findAllByText('Automatic translation')).toHaveLength(1)
-  const [edit] = screen.getAllByRole('button', { name: 'Edit term' })
+  const [edit] = await screen.findAllByRole('button', { name: 'Edit term' })
   await user.click(edit)
 
   expect(screen.getByLabelText<HTMLInputElement>('Definition').value).toBe(term.meaning)
 })
 
 it('opens the selected push card and reveals its definition before an explicit answer', async () => {
-  const selectedTerm = { ...term, learningScore: 1 }
+  const selectedTerm = { ...term, successCount: 1 }
   vi.mocked(api.get).mockResolvedValue({ data: selectedTerm })
   vi.mocked(api.post).mockImplementation(async () => {
     vi.mocked(api.get).mockResolvedValue({ data: term })
@@ -138,7 +137,7 @@ it('opens the selected push card and reveals its definition before an explicit a
 it('explains self-assessment, waits for an explicit choice and disables both answers while saving', async () => {
   let confirmAnswer: () => void = () => undefined
   vi.mocked(api.post).mockImplementation(() => new Promise((resolve) => {
-    confirmAnswer = () => resolve({ data: { card: { ...term, learningScore: 1 } } })
+    confirmAnswer = () => resolve({ data: { card: { ...term, successCount: 1 } } })
   }))
   renderTerms(reviewPath)
   const description = 'One correct meaning is enough to choose Remember.'
@@ -194,9 +193,9 @@ it.each([
   { outcome: 'was saved', currentScore: 2, choice: 'Remember', answer: 'remember', savedScore: 2 },
   { outcome: 'was lost', currentScore: 1, choice: 'Forgot', answer: 'forgot', savedScore: 0 },
 ])('reads the current card after reconnect when the answer $outcome', async ({ currentScore, choice, answer, savedScore }) => {
-  const selectedTerm = { ...term, learningScore: 1 }
-  const currentTerm = { ...selectedTerm, learningScore: currentScore }
-  const savedTerm = { ...currentTerm, learningScore: savedScore }
+  const selectedTerm = { ...term, successCount: 1 }
+  const currentTerm = { ...selectedTerm, successCount: currentScore }
+  const savedTerm = { ...currentTerm, successCount: savedScore }
   let loseResponse = () => {}
   vi.mocked(api.get).mockResolvedValueOnce({ data: selectedTerm }).mockResolvedValue({ data: currentTerm })
   vi.mocked(api.post).mockImplementationOnce(() => new Promise((_, reject) => {
@@ -251,7 +250,7 @@ it.each([
 
 it('shows the unconfirmed push answer before loading the card and checks access again on reconnect', async () => {
   onlineManager.setOnline(false)
-  vi.mocked(api.get).mockResolvedValueOnce({ data: { ...term, learningScore: 1 } })
+  vi.mocked(api.get).mockResolvedValueOnce({ data: { ...term, successCount: 1 } })
   const view = renderTermsWithAppProviders(`${reviewPath}&push_answer=unconfirmed`)
 
   try {
@@ -287,10 +286,10 @@ it('shows the unconfirmed push answer before loading the card and checks access 
 })
 
 it.each(['online', 'offline'])('authorizes a fresh card when opening an unconfirmed push link from the same cached word while %s', async (connection) => {
-  const cachedTerm = { ...term, phrase: 'cached word', meaning: 'cached definition', learningScore: 1 }
+  const cachedTerm = { ...term, phrase: 'cached word', meaning: 'cached definition', successCount: 1 }
   let loadCurrentTerm: () => void = () => undefined
   vi.mocked(api.get).mockResolvedValueOnce({ data: cachedTerm }).mockImplementationOnce(() => new Promise((resolve) => {
-    loadCurrentTerm = () => resolve({ data: { ...term, learningScore: 2 } })
+    loadCurrentTerm = () => resolve({ data: { ...term, successCount: 2 } })
   }))
   const user = userEvent.setup()
   const view = renderTermsWithAppProviders(
@@ -333,9 +332,9 @@ it.each(['online', 'offline'])('authorizes a fresh card when opening an unconfir
 it('keeps an ambiguous answer through a failed card refresh before the browser reports a disconnect', async () => {
   const networkError = new Error('The connection dropped before the response')
   vi.mocked(api.get)
-    .mockResolvedValueOnce({ data: { ...term, learningScore: 1 } })
+    .mockResolvedValueOnce({ data: { ...term, successCount: 1 } })
     .mockRejectedValueOnce(networkError)
-    .mockResolvedValue({ data: { ...term, learningScore: 2 } })
+    .mockResolvedValue({ data: { ...term, successCount: 2 } })
   vi.mocked(api.post).mockRejectedValueOnce(networkError)
   const user = userEvent.setup()
   const view = renderTermsWithAppProviders(
@@ -381,11 +380,11 @@ it('restarts an in-flight card read on reconnect and ignores its late network er
   const networkError = new Error('The connection dropped before the response')
   let failOldRead: () => void = () => undefined
   vi.mocked(api.get)
-    .mockResolvedValueOnce({ data: { ...term, learningScore: 1 } })
+    .mockResolvedValueOnce({ data: { ...term, successCount: 1 } })
     .mockImplementationOnce(() => new Promise((_, reject) => {
       failOldRead = () => reject(networkError)
     }))
-    .mockResolvedValueOnce({ data: { ...term, learningScore: 2 } })
+    .mockResolvedValueOnce({ data: { ...term, successCount: 2 } })
   vi.mocked(api.post).mockRejectedValueOnce(networkError)
   const user = userEvent.setup()
   const view = renderTermsWithAppProviders(reviewPath)
@@ -424,7 +423,7 @@ function BrowserBack() {
 
 it.each(['succeeds', 'fails'])('waits for the current account to authorize a revisited push card when an old answer $0', async (outcome) => {
   const otherTerm = { ...term, id: 8, phrase: 'another word' }
-  const savedCard = { ...term, phrase: 'previous account word', learningScore: 1 }
+  const savedCard = { ...term, phrase: 'previous account word', successCount: 1 }
   let finishOldAnswer: () => void = () => undefined
   let denyAccess: () => void = () => undefined
   const currentRead = new Promise<never>((_, reject) => {
@@ -478,8 +477,8 @@ it.each(['succeeds', 'fails'])('waits for the current account to authorize a rev
 })
 
 it('reloads an invalidated ordinary word after answering from a push card and leaving the dictionary', async () => {
-  const currentTerm = { ...term, learningScore: 2 }
-  vi.mocked(api.get).mockResolvedValue({ data: { ...term, learningScore: 1 } })
+  const currentTerm = { ...term, successCount: 2 }
+  vi.mocked(api.get).mockResolvedValue({ data: { ...term, successCount: 1 } })
   vi.mocked(api.post).mockImplementationOnce(async () => {
     vi.mocked(api.get).mockResolvedValue({ data: currentTerm })
     return { data: { card: currentTerm } }

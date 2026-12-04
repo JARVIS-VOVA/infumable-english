@@ -7,7 +7,7 @@ RSpec.describe 'Push reviews', type: :request do
   let(:source) { owner.sources.create!(title: 'Vocabulary') }
   let(:term) { source.terms.create!(phrase: 'bank', meaning: 'берег') }
   let(:subscription) { create(:push_subscription, user: owner) }
-  let(:review) { create_review(Time.current) }
+  let(:review) { create_review }
 
   before do
     host! 'api.example.test'
@@ -18,26 +18,49 @@ RSpec.describe 'Push reviews', type: :request do
 
   it 'records the first answer once across devices and rejects a conflicting answer', :aggregate_failures do
     second = create(:push_subscription, user: owner)
-    record_delivery(second)
+    second_delivery = record_delivery(second)
+    first_delivery = subscription.push_notification_deliveries.sole
 
     answer_review
     expect(response).to have_http_status(:ok)
     expect(response.headers['Cache-Control']).to eq('no-store')
     first_result = json_response
-    expect(first_result[:card]).to include(learning_score: 1, success_count: 1)
-    expect(term.reload.next_review_at).to be_present
+    expect(first_result[:card]).to include(success_count: 1)
+    expect(term.reload.last_reviewed_at).to be_present
+    expect(first_delivery.reload.metadata).to include('answered' => true, 'answer' => 'remember')
 
-    answer_review(device: second)
-    expect(json_response).to eq(first_result)
+    term.update_card({ meaning: 'bank' })
+    prior_progress = term.reload.attributes
     answer_review('forgot', device: second)
     expect(response).to have_http_status(:conflict)
-    expect(term.reload).to have_attributes(learning_score: 1, success_count: 1)
+    expect(json_response).to include(code: 'push_review_answered')
+    expect(second_delivery.reload.metadata).to include('late_answer' => 'forgot')
+    expect(second_delivery.metadata).not_to have_key('answered')
+    expect(term.reload.attributes).to eq(prior_progress)
+  end
+
+  it 'reports and acknowledges only answered notifications delivered to this browser', :aggregate_failures do
+    second = create(:push_subscription, user: owner)
+    second_delivery = record_delivery(second)
+    unrelated = record_delivery(second, scheduled_review: create_review)
+    answer_review
+
+    ids = [review.presentation_id, unrelated.metadata.fetch('presentation_id')]
+    params = { presentation_ids: ids, subscription: proof_for(second), expected_user_id: owner.id }
+    post '/api/v1/push_reviews/answered', params: params, as: :json
+    expect(json_response).to eq(presentation_ids: [review.presentation_id])
+    expect(second_delivery.reload.metadata).not_to have_key('dismissed_at')
+
+    post '/api/v1/push_reviews/dismissed', params: params, as: :json
+    expect(response).to have_http_status(:no_content)
+    expect(second_delivery.reload.metadata).to have_key('dismissed_at')
+    expect(unrelated.reload.metadata).not_to have_key('dismissed_at')
   end
 
   it 'keeps web and push answers independent and never grades on GET', :aggregate_failures do
     get "/api/v1/terms/#{term.id}", params: { mark_learnt_term_id: term.id, push_review: review.presentation_id }
     expect(response).to have_http_status(:ok)
-    expect(term.reload).to have_attributes(learning_score: 0, success_count: 0, last_reviewed_at: nil)
+    expect(term.reload).to have_attributes(success_count: 0, last_reviewed_at: nil)
     get path
     expect(response).to have_http_status(:not_found)
 
@@ -46,36 +69,37 @@ RSpec.describe 'Push reviews', type: :request do
          params: { snapshot: web, answer: 'remember' }, as: :json
     answer_review
     expect(response).to have_http_status(:ok)
-    expect(term.reload).to have_attributes(learning_score: 2, success_count: 2)
+    expect(term.reload).to have_attributes(success_count: 2)
   end
 
   it 'schedules read-only feedback once for a translated word', :aggregate_failures do
     allow(PushRecallFeedbackJob).to receive(:perform_later)
-    term.update!(learning_score: 3, learnt_at: 1.day.ago)
+    term.update!(success_count: 3, learnt_at: 1.day.ago)
 
-    2.times { answer_review('forgot') }
-
+    answer_review('forgot')
     expect(response).to have_http_status(:ok)
-    expect(term.reload).to have_attributes(learning_score: 2, learnt_at: nil, next_review_at: be_a(Time))
-    expect(PushRecallFeedbackJob).to have_received(:perform_later).with(review.id, subscription.id, 0).once
+    answer_review('forgot')
+    expect(response).to have_http_status(:conflict)
+    expect(term.reload).to have_attributes(success_count: 2, learnt_at: nil, last_reviewed_at: be_a(Time))
+    expect(PushRecallFeedbackJob).to have_received(:perform_later).with(subscription.push_notification_deliveries.sole.id).once
   end
 
   it 'records Forgot without requesting a translation when none exists', :aggregate_failures do
     allow(PushRecallFeedbackJob).to receive(:perform_later)
     term.update!(meaning: nil)
-    review.update!(snapshot: fresh_snapshot_for_same_presentation)
+    replace_review_snapshot(fresh_snapshot_for_same_presentation)
 
     answer_review('forgot')
 
     expect(response).to have_http_status(:ok)
-    expect(term.reload).to have_attributes(meaning: nil, learning_score: 0, next_review_at: be_a(Time))
+    expect(term.reload).to have_attributes(meaning: nil, success_count: 0, last_reviewed_at: be_a(Time))
     expect(PushRecallFeedbackJob).not_to have_received(:perform_later)
   end
 
   it 'rejects logout and keeps the old review revoked after a new sign-in and re-enable', :aggregate_failures do
     delete '/api/v1/sessions', params: { push_endpoint: subscription.endpoint }, as: :json
     expect(response).to have_http_status(:ok)
-    expect(subscription.reload).to have_attributes(enabled: false, review_revision: 1)
+    expect(subscription.reload).not_to be_enabled
     answer_review
     expect(response).to have_http_status(:unauthorized)
 
@@ -83,7 +107,45 @@ RSpec.describe 'Push reviews', type: :request do
     subscription.update!(enabled: true)
     answer_review
     expect(response).to have_http_status(:not_found)
-    expect(term.reload).to have_attributes(learning_score: 0, last_reviewed_at: nil)
+    expect(term.reload).to have_attributes(success_count: 0, last_reviewed_at: nil)
+  end
+
+  it 'accepts an existing review after reenabling the same owned subscription', :aggregate_failures do
+    subscription.update!(enabled: false)
+    answer_review
+    expect(response).to have_http_status(:not_found)
+
+    subscription.update!(enabled: true)
+    answer_review
+    expect(response).to have_http_status(:ok)
+    expect(term.reload.success_count).to eq(1)
+  end
+
+  it 'revokes delivered reviews for a signed-out browser even with an earlier authenticated session',
+     :aggregate_failures do
+    browser = open_browser(owner)
+    travel 1.second
+    earlier = create_review
+    delivery = record_delivery(subscription, scheduled_review: earlier)
+
+    delete '/api/v1/sessions', params: { push_endpoint: subscription.endpoint }, as: :json
+    subscription.reload.update!(enabled: true)
+
+    answer_review(client: browser, scheduled_review: earlier)
+    expect(browser.response).to have_http_status(:not_found)
+    expect(term.reload.last_reviewed_at).to be_nil
+    expect(delivery.reload).to have_attributes(push_subscription_id: subscription.id, status: 'sent')
+  end
+
+  it 'accepts an existing review with current browser keys after rotation', :aggregate_failures do
+    old_proof = proof_for(subscription)
+    subscription.update!(auth: SecureRandom.urlsafe_base64(16))
+
+    post path, params: { term_id: term.id, answer: 'remember', subscription: old_proof }, as: :json
+    expect(response).to have_http_status(:not_found)
+    answer_review
+    expect(response).to have_http_status(:ok)
+    expect(term.reload.success_count).to eq(1)
   end
 
   it 'rejects an old push when the same browser signs in to another account', :aggregate_failures do
@@ -97,7 +159,7 @@ RSpec.describe 'Push reviews', type: :request do
     expect(json_response).to include(id: other_owner.id)
     expect(subscription.reload).to have_attributes(user_id: owner.id, enabled: false)
 
-    expect { answer_review }.not_to change { [term.reload.attributes, source.learning_actions.count] }
+    expect { answer_review }.not_to change { term.reload.attributes }
     expect(response).to have_http_status(:not_found)
   end
 
@@ -114,13 +176,13 @@ RSpec.describe 'Push reviews', type: :request do
       expect(other_browser.response).to have_http_status(:not_found)
       answer_review
       expect(response).to have_http_status(:not_found)
-    end.not_to change { [term.reload.attributes, source.learning_actions.count] }
+    end.not_to change { term.reload.attributes }
 
     post '/api/v1/push_subscriptions', params: { subscription: proof_for(subscription) }, as: :json
     expect(response).to have_http_status(:created)
     expect(subscription.reload).to have_attributes(user_id: owner.id, enabled: true)
 
-    expect { answer_review }.not_to change { [term.reload.attributes, source.learning_actions.count] }
+    expect { answer_review }.not_to change { term.reload.attributes }
     expect(response).to have_http_status(:not_found)
 
     travel 1.hour
@@ -128,9 +190,8 @@ RSpec.describe 'Push reviews', type: :request do
     record_delivery(subscription, scheduled_review: fresh_review)
     answer_review(scheduled_review: fresh_review)
     expect(response).to have_http_status(:ok)
-    expect(json_response.fetch(:card)).to include(id: term.id, learning_score: 1, success_count: 1)
-    expect(term.reload).to have_attributes(learning_score: 1, success_count: 1)
-    expect(source.learning_actions.pluck(:action_id)).to eq([fresh_review.presentation_id])
+    expect(json_response.fetch(:card)).to include(id: term.id, success_count: 1)
+    expect(term.reload).to have_attributes(success_count: 1)
   end
 
   it 'revokes earlier pushes after logout without a known endpoint and leaves other sessions active',
@@ -149,8 +210,8 @@ RSpec.describe 'Push reviews', type: :request do
 
     browser.delete '/api/v1/sessions', as: :json
     expect(browser.response).to have_http_status(:ok)
-    expect(subscription.reload).to have_attributes(enabled: true, review_revision: 0)
-    expect(other_device.reload).to have_attributes(enabled: true, review_revision: 0)
+    expect(subscription.reload).to be_enabled
+    expect(other_device.reload).to be_enabled
 
     answer_review(client: browser, scheduled_review: earlier)
     expect(browser.response).to have_http_status(:unauthorized)
@@ -159,7 +220,7 @@ RSpec.describe 'Push reviews', type: :request do
     login_as_account(owner, client: browser)
     answer_review(client: browser, scheduled_review: earlier)
     expect(browser.response).to have_http_status(:not_found)
-    expect(term.reload).to have_attributes(learning_score: 0, last_reviewed_at: nil)
+    expect(term.reload).to have_attributes(success_count: 0, last_reviewed_at: nil)
 
     answer_review(device: other_device, client: other_browser, scheduled_review: earlier)
     expect(other_browser.response).to have_http_status(:ok)
@@ -169,7 +230,7 @@ RSpec.describe 'Push reviews', type: :request do
     record_delivery(subscription, scheduled_review: current)
     answer_review(client: browser, scheduled_review: current)
     expect(browser.response).to have_http_status(:ok)
-    expect(term.reload).to have_attributes(learning_score: 2, success_count: 2)
+    expect(term.reload).to have_attributes(success_count: 2)
   end
 
   it 'lets a legacy session answer after a different browser signs in again', :aggregate_failures do
@@ -190,12 +251,11 @@ RSpec.describe 'Push reviews', type: :request do
     login_as(owner.reload, scope: :user, event: :fetch)
     answer_review(device: legacy_device, client: legacy_browser)
     expect(legacy_browser.response).to have_http_status(:ok)
-    expect(term.reload.learning_score).to eq(1)
+    expect(term.reload.success_count).to eq(1)
   end
 
   it 'rejects another device, invalid browser keys, and a forged origin', :aggregate_failures do
     other_device = create(:push_subscription, user: owner)
-    review.devices.create!(push_subscription: other_device, review_revision: other_device.review_revision)
     answer_review(device: other_device)
     expect(response).to have_http_status(:not_found)
 
@@ -206,127 +266,29 @@ RSpec.describe 'Push reviews', type: :request do
     post path, params: { term_id: term.id, answer: 'remember', subscription: proof_for(subscription) },
                headers: { 'Origin' => 'https://other.example' }, as: :json
     expect(response).to have_http_status(:forbidden)
-    expect(term.reload.learning_score).to eq(0)
+    expect(term.reload.success_count).to eq(0)
   end
 
-  it 'rejects a stale card revision and a reset cycle', :aggregate_failures do
+  it 'rejects a stale card revision and accepts the refreshed presentation', :aggregate_failures do
     term.update!(meaning: 'банк')
     answer_review
     expect(response).to have_http_status(:conflict)
 
-    review.update!(snapshot: fresh_snapshot_for_same_presentation)
-    source.update!(learning_epoch: source.learning_epoch + 1)
+    replace_review_snapshot(fresh_snapshot_for_same_presentation)
     answer_review
-    expect(response).to have_http_status(:conflict)
-    expect(term.reload.learning_score).to eq(0)
+    expect(response).to have_http_status(:ok)
+    expect(term.reload.success_count).to eq(1)
   end
 
-  describe 'deletion' do
-    it 'removes the card and its receipts while keeping the imported counts', :aggregate_failures do
-      matching_card = create_matching_card
-      file_counts, form_count = record_import_counts
-      delivery = record_push_history
-      receipt = record_push_answer
-      sibling = source.terms.create!(phrase: 'King')
+  it 'keeps the delivery log after deleting a card and rejects its old answer', :aggregate_failures do
+    delivery = subscription.push_notification_deliveries.sole
+    term.destroy!
 
-      expect do
-        delete "/api/v1/terms/#{term.id}", as: :json
-      end.not_to change { matching_card.reload.attributes }
+    answer_review
 
-      expect(response).to have_http_status(:ok)
-      expect(source.terms.pluck(:id)).to eq([sibling.id])
-      expect(LearningAction.exists?(receipt.id)).to be(false)
-      expect(file_counts.reload.frequencies).to eq('bank' => 2)
-      expect(form_count.reload.occurrences).to eq(2)
-      expect_old_review_rejected(delivery, matching_card)
-    end
-
-    it 'removes the source, its cards, learning actions and imported counts', :aggregate_failures do
-      matching_card = create_matching_card
-      file_counts, form_count = record_import_counts
-      delivery = record_push_history
-      record_push_answer
-      unanswered_review = create_review(1.hour.ago)
-      record_delivery(subscription, scheduled_review: unanswered_review)
-      source.terms.create!(phrase: 'King')
-      source.learning_actions.create!(action_id: SecureRandom.uuid, request_digest: 'reset',
-                                      result: { learning_epoch: source.learning_epoch })
-
-      expect do
-        delete "/api/v1/sources/#{source.id}", as: :json
-      end.not_to change { matching_card.reload.attributes }
-
-      expect(response).to have_http_status(:no_content)
-      expect(Source.exists?(source.id)).to be(false)
-      expect(Term.exists?(source_id: source.id)).to be(false)
-      expect(LearningAction.exists?(source_id: source.id)).to be(false)
-      expect(SourceTextInput.exists?(file_counts.id)).to be(false)
-      expect(SourcePhraseFrequency.exists?(form_count.id)).to be(false)
-      expect_old_review_rejected(delivery, matching_card)
-
-      expect { answer_review(scheduled_review: unanswered_review) }.not_to(change(LearningAction, :count))
-      expect(response).to have_http_status(:not_found)
-    end
-
-    it 'rejects the answer when the source is deleted just after the card is read', :aggregate_failures do
-      cards = owner.terms
-      allow(owner).to receive(:terms).and_return(cards)
-      allow(cards).to receive(:find).with(term.id).and_wrap_original do |find, id|
-        find.call(id).tap { source.destroy! }
-      end
-      login_as(owner, scope: :user, event: :fetch)
-
-      answer_review
-
-      expect(response).to have_http_status(:not_found)
-      expect(Source.exists?(source.id)).to be(false)
-      expect(LearningAction.exists?(term_id: term.id)).to be(false)
-    end
-
-    def create_matching_card
-      other_source = owner.sources.create!(title: 'Another dictionary')
-      other_source.terms.create!(
-        phrase: 'BANK', meaning: 'берег', learning_score: 4, learning_threshold: 4, rules_version: 1,
-        success_count: 7, learnt_at: 4.days.ago, spacing_step: 2, next_review_at: 6.days.from_now,
-        last_reviewed_at: 1.day.ago, last_notified_at: 2.days.ago
-      )
-    end
-
-    def record_import_counts
-      file_counts = source.text_inputs.create!(fingerprint: 'subtitle', frequencies: { bank: 2 })
-      form_count = source.phrase_frequencies.create!(phrase_key: 'bank', occurrences: 2)
-      [file_counts, form_count]
-    end
-
-    def record_push_history
-      subscription.push_notification_deliveries.create!(
-        user: owner, term: term, title: 'bank', body: 'Remember the meaning?', url: "/terms/#{term.id}",
-        status: 'sent', sent_at: Time.current
-      )
-    end
-
-    def record_push_answer
-      term.update!(learning_score: 2, learning_threshold: 3, success_count: 2)
-      answer_review
-      expect(response).to have_http_status(:ok)
-      expect(term.reload).to have_attributes(learning_score: 3, learnt: true)
-      source.learning_actions.sole
-    end
-
-    def expect_old_review_rejected(delivery, matching_card)
-      expect(review.reload.term_id).to be_nil
-      expect(review.devices.sole.sent_at).to be_present
-      expect(delivery.reload.term_id).to be_nil
-
-      action_count = LearningAction.count
-      expect do
-        answer_review
-        expect(response).to have_http_status(:not_found)
-        answer_review('forgot', term_id: matching_card.id)
-        expect(response).to have_http_status(:not_found)
-      end.not_to change { matching_card.reload.attributes }
-      expect(LearningAction.count).to eq(action_count)
-    end
+    expect(response).to have_http_status(:not_found)
+    expect(delivery.reload).to be_present
+    expect(delivery.notifiable).to be_nil
   end
 
   it 'rejects malformed answers, browser proof and persisted snapshots', :aggregate_failures do
@@ -338,32 +300,36 @@ RSpec.describe 'Push reviews', type: :request do
                as: :json
     expect(response).to have_http_status(:bad_request)
 
-    review.update!(snapshot: RecallSnapshot.issue(source: source, term: term, channel: 'web'))
+    replace_review_snapshot(RecallSnapshot.issue(source: source, term: term, channel: 'web'))
     answer_review
     expect(response).to have_http_status(:bad_request)
   end
 
   it 'rejects a persisted push snapshot for a different card' do
     other_card = source.terms.create!(phrase: 'shore')
-    review.update!(snapshot: fresh_snapshot_for_same_presentation(other_card))
+    replace_review_snapshot(fresh_snapshot_for_same_presentation(other_card))
 
     answer_review
 
     expect(response).to have_http_status(:bad_request)
   end
 
-  def create_review(slot_at)
+  def create_review(_slot_at = nil)
     snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'push')
-    ScheduledTermPush.create!(
-      user: owner, term: term, slot_at: slot_at, snapshot: snapshot,
-      presentation_id: RecallSnapshot.read(snapshot).presentation_id
-    )
+    Struct.new(:snapshot, :presentation_id).new(snapshot, RecallSnapshot.read(snapshot).presentation_id)
   end
 
   def record_delivery(device, scheduled_review: review)
-    scheduled_review.devices.create!(
-      push_subscription: device, review_revision: device.review_revision, sent_at: Time.current
+    device.push_notification_deliveries.create!(
+      user: owner, notifiable: term, status: 'sent', notification_type: 'term_review',
+      title: 'Review', body: term.phrase, url: '/terms', sent_at: Time.current,
+      metadata: { snapshot: scheduled_review.snapshot, presentation_id: scheduled_review.presentation_id }
     )
+  end
+
+  def replace_review_snapshot(snapshot)
+    delivery = subscription.push_notification_deliveries.sole
+    delivery.update!(metadata: delivery.metadata.merge('snapshot' => snapshot))
   end
 
   def path(scheduled_review = review)
