@@ -86,10 +86,10 @@ RSpec.describe 'Vocabulary data integrity', type: :request do
 
     expect(response).to have_http_status(:accepted)
     expect(json_response).to include(
-      id: other_term.id, source_id: other_source.id, phrase: 'river bank', meaning: 'brzeg rzeki'
+      id: other_term.id, source_id: other_source.id, phrase: 'River bank', meaning: 'brzeg rzeki'
     )
     expect(other_term.reload).to have_attributes(
-      source_id: other_source.id, phrase: 'river bank', meaning: 'brzeg rzeki'
+      source_id: other_source.id, phrase: 'River bank', meaning: 'brzeg rzeki'
     )
   end
 

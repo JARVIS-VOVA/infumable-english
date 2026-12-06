@@ -234,7 +234,7 @@ RSpec.describe 'Excel term import', type: :request do
 
     expect(response).to have_http_status(:created)
     expect(json_response).to match([
-      a_hash_including(source_id: other_source.id, phrase: 'BANK', meaning: nil, learnt: false),
+      a_hash_including(source_id: other_source.id, phrase: 'Bank', meaning: nil, learnt: false),
       a_hash_including(source_id: source.id, meaning: 'shore')
     ])
     expect(source.terms.pluck(:meaning)).to contain_exactly('institution', 'shore')
@@ -301,7 +301,7 @@ RSpec.describe 'Excel term import', type: :request do
 
   it 'resets priority when renaming or recreating a card', :aggregate_failures do
     frequencies = [{ key: 'king', occurrences: 2 }, { key: 'knight', occurrences: 1 }]
-    post '/api/v1/text_imports', params: { source: { title: 'Text import' }, frequencies: }, as: :json
+    post '/api/v1/text_imports', params: { source_id: source.id, frequencies: }, as: :json
     expect(response).to have_http_status(:ok)
     source_id = json_response.fetch(:id)
     get "/api/v1/sources/#{source_id}/terms"

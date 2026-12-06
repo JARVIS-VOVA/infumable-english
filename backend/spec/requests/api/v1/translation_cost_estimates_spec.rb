@@ -144,6 +144,7 @@ RSpec.describe 'Source translation cost estimates', type: :request do
 
     owner.update!(translation_language: 'pt-br')
     travel 91.days
+    sign_in(owner)
     estimate([card.id])
     expect(json_response).to include(estimate: nil)
     expect(Net::HTTP).not_to have_received(:new)

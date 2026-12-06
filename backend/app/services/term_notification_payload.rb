@@ -9,7 +9,7 @@ class TermNotificationPayload
     def for(term, snapshot: nil, subscription: nil)
       review = RecallSnapshot.read(snapshot)
       if subscription&.enabled? && review&.channel == 'push' &&
-         review.matches?(subscription.user, term.source, term.id) && review.current?(term.source, term)
+         review.matches?(subscription.user, term.source, term.id)
         return review_payload(term, review.presentation_id, snapshot)
       end
 

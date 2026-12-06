@@ -10,7 +10,7 @@ import { useCreateSource } from '../api/createSource'
 import { useUpdateSource } from '../api/updateSource'
 import type { Source } from '../types'
 import { RequestState } from 'src/features/shared/components/RequestState'
-import TextAnalyzer from './TextAnalyzer'
+import { SourceProgressSummary } from './SourceProgressSummary'
 
 const PAGE_SIZE = 8
 
@@ -21,7 +21,6 @@ const MySourcesPage: React.FC = () => {
   const createSourceMutation = useCreateSource()
   const updateSourceMutation = useUpdateSource()
   const [title, setTitle] = React.useState('')
-  const [showTextAnalyzer, setShowTextAnalyzer] = React.useState(false)
   const [editingId, setEditingId] = React.useState<number | null>(null)
   const [editTitle, setEditTitle] = React.useState('')
 
@@ -94,17 +93,6 @@ const MySourcesPage: React.FC = () => {
               Create
             </Button>
           </form>
-          <Button
-            type="button"
-            variant="outline"
-            className="mt-3"
-            aria-expanded={showTextAnalyzer}
-            aria-controls="text-analyzer"
-            onClick={() => setShowTextAnalyzer((show) => !show)}
-          >
-            Create from text
-          </Button>
-          <TextAnalyzer id="text-analyzer" open={showTextAnalyzer} />
         </Card>
 
         <Card padding="lg">
@@ -156,6 +144,7 @@ const MySourcesPage: React.FC = () => {
                         {source.termsCount || 0} terms
                       </span>
                     </div>
+                    <SourceProgressSummary progress={source} />
                   </>
                 )}
               </div>

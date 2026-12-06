@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Api::V1::PushReviewsController < ApplicationController
+  skip_after_action :record_account_activity, only: %i[answered dismissed]
   rescue_from RecordRecall::Invalid, with: :render_invalid
 
   def create
@@ -48,7 +49,6 @@ class Api::V1::PushReviewsController < ApplicationController
   private
 
   def with_answered_deliveries
-    request.session_options[:skip] = true
     return head :conflict if params[:expected_user_id].to_s != current_user.id.to_s
 
     ids = params.expect(presentation_ids: [])
@@ -123,8 +123,6 @@ class Api::V1::PushReviewsController < ApplicationController
     deliveries = subscription.push_notification_deliveries.where(
       user: current_user, notifiable: term, status: 'sent', notification_type: 'term_review'
     )
-    signed_in_at = session[:push_review_signed_in_at]
-    deliveries = deliveries.where('sent_at > ?', Time.iso8601(signed_in_at)) if signed_in_at
     metadata = { presentation_id: presentation_id }
     deliveries.where('metadata @> ?', metadata.to_json)
               .where.not('metadata @> ?', { revoked: true }.to_json).take!

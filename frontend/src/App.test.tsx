@@ -145,14 +145,16 @@ it.each(['/terms', '/terms?term_id=7'])('keeps the draft on %s through backgroun
   expect(screen.queryByRole('heading', { name: 'loaded word' })).toBeNull()
 })
 
-const renderAuthenticationForm = (path: string, status: number) => {
+const renderAuthenticationForm = (path: string, status: number, card?: { id: number; phrase: string; meaning: string }) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const account = { id: 1, email: 'reader@example.com', username: 'Reader' }
   let authenticated = false
   client.setQueryData(['user'], null)
-  vi.mocked(api.get).mockImplementation(async (url) => ({
-    data: url === '/api/v1/current_user' ? (authenticated ? account : null) : { data: [] },
-  }))
+  vi.mocked(api.get).mockImplementation(async (url) => {
+    if (url === '/api/v1/current_user') return { data: authenticated ? account : null }
+    if (card && url === `/api/v1/terms/${card.id}`) return { data: card }
+    return { data: { data: [] } }
+  })
   vi.mocked(api.post).mockImplementationOnce(async () => {
     authenticated = true
     return { status }
@@ -175,6 +177,34 @@ it('signs in with an email address and password', async () => {
   expect(api.post).toHaveBeenCalledWith('/api/v1/sessions', {
     session: { email: 'reader@example.com', password: 'reader-password' },
   })
+})
+
+it('signs in from an expired push review and returns to the card without replaying the answer', async () => {
+  const review = 'b3d292cd-79fe-422f-9300-46bc5131ec4d'
+  const card = { id: 7, phrase: 'harbor', meaning: 'гавань' }
+  const user = renderAuthenticationForm(`/login?term_id=7&push_review=${review}`, 200, card)
+
+  await screen.findByText('Sign in to answer this review.')
+  await user.type(screen.getByLabelText('Email'), 'reader@example.com')
+  await user.type(screen.getByLabelText('Password'), 'reader-password')
+  await user.click(screen.getByRole('button', { name: 'Sign in' }))
+
+  await screen.findByRole('heading', { name: card.phrase })
+  expect(screen.getByRole('button', { name: 'Remember' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Forgot' })).toBeTruthy()
+  expect(vi.mocked(api.post).mock.calls.map(([path]) => path)).toEqual(['/api/v1/sessions'])
+})
+
+it('checks the server before opening a review from a notification body after session expiry', async () => {
+  const client = new QueryClient()
+  const path = '/login?term_id=7&push_review=b3d292cd-79fe-422f-9300-46bc5131ec4d'
+  vi.mocked(api.get).mockRejectedValueOnce({ isAxiosError: true, response: { status: 401 } })
+
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><App /></MemoryRouter></QueryClientProvider>)
+
+  await screen.findByText('Sign in to answer this review.')
+  expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/v1/current_user', expect.any(Object))
+  expect(api.post).not.toHaveBeenCalled()
 })
 
 it('opens the dictionary immediately after creating an account', async () => {

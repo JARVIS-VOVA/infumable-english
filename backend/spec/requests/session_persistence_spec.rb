@@ -53,11 +53,14 @@ RSpec.describe 'Session persistence', type: :request do
     post '/api/v1/sessions', params: { session: { email: account.email, password: 'password123' } }, as: :json
     expect(response).to have_http_status(:ok)
 
-    allow(User).to receive(:serialize_from_session).and_wrap_original do |deserialize, *args|
-      deserialize.call(*args).tap do |authenticated_user|
-        expect(authenticated_user.notification_interval_minutes).to eq(60)
-        User.find(account.id).update!(notification_interval_minutes: 120, notifications_enabled: false,
-                                      time_zone: 'Europe/Kyiv')
+    authenticated_session = account.user_sessions.sole
+    expect(authenticated_session.user.notification_interval_minutes).to eq(60)
+    User.find(account.id).update!(notification_interval_minutes: 120, notifications_enabled: false,
+                                  time_zone: 'Europe/Kyiv')
+    allow(UserSession).to receive(:active_at).and_wrap_original do |find_active, *args|
+      find_active.call(*args).tap do |sessions|
+        allow(sessions).to receive(:find_by).with(id: authenticated_session.id.to_s, user_id: account.id.to_s)
+                                            .and_return(authenticated_session)
       end
     end
 

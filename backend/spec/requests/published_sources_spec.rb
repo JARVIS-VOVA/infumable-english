@@ -8,6 +8,37 @@ RSpec.describe 'Published dictionaries', type: :request do
   let(:source) { Source.create!(user: author, title: 'Shared dictionary') }
   let(:source_path) { "/api/v1/sources/#{source.id}" }
 
+  it 'returns the detail progress for each owned source, including empty sources', :aggregate_failures do
+    source.terms.create!(phrase: 'Bank', meaning: 'банк', learnt_at: Time.current)
+    source.terms.create!(phrase: 'Lake', meaning: 'озеро', last_reviewed_at: Time.current)
+    source.terms.create!(phrase: 'River')
+    empty_source = author.sources.create!(title: 'Empty dictionary')
+    reader.sources.create!(title: 'Other dictionary')
+    browser = signed_in_session(author)
+
+    browser.get source_path
+    keys = %i[terms_count learnt_count learning_count new_count unlearnt_count untranslated_count]
+    details = json_response(browser.response).slice(*keys)
+    expect(details).to eq(terms_count: 3, learnt_count: 1, learning_count: 1, new_count: 1, unlearnt_count: 2, untranslated_count: 1)
+
+    browser.get '/api/v1/sources'
+    expect(browser.response).to have_http_status(:ok)
+    rows = json_response(browser.response).fetch(:data).index_by { |row| row.fetch(:id) }
+    expect(rows.keys).to contain_exactly(source.id, empty_source.id)
+    expect(rows.fetch(source.id).slice(*keys)).to eq(details)
+    expect(rows.fetch(empty_source.id).slice(*keys)).to eq(keys.index_with(0))
+    expect(rows.fetch(source.id)).not_to have_key(:reset_progress_snapshot)
+  end
+
+  it 'rejects copying an owned public source' do
+    browser = signed_in_session(author)
+    path = "#{source_path}/clone"
+
+    expect { browser.post path, as: :json }.not_to change { author.sources.count }
+    expect(browser.response).to have_http_status(:unprocessable_content)
+    expect(json_response(browser.response)).to eq(errors: ['You already own this source.'])
+  end
+
   it 'returns the same cards to both accounts with learning fields only for the author', :aggregate_failures do
     learnt_at = Time.utc(2026, 11, 18, 10)
     learnt = source.terms.create!(phrase: 'Bank', meaning: 'банк', priority: 7,
@@ -58,16 +89,18 @@ RSpec.describe 'Published dictionaries', type: :request do
     expect(json_response(reader_session.response)).to include(
       data: [
         { id: learnt.id, phrase: 'Bank', meaning: 'банк', priority: 9, source_id: source.id, observed_frequency: 9 },
-        { id: unlearnt.id, phrase: 'bank', meaning: 'берег', priority: 9, source_id: source.id, observed_frequency: 9 }
+        { id: unlearnt.id, phrase: 'Bank', meaning: 'берег', priority: 9, source_id: source.id, observed_frequency: 9 }
       ],
       meta: { current_page: 1, next_page: nil, prev_page: nil, total_pages: 1, total_count: 2, per_page: 10 }
     )
   end
 
   it 'keeps private changes and provider connections scoped to their accounts', :aggregate_failures do
+    author.update!(translation_language: 'uk')
     card = source.terms.create!(phrase: 'bank')
     snapshot = TranslationBatch.capture(source: source, term_ids: [card.id])
-    TranslationBatch.new(source: source, snapshot: snapshot).call { { card.id => 'банк' } }
+    outcomes = TranslationBatch.new(source: source, snapshot: snapshot).call { { card.id => 'банк' } }
+    expect(outcomes).to eq(card.id => :applied)
     card.reload.update!(learnt_at: 1.day.ago, success_count: 3)
     author_session = signed_in_session(author)
     reader_session = signed_in_session(reader)
@@ -248,9 +281,9 @@ RSpec.describe 'Published dictionaries', type: :request do
       phrase: "don't", meaning: 'не роби', learnt_at: cloned_at - 4.days, success_count: 3,
       last_reviewed_at: cloned_at - 1.day
     )
-    reader_session = signed_in_session(reader)
-
-    travel_to(cloned_at) { reader_session.post "#{source_path}/clone", as: :json }
+    reader_session = travel_to(cloned_at) do
+      signed_in_session(reader).tap { |browser| browser.post "#{source_path}/clone", as: :json }
+    end
 
     expect(reader_session.response).to have_http_status(:created)
     copy = json_response(reader_session.response)
@@ -261,12 +294,14 @@ RSpec.describe 'Published dictionaries', type: :request do
     }
     expect(copy).to include(user_id: reader.id)
     expect(copy[:terms]).to match([
-      a_hash_including(phrase: 'Don’t', meaning: 'не роби', observed_frequency: 10, **learnt_state),
-      a_hash_including(phrase: 'Bank', meaning: 'банк', observed_frequency: 1, learnt: false, success_count: 0,
+      a_hash_including(phrase: "Don't", meaning: 'не роби', observed_frequency: 10, **learnt_state),
+      a_hash_including(phrase: 'Bank', meaning: 'банк', observed_frequency: 3, learnt: false, success_count: 0,
                        learnt_at: nil, last_reviewed_at: nil)
     ])
 
     copied_id = copy[:terms].first.fetch(:id)
+    reader_session.post '/api/v1/sessions/refresh', params: {}, as: :json
+    expect(reader_session.response).to have_http_status(:no_content)
     reader_session.get "/api/v1/sources/#{copied_source_id}/terms", params: { learnt: true }
     expect(reader_session.response).to have_http_status(:ok)
     expect(json_response(reader_session.response).fetch(:data)).to match([

@@ -262,6 +262,20 @@ RSpec.describe 'Translation provider keys', type: :request do
     expect(account.ai_provider_keys.sole).to eq(other)
   end
 
+  it 'updates the name and default model while retaining and not rechecking the saved key', :aggregate_failures do
+    log_in(account)
+    connection = account.ai_provider_keys.create!(details.merge(api_key: api_key))
+    model = TranslationProvider::MODELS.last
+
+    put "#{base_path}/#{connection.id}", params: { expected_user_id: account.id, name: 'Work', default_model: model }, as: :json
+
+    expect(response).to have_http_status(:ok)
+    expect(connection.reload).to have_attributes(name: 'Work', default_model: model, api_key: api_key)
+    expect(json_response).to include(id: connection.id, name: 'Work', default_model: model, connected: true)
+    expect(json_response).not_to have_key(:api_key)
+    expect(TranslationProviderKeyVerification).not_to have_received(:call)
+  end
+
   it 'keeps stale tabs from reading or changing another account’s settings', :aggregate_failures do
     first_account = create(:user, password: 'password123')
     log_in(first_account)

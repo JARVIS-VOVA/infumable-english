@@ -31,6 +31,30 @@ it('accepts a definition-only word and trims its value', async () => {
   await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/v1/terms', { term: { phrase: '', meaning: 'meaning only', sourceId: 1 } }))
 })
 
+it('clears the phrase and definition after saving and focuses the next entry', async () => {
+  const onSuccess = vi.fn()
+  renderForm({ sourceId: 1, onSuccess })
+  const actions = userEvent.setup()
+  const phrase = screen.getByLabelText<HTMLInputElement>('Phrase')
+  const definition = screen.getByLabelText<HTMLInputElement>('Definition')
+  const add = screen.getByRole('button', { name: 'Add term' })
+
+  await actions.type(phrase, 'hello')
+  await actions.type(definition, 'привіт')
+  await actions.click(add)
+
+  await waitFor(() => {
+    expect(phrase.value).toBe('')
+    expect(definition.value).toBe('')
+    expect(document.activeElement).toBe(phrase)
+  })
+  await actions.keyboard('goodbye')
+  await actions.click(add)
+
+  await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(2))
+  expect(api.post).toHaveBeenNthCalledWith(2, '/api/v1/terms', { term: { phrase: 'goodbye', meaning: null, sourceId: 1 } })
+})
+
 it('lets the user choose a source when creating a term without a preset source', async () => {
   vi.mocked(api.get).mockResolvedValue({ data: { data: [{ id: 2, title: 'My words' }] } })
   renderForm({})
@@ -43,6 +67,8 @@ it('lets the user choose a source when creating a term without a preset source',
   await actions.click(screen.getByRole('button', { name: 'Add term' }))
 
   await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/v1/terms', { term: { phrase: 'hello', meaning: null, sourceId: 2 } }))
+  await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('Phrase').value).toBe(''))
+  expect((sourceSelect as HTMLSelectElement).value).toBe('2')
 })
 
 it('edits the loaded term without offering or sending a source change', async () => {

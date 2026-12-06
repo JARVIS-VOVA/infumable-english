@@ -55,6 +55,22 @@ RSpec.describe MinuteTermPushJob, type: :job do
     expect { job.perform_now }.not_to have_enqueued_job(UserTermPushJob)
   end
 
+  it 'uses the original Solid Queue recurring slot even when the job was enqueued later', :aggregate_failures do
+    account = account_for_push
+    job = described_class.new(account.id)
+
+    freeze_time do
+      queued = SolidQueue::Job.create!(class_name: described_class.name, queue_name: 'default', scheduled_at: Time.current)
+      SolidQueue::RecurringExecution.create!(job: queued, task_key: 'minute_term_push', run_at: 1.minute.ago)
+      job.provider_job_id = queued.id
+      job.scheduled_at = queued.scheduled_at
+      allow(described_class).to receive(:queue_adapter_name).and_return('solid_queue')
+
+      expect { job.perform_now }.not_to have_enqueued_job(UserTermPushJob)
+      expect(queued.reload.scheduled_at).to eq(Time.current)
+    end
+  end
+
   def account_for_push(subscribed: true, with_terms: true, **settings)
     defaults = { notification_allowed_start_hour: 0, notification_allowed_end_hour: 0 }
     account = create(:user, **defaults.merge(settings))

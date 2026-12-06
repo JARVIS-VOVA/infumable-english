@@ -92,7 +92,7 @@ const ProviderKeyForm = ({ connection, keyLabel, userId }: KeyFormProps) => {
         <label className="block space-y-1">
           <span>Provider</span>
           <select className={fieldClass} value={provider} disabled={pending !== null}
-            onChange={(event) => setProvider(event.target.value === 'openrouter' ? 'openrouter' : 'groq')}>
+            onChange={(event) => setProvider(event.target.value as TranslationProvider)}>
             {Object.entries(providerNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
@@ -103,8 +103,8 @@ const ProviderKeyForm = ({ connection, keyLabel, userId }: KeyFormProps) => {
       </label>
       <label className="block space-y-1">
         <span>Default model</span>
-        <select name="defaultModel" className={fieldClass} defaultValue={connection?.defaultModel} disabled={pending !== null}>
-          {TRANSLATION_MODELS.map((model) => <option key={model} value={model}>{model}</option>)}
+        <select key={provider} name="defaultModel" className={fieldClass} defaultValue={connection?.defaultModel} disabled={pending !== null}>
+          {TRANSLATION_MODELS[provider].map((model) => <option key={model} value={model}>{model}</option>)}
         </select>
       </label>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">

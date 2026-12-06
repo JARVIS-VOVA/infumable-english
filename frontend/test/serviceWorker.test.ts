@@ -8,6 +8,7 @@ const origin = 'https://words.example'
 const apiBase = 'https://api.example/'
 const presentation = 'b3d292cd-79fe-422f-9300-46bc5131ec4d'
 const reviewPath = `/terms?term_id=7&push_review=${presentation}`
+const reviewSignIn = `/login?term_id=7&push_review=${presentation}`
 const proof = { endpoint: 'https://push.example/device', keys: { p256dh: 'public-key', auth: 'secret' } }
 
 type NotificationEvent = {
@@ -242,28 +243,76 @@ describe('notification clicks', () => {
     expect(worker.fetch).not.toHaveBeenCalled()
   })
 
-  it('focuses the matching review window without submitting on a notification body click', async () => {
+  it('checks the server session again in an already-open review without submitting a body click', async () => {
     const worker = loadWorker()
     const focus = vi.fn()
-    worker.matchAll.mockResolvedValue([{ url: origin + reviewPath, focus }])
+    const navigate = vi.fn().mockResolvedValue({ focus })
+    const recentNavigate = vi.fn()
+    worker.matchAll.mockResolvedValue([
+      { url: `${origin}/settings`, navigate: recentNavigate, frameType: 'top-level' },
+      { url: origin + reviewPath, navigate, frameType: 'top-level' },
+    ])
 
     await worker.click('', { url: reviewPath })
 
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(origin + reviewSignIn)
+    expect(recentNavigate).not.toHaveBeenCalled()
     expect(focus).toHaveBeenCalledOnce()
     expect(worker.openWindow).not.toHaveBeenCalled()
     expect(worker.fetch).not.toHaveBeenCalled()
   })
 
-  it('opens the exact review in a new window when native buttons are unavailable', async () => {
+  it('opens a new window only when there is no suitable app window for a review', async () => {
     const worker = loadWorker()
-    const focus = vi.fn()
-    worker.matchAll.mockResolvedValue([{ url: `${origin}/terms?term_id=8`, focus }])
+    const navigate = vi.fn()
+    worker.matchAll.mockResolvedValue([
+      { url: 'https://other.example/settings', navigate, frameType: 'top-level' },
+      { url: `${origin}/terms?term_id=8`, navigate, frameType: 'nested' },
+      { url: `${origin}/api/v1/current_user`, navigate, frameType: 'top-level' },
+    ])
 
     await worker.click('', { url: reviewPath })
 
     expect(worker.close).toHaveBeenCalledOnce()
-    expect(worker.openWindow).toHaveBeenCalledExactlyOnceWith(`${origin}${reviewPath}`)
-    expect(focus).not.toHaveBeenCalled()
+    expect(worker.openWindow).toHaveBeenCalledExactlyOnceWith(origin + reviewSignIn)
+    expect(navigate).not.toHaveBeenCalled()
+    expect(worker.fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(['', 'forgot'])('reuses the most recent navigable app window on another route for action "%s"', async (action) => {
+    const worker = loadWorker()
+    const focus = vi.fn()
+    const stale = vi.fn().mockResolvedValue(null)
+    const recent = vi.fn().mockResolvedValue({ focus })
+    const older = vi.fn()
+    worker.matchAll.mockResolvedValue([
+      { url: `${origin}/sources/7/practice`, frameType: 'top-level', navigate: stale },
+      { url: `${origin}/index.html`, frameType: 'top-level', navigate: recent },
+      { url: `${origin}/settings`, frameType: 'top-level', navigate: older },
+    ])
+    if (action) worker.fetch.mockResolvedValueOnce({ status: 401 })
+      .mockResolvedValueOnce({ status: 200, json: async () => ({ authenticated: false }) })
+
+    await worker.click(action, { url: reviewPath })
+
+    expect(stale).toHaveBeenCalledExactlyOnceWith(origin + reviewSignIn)
+    expect(recent).toHaveBeenCalledExactlyOnceWith(origin + reviewSignIn)
+    expect(focus).toHaveBeenCalledOnce()
+    expect(older).not.toHaveBeenCalled()
+    expect(worker.openWindow).not.toHaveBeenCalled()
+    expect(worker.fetch).toHaveBeenCalledTimes(action ? 2 : 0)
+  })
+
+  it('offers a body-click fallback that still checks the session and returns to the exact card', async () => {
+    const worker = loadWorker()
+    worker.openWindow.mockRejectedValueOnce(new Error('window could not open'))
+
+    await worker.click('', { url: reviewPath })
+
+    const data = { url: origin + reviewPath }
+    expect(worker.showNotification).toHaveBeenCalledWith('Open your review', expect.objectContaining({ data }))
+    await worker.click('', data)
+    expect(worker.openWindow).toHaveBeenLastCalledWith(origin + reviewSignIn)
     expect(worker.fetch).not.toHaveBeenCalled()
   })
 
@@ -280,7 +329,7 @@ describe('notification clicks', () => {
     expect(worker.openWindow).not.toHaveBeenCalled()
   })
 
-  it.each([401, 403, 404, 409])('opens the card as unconfirmed when the response status is %i', async (status) => {
+  it.each([403, 404, 409])('opens the card as unconfirmed when the response status is %i', async (status) => {
     const worker = loadWorker()
     worker.fetch.mockResolvedValue({ ok: false, status, json: async () => ({ card: { id: 7 } }) })
 
@@ -288,6 +337,66 @@ describe('notification clicks', () => {
 
     expect(worker.openWindow).toHaveBeenCalledWith(`${origin}${reviewPath}&push_answer=unconfirmed`)
     expect(worker.fetch).toHaveBeenCalledOnce()
+  })
+
+  it.each(['remember', 'forgot'])('refreshes expired access and saves the %s answer once', async (action) => {
+    const worker = loadWorker()
+    const lock = vi.fn((_name: string, _options: { mode: string }, operation: () => Promise<unknown>) => operation())
+    Object.assign(worker.navigator, { locks: { request: lock } })
+    worker.fetch.mockResolvedValueOnce({ status: 401 }).mockResolvedValueOnce({ status: 401 })
+      .mockResolvedValueOnce({ status: 204 })
+
+    await worker.click(action, { url: reviewPath })
+
+    const paths = worker.fetch.mock.calls.map(([url]) => new URL(url).pathname)
+    const answerPath = `/api/v1/push_reviews/${presentation}/answer`
+    expect(paths).toEqual([answerPath, '/api/v1/sessions', '/api/v1/sessions/refresh', answerPath])
+    expect(worker.fetch.mock.calls[2][1]).toMatchObject({ method: 'POST', credentials: 'include', redirect: 'error' })
+    expect(worker.fetch.mock.calls[3][1].body).toBe(worker.fetch.mock.calls[0][1].body)
+    expect(worker.openWindow).not.toHaveBeenCalled()
+    expect(lock).toHaveBeenCalledWith('infumable-account-session', expect.objectContaining({ mode: 'shared' }), expect.any(Function))
+    expect(lock).toHaveBeenCalledWith('infumable-account-refresh', expect.objectContaining({ mode: 'exclusive' }), expect.any(Function))
+  })
+
+  it('rechecks credentials after an expired session by navigating an existing card window to sign-in', async () => {
+    const worker = loadWorker()
+    const focus = vi.fn()
+    const navigate = vi.fn().mockResolvedValue({ focus })
+    worker.matchAll.mockResolvedValue([{ url: origin + reviewPath, navigate }])
+    worker.fetch.mockResolvedValueOnce({ status: 401 })
+      .mockResolvedValueOnce({ status: 200, json: async () => ({ authenticated: false }) })
+
+    await worker.click('remember', { url: reviewPath })
+
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(`${origin}/login?term_id=7&push_review=${presentation}`)
+    expect(focus).toHaveBeenCalledOnce()
+    expect(worker.fetch).toHaveBeenCalledTimes(2)
+    expect(worker.openWindow).not.toHaveBeenCalled()
+  })
+
+  it('offers a no-replay sign-in link when the expired session cannot open a window', async () => {
+    const worker = loadWorker()
+    worker.fetch.mockResolvedValueOnce({ status: 401 }).mockResolvedValueOnce({ status: 401 })
+      .mockResolvedValueOnce({ status: 401 })
+    worker.openWindow.mockRejectedValueOnce(new Error('activation has elapsed'))
+
+    await worker.click('forgot', { url: reviewPath })
+
+    const fallback = `${origin}${reviewPath}&push_answer=sign_in`
+    expect(worker.showNotification).toHaveBeenCalledWith('Sign in to answer', expect.objectContaining({ data: { url: fallback } }))
+    await worker.click('', { url: fallback })
+    expect(worker.openWindow).toHaveBeenLastCalledWith(`${origin}/login?term_id=7&push_review=${presentation}`)
+    expect(worker.fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not retry an answer when checking the session fails', async () => {
+    const worker = loadWorker()
+    worker.fetch.mockResolvedValueOnce({ status: 401 }).mockResolvedValueOnce({ status: 503 })
+
+    await worker.click('forgot', { url: reviewPath })
+
+    expect(worker.openWindow).toHaveBeenCalledWith(`${origin}${reviewPath}&push_answer=unconfirmed`)
+    expect(worker.fetch).toHaveBeenCalledTimes(2)
   })
 
   it('opens the card as already answered when another device answered it', async () => {
@@ -351,7 +460,7 @@ describe('notification clicks', () => {
       data: { url: fallback },
     }))
     await worker.click('', { url: fallback })
-    expect(worker.openWindow).toHaveBeenCalledWith(fallback)
+    expect(worker.openWindow).toHaveBeenLastCalledWith(`${origin}${reviewSignIn}&push_answer=unconfirmed`)
     expect(worker.fetch).toHaveBeenCalledOnce()
   })
 })

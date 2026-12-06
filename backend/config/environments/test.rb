@@ -4,7 +4,7 @@ Rails.application.configure do
   config.public_file_server.headers = { 'cache-control' => 'public, max-age=3600' }
   config.consider_all_requests_local = true
   config.cache_store = :solid_cache_store
-  config.active_job.queue_adapter = :solid_queue
+  config.active_job.queue_adapter = :test
   config.action_dispatch.show_exceptions = :rescuable
   config.action_controller.allow_forgery_protection = false
   config.active_storage.service = :test

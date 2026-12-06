@@ -50,6 +50,19 @@ const sourceSummary = (): PublicSource => ({
   termsCount: terms.length,
 })
 
+const sourceProgress = () => {
+  const learntCount = terms.filter((term) => term.learnt).length
+  const learningCount = terms.filter((term) => !term.learnt && term.lastReviewedAt).length
+  return {
+    termsCount: terms.length,
+    learntCount,
+    unlearntCount: terms.length - learntCount,
+    learningCount,
+    newCount: terms.length - learntCount - learningCount,
+    untranslatedCount: terms.filter((term) => !term.meaning?.trim()).length,
+  }
+}
+
 const saveSourceSettings = (changes: Partial<Source>) => {
   source = { ...source, ...changes}
   return { data: source }
@@ -206,21 +219,14 @@ beforeEach(() => {
       case '/api/v1/ai_provider_keys': return {
         data: [{ id: 1, provider: 'groq', name: 'Key 1', defaultModel: 'openai/gpt-oss-20b', connected: true }, { id: 2, provider: 'openrouter', name: 'Key 2', defaultModel: 'openai/gpt-oss-20b', connected: true }],
       }
-      case '/api/v1/sources': return { data: { data: [{ ...source, termsCount: terms.length }] } }
+      case '/api/v1/sources': return { data: { data: [{ ...source, ...sourceProgress() }] } }
       case publicSourcesPath: return { data: { data: [sourceSummary()] } }
       case `/api/v1${sourcePath}`: {
         if (!isOwner) return { data: sourceSummary() }
 
-        const learntCount = terms.filter((term) => term.learnt).length
-        const learningCount = terms.filter((term) => !term.learnt && term.lastReviewedAt).length
         return { data: {
           ...source,
-          termsCount: terms.length,
-          learntCount,
-          unlearntCount: terms.length - learntCount,
-          learningCount,
-          newCount: terms.length - learntCount - learningCount,
-          untranslatedCount: terms.filter((term) => !term.meaning?.trim()).length,
+          ...sourceProgress(),
           resetProgressSnapshot: 'reset-snapshot',
         } }
       }
@@ -2120,14 +2126,12 @@ describe('published dictionary', () => {
     expect(api.post).not.toHaveBeenCalled()
   })
 
-  it.each([true, false])('previews and confirms EPUB using only word counts (new source: %s)', async (newSource) => {
+  it('previews and imports an EPUB into the open source using only word counts', async () => {
     currentUser = author
-    const title = 'Imported book'
     vi.mocked(api.post).mockResolvedValueOnce({ data: source })
-    renderSources(newSource ? '/sources/my' : sourcePath)
+    renderSources()
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: newSource ? 'Create from text' : 'Analyze Text' }))
-    if (newSource) await user.type(screen.getByLabelText('Title'), title)
+    await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
 
     const file = epubFixture()
     const broken = new File(['This is not an EPUB'], 'broken.epub')
@@ -2139,9 +2143,9 @@ describe('published dictionary', () => {
     expect(within(files.getByText(broken.name).closest('li')!).getByText(/Could not read the EPUB/)).toBeTruthy()
     expect(within(files.getByText(file.name).closest('li')!).getByText(`${epubCounts.wordCount} unique words · ${epubCounts.occurrences} occurrences`)).toBeTruthy()
     expect(api.post).not.toHaveBeenCalled()
-    await user.click(await screen.findByRole('button', { name: newSource ? 'Create source' : 'Save import' }))
+    await user.click(await screen.findByRole('button', { name: 'Save import' }))
     expect(api.post).toHaveBeenCalledExactlyOnceWith(textImportsPath, {
-      ...(newSource ? { source: { title } } : { sourceId: source.id }),
+      sourceId: source.id,
       frequencies: epubFrequencies,
     })
   })
@@ -2245,7 +2249,7 @@ describe('published dictionary', () => {
   })
 
   it.each([
-    { action: 'Preview import', initialUrl: '/sources/my', settingsUrl: '/settings' },
+    { action: 'Preview import', initialUrl: sourcePath, settingsUrl: '/settings' },
     { action: 'Save import', initialUrl: `${sourcePath}?from=import`, settingsUrl: '/settings#notifications' },
   ])('ignores $action on the previous route while Settings loads', async ({ action, initialUrl, settingsUrl }) => {
     currentUser = author
@@ -2256,10 +2260,8 @@ describe('published dictionary', () => {
 
     try {
       expect(window.history.state?.key).toBeUndefined()
-      const isNewSource = action !== 'Save import'
-      await user.click(await screen.findByRole('button', { name: isNewSource ? 'Create from text' : 'Analyze Text' }))
+      await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
       const input = screen.getByLabelText('Text to analyze')
-      if (isNewSource) await user.type(screen.getByLabelText('Title'), 'Imported dictionary')
       await user.type(input, 'Jon')
       if (action !== 'Preview import') await user.click(screen.getByRole('button', { name: 'Preview import' }))
       const button = await screen.findByRole<HTMLButtonElement>('button', { name: action })
@@ -2301,8 +2303,12 @@ describe('published dictionary', () => {
     const actions = userEvent.setup()
 
     expect(await screen.findByText('11 terms')).toBeTruthy()
+    expect(screen.getByText('1 / 11 learnt')).toBeTruthy()
+    expect(screen.getByText('9%')).toBeTruthy()
     await actions.click(screen.getByRole('link', { name: 'Open Public Sources' }))
     expect(await screen.findByText('11 terms')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Copy to My Sources' })).toBeNull()
+    expect(screen.queryByText('1 / 11 learnt')).toBeNull()
     await actions.click(screen.getByRole('link', { name: source.title }))
     expect(await screen.findByText('1 / 11 learnt')).toBeTruthy()
     expect(screen.getByText('9%')).toBeTruthy()
@@ -2329,6 +2335,8 @@ describe('published dictionary', () => {
     expect(success).toHaveBeenCalledWith('1 card added or updated from Excel.')
     await actions.click(screen.getByRole('link', { name: 'Open My Sources' }))
     expect(await screen.findByText('12 terms')).toBeTruthy()
+    expect(screen.getByText('1 / 12 learnt')).toBeTruthy()
+    expect(screen.getByText('11 not started')).toBeTruthy()
     await actions.click(screen.getByRole('link', { name: 'Open Public Sources' }))
     expect(await screen.findByText('12 terms')).toBeTruthy()
     success.mockRestore()

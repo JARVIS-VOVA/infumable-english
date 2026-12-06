@@ -2,6 +2,7 @@ import { useUser } from 'src/features/auth/api/getUser'
 import { BaseLayout } from 'src/features/shared/components/BaseLayout'
 import { usePushSettings } from '../hooks/usePushSettings'
 import { ProfileSettings } from './ProfileSettings'
+import { UserSessionsSettings } from './UserSessionsSettings'
 import { LearningSettings } from './LearningSettings'
 import { NotificationScheduleSettings } from './NotificationScheduleSettings'
 import { PushDevicesSettings } from './PushDevicesSettings'
@@ -17,6 +18,7 @@ const SettingsContent = ({ user }: { user: AuthUser }) => {
   return (
     <div className="max-w-2xl space-y-6">
       <ProfileSettings user={user} />
+      <UserSessionsSettings userId={user.id} />
       <LearningSettings user={user} />
       <NotificationScheduleSettings user={user} />
       <PushDevicesSettings settings={pushSettings} />

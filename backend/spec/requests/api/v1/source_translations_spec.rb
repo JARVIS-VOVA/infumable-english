@@ -86,6 +86,39 @@ RSpec.describe 'Source translations', type: :request do
     expect(Net::HTTP).not_to have_received(:new)
   end
 
+  it 'estimates and translates a saved card with the Claude key and model', :aggregate_failures do
+    sign_in_account(owner)
+    model = TranslationProvider::CLAUDE_MODEL
+    key = owner.ai_provider_keys.create!(provider: 'anthropic', name: 'Claude', default_model: model, api_key: secret)
+    term = source.terms.create!(phrase: 'Tree')
+
+    get "/api/v1/sources/#{source.id}/translation_cost_estimate",
+        params: { expected_user_id: owner.id, provider_key_id: key.id, model: model, term_ids: [term.id] }
+    expect(response).to have_http_status(:ok)
+    expect(json_response).to include(model: model, route: nil, estimate: include(at_output_limit_usd: be_positive))
+    expect(Net::HTTP).not_to have_received(:new)
+
+    content = { translations: [{ id: term.id, translation: 'árvore' }] }.to_json
+    allow(http).to receive(:request).and_yield(json_http(model: model, type: 'message', role: 'assistant', stop_reason: 'end_turn',
+                                                       content: [{ type: 'text', text: content }]))
+    translate([term.id], model: model, key_id: key.id)
+
+    expect(response).to have_http_status(:ok)
+    expect(term.reload.meaning).to eq('árvore')
+    expect(Net::HTTP).to have_received(:new).with('api.anthropic.com', 443, nil).once
+    expect(http).to have_received(:request).once do |request|
+      expect(request.path).to eq('/v1/messages')
+      expect(request['x-api-key']).to eq(secret)
+      expect(request['anthropic-version']).to eq(TranslationProvider::ANTHROPIC_VERSION)
+      payload = JSON.parse(request.body, symbolize_names: true)
+      expect(payload).to include(model: model, thinking: { type: 'disabled' }, max_tokens: TranslationProvider::MAX_OUTPUT_TOKENS)
+      expect(payload.dig(:output_config, :format, :type)).to eq('json_schema')
+      expect(JSON.parse(payload[:messages].sole[:content], symbolize_names: true)).to eq(
+        target_language: 'pt-br', cards: [{ id: term.id, text: 'Tree' }]
+      )
+    end
+  end
+
   it 'translates exactly 20 selected cards and rejects 21 before generation', :aggregate_failures do
     sign_in_account(owner)
     connect('groq')

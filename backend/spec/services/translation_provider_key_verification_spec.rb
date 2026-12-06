@@ -26,6 +26,21 @@ RSpec.describe TranslationProviderKeyVerification do
     end
   end
 
+  it 'verifies a Claude key against the supported model without generating a message', :aggregate_failures do
+    model = TranslationProvider::CLAUDE_MODEL
+    stub_json_response({ type: 'model', id: model }.to_json)
+
+    expect(described_class.call('anthropic', 'test-api-key')).to eq(:verified)
+    expect(Net::HTTP).to have_received(:new).with('api.anthropic.com', 443, nil)
+    expect(http).to have_received(:request).once do |request|
+      expect(request).to be_a(Net::HTTP::Get)
+      expect(request.path).to eq("/v1/models/#{model}")
+      expect(request['x-api-key']).to eq('test-api-key')
+      expect(request['anthropic-version']).to eq(TranslationProvider::ANTHROPIC_VERSION)
+      expect(request['Authorization']).to be_nil
+    end
+  end
+
   [Net::HTTPUnauthorized, Net::HTTPForbidden].each do |response_class|
     it "classifies #{response_class} as a rejected key" do
       allow(http).to receive(:request).and_yield(response_class.new('1.1', '4xx', 'Do not report provider content'))

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_060019) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_061124) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -226,6 +226,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_060019) do
     t.index ["source_id"], name: "index_terms_on_source_id"
   end
 
+  create_table "user_sessions", force: :cascade do |t|
+    t.string "browser_name"
+    t.datetime "expires_at", null: false
+    t.datetime "last_active_at", null: false
+    t.string "platform_name"
+    t.string "refresh_token_digest", null: false
+    t.datetime "revoked_at"
+    t.datetime "signed_in_at", null: false
+    t.bigint "user_id", null: false
+    t.index ["user_id", "expires_at"], name: "index_user_sessions_on_user_id_and_expires_at", where: "(revoked_at IS NULL)"
+    t.index ["user_id"], name: "index_user_sessions_on_user_id"
+  end
+
   create_table "user_settings", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.integer "learning_threshold", default: 3, null: false
@@ -241,27 +254,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_060019) do
   end
 
   create_table "users", force: :cascade do |t|
-    t.datetime "confirmation_sent_at"
-    t.string "confirmation_token"
-    t.datetime "confirmed_at"
     t.datetime "created_at", null: false
-    t.datetime "current_sign_in_at"
-    t.string "current_sign_in_ip"
     t.string "email", default: "", null: false
-    t.string "encrypted_password", default: "", null: false
-    t.datetime "last_sign_in_at"
-    t.string "last_sign_in_ip"
-    t.datetime "remember_created_at"
-    t.datetime "reset_password_sent_at"
-    t.string "reset_password_token"
-    t.integer "sign_in_count", default: 0, null: false
-    t.string "unconfirmed_email"
+    t.string "password_digest", null: false
     t.datetime "updated_at", null: false
     t.string "username"
     t.index "lower((username)::text)", name: "index_users_on_lower_username", unique: true
-    t.index ["confirmation_token"], name: "index_users_on_confirmation_token", unique: true
     t.index ["email"], name: "index_users_on_email", unique: true
-    t.index ["reset_password_token"], name: "index_users_on_reset_password_token", unique: true
   end
 
   add_foreign_key "ai_provider_keys", "users", on_delete: :cascade
@@ -276,5 +275,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_060019) do
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "sources", "users"
   add_foreign_key "terms", "sources"
+  add_foreign_key "user_sessions", "users", on_delete: :cascade
   add_foreign_key "user_settings", "users", on_delete: :cascade
 end

@@ -4,6 +4,7 @@ require 'simplecov'
 require_relative 'support/simplecov_setup'
 
 unless SimpleCovSetup.disabled_for_swagger?
+  SimpleCov.add_filter '/spec/'
   SimpleCov.minimum_coverage 100
   SimpleCov.start
   SimpleCovSetup.configure_formatter

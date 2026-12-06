@@ -2,18 +2,26 @@
 
 RSpec.describe TermNotificationPayload do
   ['a' * 10_000, '👩🏽‍💻Привіт世界' * 1000, "\x01\"\\\n" * 2000].each_with_index do |text, index|
-    it "keeps long text variant #{index} inside a single encrypted push record" do
-      term = Term.new(id: 7, phrase: text, meaning: 'Meaning')
+    it "keeps long text variant #{index} inside a single encrypted push record", :aggregate_failures do
+      subscription = create(:push_subscription)
+      source = subscription.user.sources.create!(title: 'Words')
+      term = source.terms.create!(phrase: text, meaning: 'Meaning')
       original_phrase = term.phrase
-      subscription = attributes_for(:push_subscription)
-      payload = described_class.for(term)
-      message = payload.except(:term).merge(term_id: term.id, icon: '/logo192.png', badge: '/logo192.png').to_json
+      snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'push')
+      sender = PushNotificationSender.new(subscription)
 
-      encrypted = WebPush::Encryption.encrypt(message, subscription[:p256dh], subscription[:auth])
+      allow(WebPushConfig).to receive(:vapid).and_return({ public_key: 'public', private_key: 'private' })
+      allow(WebPush).to receive(:payload_send) do |message:, p256dh:, auth:, **|
+        expect(WebPush::Encryption.encrypt(message, p256dh, auth).bytesize).to be <= 4096
+        expect(JSON.parse(message).fetch('body').length).to be <= described_class::MAX_BODY_LENGTH
+      end
 
-      expect(encrypted.bytesize).to be <= 4096
-      expect(payload[:body].length).to be <= described_class::MAX_BODY_LENGTH
-      expect(term.phrase).to eq(original_phrase)
+      sender.call(**described_class.for(term))
+      sender.call(**described_class.for(term, snapshot: snapshot, subscription: subscription))
+      sender.call(**described_class.feedback(term))
+
+      expect(WebPush).to have_received(:payload_send).exactly(3).times
+      expect(term.reload.phrase).to eq(original_phrase)
     end
   end
 

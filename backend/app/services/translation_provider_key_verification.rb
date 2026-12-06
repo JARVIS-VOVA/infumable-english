@@ -5,14 +5,19 @@ require 'net/http'
 class TranslationProviderKeyVerification
   ENDPOINTS = {
     'groq' => 'https://api.groq.com/openai/v1/models',
-    'openrouter' => 'https://openrouter.ai/api/v1/key'
+    'openrouter' => 'https://openrouter.ai/api/v1/key',
+    'anthropic' => "https://api.anthropic.com/v1/models/#{TranslationProvider::CLAUDE_MODEL}"
   }.freeze
   MAX_RESPONSE_BYTES = 128 * 1024
 
   def self.call(provider, api_key)
     uri = URI(ENDPOINTS.fetch(provider))
-    request = Net::HTTP::Get.new(uri, 'Authorization' => "Bearer #{api_key}", 'Accept' => 'application/json',
-                                     'Accept-Encoding' => 'identity')
+    credentials = if provider == 'anthropic'
+      TranslationProvider.anthropic_headers(api_key)
+    else
+      { 'Authorization' => "Bearer #{api_key}" }
+    end
+    request = Net::HTTP::Get.new(uri, credentials.merge('Accept' => 'application/json', 'Accept-Encoding' => 'identity'))
     http = Net::HTTP.new(uri.host, uri.port, nil)
     http.use_ssl = true
     http.verify_mode = OpenSSL::SSL::VERIFY_PEER
@@ -46,6 +51,8 @@ class TranslationProviderKeyVerification
     in ['openrouter', { data: { is_management_key: true } }] | ['openrouter', { data: { is_provisioning_key: true } }]
       :restricted
     in ['openrouter', { data: { is_management_key: false } }]
+      :verified
+    in ['anthropic', { type: 'model', id: TranslationProvider::CLAUDE_MODEL }]
       :verified
     else
       :unavailable

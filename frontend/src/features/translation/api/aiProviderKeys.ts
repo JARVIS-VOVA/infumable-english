@@ -1,10 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 import api from 'src/lib/axios'
 
-export type TranslationProvider = 'groq' | 'openrouter'
+export const PROVIDER_NAMES = { groq: 'Groq', openrouter: 'OpenRouter', anthropic: 'Claude' } as const
+export type TranslationProvider = keyof typeof PROVIDER_NAMES
 
-export const PROVIDER_NAMES = { groq: 'Groq', openrouter: 'OpenRouter' } as const
-export const TRANSLATION_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'] as const
+const GPT_OSS_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'] as const
+export const TRANSLATION_MODELS = {
+  groq: GPT_OSS_MODELS,
+  openrouter: GPT_OSS_MODELS,
+  anthropic: ['claude-haiku-5-5'],
+} as const
 
 export type TranslationProviderConnection = {
   id: number

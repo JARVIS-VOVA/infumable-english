@@ -9,8 +9,6 @@ class Api::V1::CurrentUsersController < ApplicationController
 
   def update
     if params.key?(:expected_user_id)
-      # NOTE: A late response must not overwrite the session cookie set by a newer sign-in.
-      request.session_options[:skip] = true
       return render_account_changed if params[:expected_user_id].to_s != current_user.id.to_s
     end
 

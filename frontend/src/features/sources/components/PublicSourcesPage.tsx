@@ -5,6 +5,7 @@ import { BaseLayout } from 'src/features/shared/components/BaseLayout'
 import { Button, Card } from 'src/features/shared/components/ui'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
 import ROUTES from 'src/constants/routes'
+import { useUser } from 'src/features/auth/api/getUser'
 import { useCloneSource } from '../api/cloneSource'
 import { usePublicSources } from '../api/getPublicSources'
 import { RequestState } from 'src/features/shared/components/RequestState'
@@ -13,6 +14,7 @@ const PAGE_SIZE = 8
 
 const PublicSourcesPage: React.FC = () => {
   const navigate = useNavigate()
+  const { data: currentUser } = useUser()
   const [page, setPage] = React.useState(1)
   const { data, fetchStatus, isError, isSuccess, refetch } = usePublicSources({ page, perPage: PAGE_SIZE })
   const cloneMutation = useCloneSource()
@@ -57,14 +59,16 @@ const PublicSourcesPage: React.FC = () => {
                   {source.termsCount || 0} terms
                 </p>
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                isLoading={cloneMutation.isPending}
-                onClick={() => handleClone(source.id)}
-              >
-                Copy to My Sources
-              </Button>
+              {currentUser && currentUser.id !== source.userId && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  isLoading={cloneMutation.isPending}
+                  onClick={() => handleClone(source.id)}
+                >
+                  Copy to My Sources
+                </Button>
+              )}
             </div>
           ))}
         </div>

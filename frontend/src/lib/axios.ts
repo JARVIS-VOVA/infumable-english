@@ -3,11 +3,13 @@ import snakecaseKeys from 'snakecase-keys'
 import camelcaseKeys from 'camelcase-keys'
 import { BACKEND_URL } from 'src/config/env'
 import { isOnline } from './connection'
+import { sessionRequestAdapter } from './sessionRequests'
 
 const api = axios.create({
   baseURL: BACKEND_URL,
   withCredentials: true,
 })
+api.defaults.adapter = sessionRequestAdapter(axios.getAdapter(api.defaults.adapter))
 
 api.interceptors.request.use(
   (config) => {

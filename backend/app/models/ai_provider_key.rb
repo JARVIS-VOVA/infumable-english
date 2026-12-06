@@ -14,7 +14,7 @@ class AiProviderKey < ApplicationRecord
   validates :provider, inclusion: { in: TranslationProviderKeyVerification::ENDPOINTS.keys }
   normalizes :name, with: ->(name) { name.strip }
   validates :name, presence: true, length: { maximum: 80 }
-  validates :default_model, inclusion: { in: TranslationProvider::MODELS }
+  validate :supported_default_model
   validates :api_key, format: { with: API_KEY_FORMAT }, allow_nil: true
 
   def translation_api_key
@@ -25,6 +25,12 @@ class AiProviderKey < ApplicationRecord
   end
 
   private
+
+  def supported_default_model
+    return if TranslationProvider.supported?(provider, default_model)
+
+    errors.add(:default_model, :inclusion)
+  end
 
   def attribute_names_for_serialization
     super - ['api_key']

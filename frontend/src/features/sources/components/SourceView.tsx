@@ -32,6 +32,7 @@ import { PROVIDER_NAMES, providerKeyLabel, TRANSLATION_MODELS } from 'src/featur
 import { Network, Zap } from 'lucide-react'
 import { MAX_TRANSLATION_CARDS } from '../api/translateSourceSelection'
 import { formatTranslationCost, useTranslationCostEstimate } from '../api/translationCostEstimate'
+import { SourceProgressSummary } from './SourceProgressSummary'
 
 type TermsTab = 'unlearned' | 'learnt' | 'duplicates'
 type SourceSettings = { title: string }
@@ -66,7 +67,6 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
   const isLoading = !isFetchedAfterMount && !error
   const learntCount = source?.learntCount
   const isOwner = source?.userId === viewerId && learntCount !== undefined
-  const learntPercent = isOwner && source.termsCount > 0 ? Math.floor((learntCount * 100) / source.termsCount) : 0
   const isTextImportOpen = activeAddTab === 'analyze'
   const sourceEditor = isOwner ? editSource : null
   const isSavingSource = updateSourceMutation.isPending
@@ -391,17 +391,8 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
               </span>
             </div>
             {isOwner && (
-              <div className="mt-4 space-y-1 text-sm tabular-nums text-slate-600 dark:text-slate-300">
-                <p className="flex flex-wrap gap-x-4 gap-y-1">
-                  <span>{learntCount} / {source.termsCount} learnt</span>
-                  {source.learningCount !== undefined && <span>{source.learningCount} learning</span>}
-                  {source.newCount !== undefined && <span>{source.newCount} not started</span>}
-                  {source.unlearntCount !== undefined && <span>{source.unlearntCount} remaining</span>}
-                  <span>{learntPercent}%</span>
-                </p>
-                <p className="flex flex-wrap gap-x-4 gap-y-1">
-                  {source.untranslatedCount !== undefined && <span>{source.untranslatedCount} without translation</span>}
-                </p>
+              <div className="mt-4">
+                <SourceProgressSummary progress={source} />
               </div>
             )}
             {isOwner && (
@@ -654,7 +645,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                                 value={translation.model}
                                 onChange={(event) => translation.setModel(event.target.value)}
                               >
-                                {TRANSLATION_MODELS.map((model) => <option key={model} value={model}>{model}</option>)}
+                                {TRANSLATION_MODELS[translation.key.provider].map((model) => <option key={model} value={model}>{model}</option>)}
                               </select>
                             </label>
                           )}
@@ -700,7 +691,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                         </p>
                       )}
                       {translation.online && translation.connections.isFetching && !translation.key && <p>Checking connected providers…</p>}
-                      {translation.online && translation.connections.isSuccess && translation.keys.length === 0 && <p>Connect a Groq or OpenRouter key in Settings.</p>}
+                      {translation.online && translation.connections.isSuccess && translation.keys.length === 0 && <p>Connect a translation key in Settings.</p>}
                     </div>
                     {translation.pending > 0 && (
                       <p role="status">{translation.pending === 1 ? 'Translating…' : `${translation.pending} translation requests in progress…`}</p>

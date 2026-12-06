@@ -63,7 +63,6 @@ const WelcomePage: React.FC = () => {
                 </div>
                 <div>
                   <p className="text-xs font-black uppercase italic tracking-widest text-slate-900 dark:text-white leading-none">Victory</p>
-                  <p className="text-[10px] text-slate-500 font-bold uppercase tracking-tight">System Secured</p>
                 </div>
               </div>
             </div>

@@ -9,21 +9,29 @@ vi.mock('src/features/notifications/api/pushNotifications', () => ({ getCurrentP
 beforeEach(() => vi.clearAllMocks())
 
 describe('logout push binding', () => {
-  it('passes the current browser endpoint to disable only that subscription', async () => {
-    vi.mocked(getCurrentPushSubscription).mockResolvedValue({ endpoint: 'https://fcm.googleapis.com/wp/browser' } as PushSubscription)
+  it('passes the account and exact browser proof for sign-out from a stale tab', async () => {
+    const subscription = { endpoint: 'https://fcm.googleapis.com/wp/browser', keys: { p256dh: 'public-key', auth: 'secret' } }
+    vi.mocked(getCurrentPushSubscription).mockResolvedValue({
+      endpoint: subscription.endpoint,
+      expirationTime: null,
+      options: { applicationServerKey: null, userVisibleOnly: true },
+      getKey: () => null,
+      toJSON: () => subscription,
+      unsubscribe: async () => true,
+    })
 
-    await logout()
+    await logout(7)
 
     expect(api.delete).toHaveBeenCalledWith('/api/v1/sessions', {
-      data: { pushEndpoint: 'https://fcm.googleapis.com/wp/browser' },
+      data: { expectedUserId: 7, subscription },
     })
   })
 
   it('still signs out when browser push APIs fail', async () => {
     vi.mocked(getCurrentPushSubscription).mockRejectedValue(new Error('browser API unavailable'))
 
-    await logout()
+    await logout(7)
 
-    expect(api.delete).toHaveBeenCalledWith('/api/v1/sessions', { data: { pushEndpoint: undefined } })
+    expect(api.delete).toHaveBeenCalledWith('/api/v1/sessions', { data: { expectedUserId: 7, subscription: undefined } })
   })
 })

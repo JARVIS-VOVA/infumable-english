@@ -16,6 +16,10 @@ class TranslationCostEstimate
   GROQ_RATES = {
     'openai/gpt-oss-20b' => [BigDecimal('0.000000075'), BigDecimal('0.00000030')]
   }.freeze
+  # NOTE: Claude Haiku 5.5 rates for prompts up to 100,000 tokens from https://platform.claude.com/docs/en/about-claude/pricing.
+  ANTHROPIC_RATES_VERIFIED_ON = Date.new(2026, 12, 6)
+  CLAUDE_INPUT_RATE = BigDecimal('0.00000010')
+  CLAUDE_OUTPUT_RATE = BigDecimal('0.00000050')
   USD_RATE_FORMAT = /\A\d{1,3}(?:\.\d{1,18})?\z/
 
   def initialize(provider:, model:)
@@ -28,9 +32,13 @@ class TranslationCostEstimate
     payload = @transport.request_payload(language, phrases)
     return if JSON.generate(payload).bytesize > TranslationProvider::MAX_REQUEST_BYTES
 
-    input_tokens = approximate_tokens(JSON.generate(payload.slice(:messages, :response_format)))
+    input_tokens = approximate_tokens(JSON.generate(payload.slice(:messages, :response_format, :system, :output_config)))
     output_limit = TranslationProvider::MAX_OUTPUT_TOKENS
-    rates = @provider == 'groq' ? groq_rates : openrouter_rates
+    rates = case @provider
+    when 'groq' then groq_rates
+    when 'anthropic' then anthropic_rates
+    else openrouter_rates
+    end
     return REFRESH_IN_PROGRESS if rates == REFRESH_IN_PROGRESS
     return unless rates.is_a?(Rates) && input_tokens + output_limit <= rates.context
     return if rates.max_prompt && input_tokens > rates.max_prompt
@@ -85,6 +93,11 @@ class TranslationCostEstimate
     ensure
       lock.unlock
     end
+  end
+
+  def anthropic_rates
+    snapshot_expiry = (ANTHROPIC_RATES_VERIFIED_ON + 90.days).in_time_zone
+    Rates.new(CLAUDE_INPUT_RATE, CLAUDE_OUTPUT_RATE, 1_000_000, 100_000, [snapshot_expiry, RATE_TTL.from_now].min)
   end
 
   def endpoint_rates(endpoint)

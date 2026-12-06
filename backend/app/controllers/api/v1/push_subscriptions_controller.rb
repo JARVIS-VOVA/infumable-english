@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::PushSubscriptionsController < ApplicationController
+  skip_after_action :record_account_activity, only: :reconcile_browser_owner
+
   def index
     data = recent_subscriptions(current_user.push_subscriptions).map do |subscription, delivery|
       subscription_payload(subscription, delivery)
@@ -14,10 +16,11 @@ class Api::V1::PushSubscriptionsController < ApplicationController
   end
 
   def create
-    subscription = RegisterPushSubscription.call(
-      user: current_user, attributes: subscription_params, user_agent: request.user_agent
-    )
-    session[:push_subscription_id] = subscription.id
+    subscription = current_user_session.with_lock do
+      return head :unauthorized unless current_user_session.active_at?(Time.current)
+
+      RegisterPushSubscription.call(user: current_user, attributes: subscription_params, user_agent: request.user_agent)
+    end
     render json: subscription_payload(subscription), status: :created
   rescue ActiveRecord::RecordInvalid => e
     render json: { errors: e.record.errors.full_messages }, status: :unprocessable_content
@@ -25,6 +28,23 @@ class Api::V1::PushSubscriptionsController < ApplicationController
     render json: { errors: [e.message] }, status: :unprocessable_content
   rescue ActiveRecord::RecordNotUnique
     render json: { errors: ['Subscription changed concurrently. Please try again.'] }, status: :conflict
+  end
+
+  def reconcile_browser_owner
+    no_store
+    return head :conflict if params.expect(:expected_user_id).to_s != current_user.id.to_s
+
+    proof = subscription_params
+    current_user_session.with_lock do
+      return head :unauthorized unless current_user_session.active_at?(Time.current)
+
+      subscription = PushSubscription.lock.find_by!(endpoint: proof[:endpoint])
+      raise ActiveRecord::RecordNotFound unless subscription.matches_browser_keys?(proof[:keys])
+
+      # NOTE: Proven browser ownership lets a newly signed-in account stop the previous account's pushes here.
+      subscription.disable_for_sign_out! if subscription.user_id != current_user.id
+    end
+    head :no_content
   end
 
   def update
@@ -70,7 +90,7 @@ class Api::V1::PushSubscriptionsController < ApplicationController
   private
 
   def subscription_params
-    params.require(:subscription).permit(:endpoint, keys: %i[p256dh auth])
+    params.expect(subscription: [:endpoint, keys: %i[p256dh auth]])
   end
 
   def update_params

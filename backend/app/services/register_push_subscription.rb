@@ -7,12 +7,13 @@ class RegisterPushSubscription
     subscription = PushSubscription.find_or_initialize_by(endpoint: attributes[:endpoint])
 
     subscription.with_lock do
-      if subscription.persisted? && subscription.user_id != user.id
-        unless subscription.matches_browser_keys?(attributes[:keys])
-          raise OwnershipMismatch, 'Could not verify ownership of this browser subscription'
-        end
+      changing_account = subscription.user_id != user.id
+      if subscription.persisted? && !subscription.matches_browser_keys?(attributes[:keys])
+        raise OwnershipMismatch, 'Could not verify ownership of this browser subscription'
+      end
 
-        # Keep the previous account's history private when this browser changes hands.
+      if subscription.persisted? && changing_account
+        # NOTE: Keep the previous account's history private when this browser changes hands.
         subscription.push_notification_deliveries.update_all(push_subscription_id: nil)
         subscription.device_name = nil
       end

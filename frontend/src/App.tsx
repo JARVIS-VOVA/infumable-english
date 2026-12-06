@@ -1,12 +1,15 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import React, { Suspense } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { SESSION_READ_TIMEOUT_MS, useUser } from 'src/features/auth/api/getUser'
 import { usePushReviewNotificationSync } from 'src/features/notifications/hooks/usePushReviewNotificationSync'
+import { useReconcilePushBrowserOwner } from 'src/features/notifications/hooks/useReconcilePushBrowserOwner'
 import { Loader } from 'src/features/shared/components/Loader'
 import { ScrollToTop } from 'src/features/shared/components/ScrollToTop'
 import { RequestState } from 'src/features/shared/components/RequestState'
 import { useOnline } from 'src/lib/connection'
 import { getReturnPath } from 'src/lib/returnPath'
+import { watchBrowserAccountScope } from 'src/lib/accountScope'
 
 // Lazy load pages
 import { ErrorBoundary } from 'react-error-boundary'
@@ -47,6 +50,7 @@ const AppRoutes = () => {
   const { data: user, isPending, error, refetch, isFetching } = useUser(SESSION_READ_TIMEOUT_MS)
   const location = useLocation()
   const isAuthenticated = !!user
+  useReconcilePushBrowserOwner(user?.id)
   usePushReviewNotificationSync(user?.id)
 
   if (isPending) {
@@ -85,7 +89,7 @@ const AppRoutes = () => {
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/policy" element={<PolicyPage />} />
               <Route path="/" element={<WelcomePage />} />
-              <Route path="/login" element={<Navigate to={getReturnPath(location.state)} replace />} />
+              <Route path="/login" element={<Navigate to={getReturnPath(location.state, location.search)} replace />} />
               <Route path="/signup" element={<Navigate to={getReturnPath(location.state)} replace />} />
               <Route path="*" element={<Navigate to="/terms" replace />} />
             </>
@@ -124,6 +128,17 @@ const OfflineState = ({ retryConnection }: ReconnectProps) => {
 
 const App = ({ retryConnection = () => window.location.reload() }: Partial<ReconnectProps>) => {
   const online = useOnline()
+  const queryClient = useQueryClient()
+  const [sessionChanged, setSessionChanged] = React.useState(false)
+  React.useEffect(() => watchBrowserAccountScope(() => {
+    setSessionChanged(true)
+    queryClient.clear()
+    window.location.reload()
+  }), [queryClient])
+
+  if (sessionChanged) {
+    return <main className="min-h-screen grid place-items-center p-6"><RequestState title="Checking your session…" /></main>
+  }
 
   return online ? <AppRoutes /> : <OfflineState retryConnection={retryConnection} />
 }

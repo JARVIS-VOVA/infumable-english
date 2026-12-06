@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Api::V1::SourceTranslationsController < ApplicationController
-  prepend_before_action :disable_caching_and_session_cookie
+  prepend_before_action :no_store
   before_action :verify_account
 
   def create
@@ -101,12 +101,6 @@ class Api::V1::SourceTranslationsController < ApplicationController
 
     id, phrase = card.values_at('id', 'phrase')
     id.is_a?(Integer) && id.positive? && phrase.is_a?(String) && phrase.present?
-  end
-
-  def disable_caching_and_session_cookie
-    # NOTE: A late translation response must not overwrite a cookie from a more recent sign-in.
-    request.session_options[:skip] = true
-    response.headers['Cache-Control'] = 'no-store'
   end
 
   def render_error(message, status = :unprocessable_content, kind: 'request')

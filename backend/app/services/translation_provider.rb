@@ -5,10 +5,13 @@ require 'net/http'
 class TranslationProvider
   ENDPOINTS = {
     'groq' => 'https://api.groq.com/openai/v1/chat/completions',
-    'openrouter' => 'https://openrouter.ai/api/v1/chat/completions'
+    'openrouter' => 'https://openrouter.ai/api/v1/chat/completions',
+    'anthropic' => 'https://api.anthropic.com/v1/messages'
   }.freeze
   DEFAULT_MODEL = 'openai/gpt-oss-20b'
   MODELS = [DEFAULT_MODEL, 'openai/gpt-oss-120b'].freeze
+  CLAUDE_MODEL = 'claude-haiku-5-5'
+  ANTHROPIC_VERSION = '2026-10-21'
   OPENROUTER_ROUTE = 'groq'
   OPENROUTER_PARAMETERS = %w[max_tokens response_format structured_outputs].freeze
   MAX_CARDS = 20
@@ -42,7 +45,13 @@ class TranslationProvider
   Result = Data.define(:translations, :failure_code)
 
   def self.supported?(provider, model)
+    return model == CLAUDE_MODEL if provider == 'anthropic'
+
     ENDPOINTS.key?(provider) && MODELS.include?(model)
+  end
+
+  def self.anthropic_headers(api_key)
+    { 'x-api-key' => api_key, 'anthropic-version' => ANTHROPIC_VERSION }
   end
 
   def initialize(provider:, model:)
@@ -68,12 +77,13 @@ class TranslationProvider
   end
 
   def translate(language:, phrases:, api_key:)
-    unless phrases.size.between?(1, MAX_CARDS) && Source::TARGET_LANGUAGE_FORMAT.match?(language)
+    unless phrases.size.between?(1, MAX_CARDS) && UserSettings::TRANSLATION_LANGUAGE_FORMAT.match?(language)
       raise ArgumentError, 'Invalid translation batch'
     end
 
     uri = URI(ENDPOINTS.fetch(@provider))
-    header = headers.merge('Authorization' => "Bearer #{api_key}", 'Content-Type' => 'application/json')
+    credentials = anthropic? ? self.class.anthropic_headers(api_key) : { 'Authorization' => "Bearer #{api_key}" }
+    header = headers.merge(credentials).merge('Content-Type' => 'application/json')
     request = Net::HTTP::Post.new(uri, header)
     request.body = JSON.generate(request_payload(language, phrases))
     return Result.new({}, :input_too_large) if request.body.bytesize > MAX_REQUEST_BYTES
@@ -81,16 +91,25 @@ class TranslationProvider
     payload, error = request_json(uri, request, MAX_RESPONSE_BYTES)
     return Result.new({}, error) if error
 
-    parse_completion(payload, phrases, api_key)
+    anthropic? ? parse_claude_completion(payload, phrases, api_key) : parse_completion(payload, phrases, api_key)
   end
 
   def request_payload(language, phrases)
     cards = phrases.map { |id, phrase| { id: id, text: phrase } }
+    content = JSON.generate(target_language: language, cards: cards)
+    if anthropic?
+      return {
+        model: @model, max_tokens: MAX_OUTPUT_TOKENS, system: INSTRUCTIONS, thinking: { type: 'disabled' },
+        messages: [{ role: 'user', content: content }],
+        output_config: { format: { type: 'json_schema', schema: TRANSLATION_SCHEMA } }
+      }
+    end
+
     payload = {
       model: @model,
       messages: [
         { role: 'system', content: INSTRUCTIONS },
-        { role: 'user', content: JSON.generate(target_language: language, cards: cards) }
+        { role: 'user', content: content }
       ],
       response_format: {
         type: 'json_schema',
@@ -107,6 +126,10 @@ class TranslationProvider
   end
 
   private
+
+  def anthropic?
+    @provider == 'anthropic'
+  end
 
   def openrouter?
     @provider == 'openrouter'
@@ -196,7 +219,20 @@ class TranslationProvider
     message = payload[:choices].first[:message]
     return Result.new({}, :invalid_response) if message[:refusal].present?
 
-    parsed = parse_json(message[:content])
+    parse_translations(message[:content], phrases, api_key)
+  end
+
+  def parse_claude_completion(payload, phrases, api_key)
+    return Result.new({}, :invalid_response) unless payload in {
+      model: String, type: 'message', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: String }]
+    }
+    return Result.new({}, :invalid_response) unless payload[:model] == @model
+
+    parse_translations(payload[:content].first[:text], phrases, api_key)
+  end
+
+  def parse_translations(content, phrases, api_key)
+    parsed = parse_json(content)
     return Result.new({}, :invalid_response) unless parsed in { translations: Array => rows, **nil }
 
     Result.new(extract_translations(rows, phrases, api_key), nil)

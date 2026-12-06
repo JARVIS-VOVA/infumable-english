@@ -371,13 +371,12 @@ paths:
           description: term destroyed
   "/api/v1/text_imports":
     post:
-      summary: Preview word frequencies
+      summary: Save the selected words
       tags:
       - Sources
       description: Send aggregate word counts produced locally from valid TXT, SRT,
-        VTT or pasted text. Provide either source_id for an owned Source or source
-        attributes for a new Source. The draft omits candidates with Unicode characters the server has not classified.
-        The preview id is valid for one hour before confirmation.
+        VTT, EPUB or pasted text. Provide the ID of a Source owned by the current user.
+        Counts are added to the priority of each submitted word.
       requestBody:
         content:
           application/json:
@@ -389,14 +388,6 @@ paths:
                   type: integer
                   format: int64
                   minimum: 1
-                source:
-                  type: object
-                  additionalProperties: false
-                  properties:
-                    title:
-                      type: string
-                  required:
-                  - title
                 frequencies:
                   type: array
                   minItems: 1
@@ -417,103 +408,33 @@ paths:
                     - key
                     - occurrences
               required:
+              - source_id
               - frequencies
-              oneOf:
-              - required:
-                - source_id
-              - required:
-                - source
       parameters: []
       responses:
         '200':
-          description: preview ready for review
+          description: saved source returned
           content:
             application/json:
               schema:
                 type: object
                 required:
                 - id
-                - words
+                - title
+                - terms_count
                 properties:
                   id:
+                    type: integer
+                  title:
                     type: string
-                    format: uuid
-                  words:
-                    type: array
-                    items:
-                      type: object
-                      required:
-                      - key
-                      - phrase
-                      - existing
-                      - added_occurrences
-                      - total_occurrences
-                      properties:
-                        key:
-                          type: string
-                        phrase:
-                          type: string
-                        existing:
-                          type: boolean
-                        added_occurrences:
-                          type: integer
-                        total_occurrences:
-                          type: integer
-                          format: int64
+                  terms_count:
+                    type: integer
         '400':
-          description: invalid JSON preview, destination, or no recognizable word keys
+          description: invalid JSON import, destination, or no recognizable word keys
         '404':
           description: Source missing or not owned by the current user
         '422':
-          description: invalid new Source or a frequency total outside the exact JSON integer range
-  "/api/v1/text_imports/{id}/confirm":
-    parameters:
-    - name: id
-      in: path
-      schema:
-        type: string
-        format: uuid
-      required: true
-    post:
-      summary: Confirm a text import
-      tags:
-      - Sources
-      description: Add every previewed occurrence and only the selected cards. An empty
-        selection saves frequencies alone. Each preview id commits once. Retries return
-        its Source, and a different preview adds its own counts.
-      parameters: []
-      responses:
-        '200':
-          description: saved source returned
-        '422':
-          description: invalid selected words or a frequency total outside the exact JSON integer range
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                selected_keys:
-                  type: array
-                  items:
-                    type: string
-              required:
-              - selected_keys
-  "/api/v1/text_imports/{id}":
-    parameters:
-    - name: id
-      in: path
-      schema:
-        type: string
-        format: uuid
-      required: true
-    delete:
-      summary: Cancel an unconfirmed preview
-      tags:
-      - Sources
-      responses:
-        '204':
-          description: preview discarded
+          description: frequency total outside the exact JSON integer range
   "/api/v1/users":
     get:
       summary: "#index"

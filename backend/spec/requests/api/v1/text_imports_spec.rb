@@ -11,20 +11,14 @@ RSpec.describe 'api/v1/text_imports', type: :request do
     post 'Save the selected words' do
       tags 'Sources'
       consumes 'application/json'
-      description 'Send aggregate word counts produced locally from valid TXT, SRT, VTT or pasted text. ' \
-                  'Provide either source_id for an owned Source or source attributes for a new Source. ' \
+      description 'Send aggregate word counts produced locally from TXT, SRT, VTT, EPUB or pasted text. ' \
+                  'Provide the ID of a Source owned by the current user. ' \
                   'Counts are added to the priority of each submitted word.'
       parameter name: :input, in: :body, schema: {
         type: :object,
         additionalProperties: false,
         properties: {
           source_id: { type: :integer, format: :int64, minimum: 1 },
-          source: {
-            type: :object,
-            additionalProperties: false,
-            properties: { title: { type: :string } },
-            required: ['title']
-          },
           frequencies: {
             type: :array, minItems: 1,
             description: 'One entry per normalized word.',
@@ -39,18 +33,18 @@ RSpec.describe 'api/v1/text_imports', type: :request do
             }
           }
         },
-        required: ['frequencies'],
-        oneOf: [{ required: ['source_id'] }, { required: ['source'] }]
+        required: %w[source_id frequencies]
       }
 
       response 200, 'saved source returned' do
         schema type: :object, required: %w[id title terms_count], properties: {
           id: { type: :integer }, title: { type: :string }, terms_count: { type: :integer }
         }
-        let(:input) { { source: { title: 'New dictionary' }, frequencies: [{ key: 'king', occurrences: 2 }] } }
+        let(:source) { user.sources.create!(title: 'Dictionary') }
+        let(:input) { { source_id: source.id, frequencies: [{ key: 'king', occurrences: 2 }] } }
 
         run_test! do
-          expect(json_response).to include(title: 'New dictionary', terms_count: 1)
+          expect(json_response).to include(id: source.id, title: 'Dictionary', terms_count: 1)
         end
       end
 
@@ -67,10 +61,14 @@ RSpec.describe 'api/v1/text_imports', type: :request do
         run_test!
       end
 
-      response 422, 'invalid new Source or a frequency total outside the exact JSON integer range' do
-        let(:input) { { source: { title: '' }, frequencies: [{ key: 'king', occurrences: 2 }] } }
+      response 422, 'frequency total outside the exact JSON integer range' do
+        let(:source) { user.sources.create!(title: 'Dictionary') }
+        let!(:card) { source.terms.create!(phrase: 'King', priority: TextImportFrequencies::MAX_SAFE_INTEGER) }
+        let(:input) { { source_id: source.id, frequencies: [{ key: 'king', occurrences: 2 }] } }
 
-        run_test!
+        run_test! do
+          expect(card.reload.priority).to eq(TextImportFrequencies::MAX_SAFE_INTEGER)
+        end
       end
     end
   end

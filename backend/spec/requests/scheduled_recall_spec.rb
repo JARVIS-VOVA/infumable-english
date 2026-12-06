@@ -93,6 +93,19 @@ RSpec.describe 'Scheduled recall', type: :request do
     expect(term.reload).to have_attributes(meaning: 'institution', success_count: 1)
   end
 
+  it 'rejects resuming practice with a signed presentation from another source', :aggregate_failures do
+    term = source.terms.create!(phrase: 'Tree')
+    other_source = owner.sources.create!(title: 'Other dictionary')
+    other_card = other_source.terms.create!(phrase: 'Lake')
+    snapshot = RecallSnapshot.issue(source: other_source, term: other_card, channel: 'web')
+
+    expect do
+      post practice_path, params: { previous_snapshot: snapshot }, as: :json
+    end.not_to change { [term.reload.attributes, other_card.reload.attributes] }
+    expect(response).to have_http_status(:bad_request)
+    expect(json_response).to eq(errors: ['Invalid practice presentation.'])
+  end
+
   %w[card source].each do |scope|
     it "counts a previous open card after a #{scope} reset", :aggregate_failures do
       term = source.terms.create!(phrase: 'Bank', success_count: 3, learnt_at: Time.current)
@@ -256,11 +269,5 @@ RSpec.describe 'Scheduled recall', type: :request do
   def learnt_dictionary_snapshot
     get "/api/v1/sources/#{source.id}/terms", params: { learnt: true }
     json_response.fetch(:data).first.fetch(:learning_snapshot)
-  end
-
-  def forget_in_push(term)
-    snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'push')
-    RecordRecall.new(user: owner, source: source, term_id: term.id, snapshot: snapshot, action_id: nil,
-                     answer: 'forgot').call
   end
 end

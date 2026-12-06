@@ -9,11 +9,16 @@ class Api::V1::UsersController < ApplicationController
   end
 
   def create
+    no_store
     @user = User.new(user_params)
-    if @user.save
+    created = User.transaction do
+      next false unless @user.save
+
       sign_in_account(@user)
-      return head :created
+      true
     end
+    return head :created if created
+
     render json: { errors: @user.errors.full_messages }, status: :unprocessable_content
   end
 

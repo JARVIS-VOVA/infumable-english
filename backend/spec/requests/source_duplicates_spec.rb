@@ -98,7 +98,7 @@ RSpec.describe 'Source duplicates', type: :request do
     }
     kept = create_term(phrase: 'Bank', meaning: 'institution', priority: 4, **progress)
     removed = create_term(phrase: 'bank', meaning: 'shore')
-    unrelated = create_term(phrase: 'Bank', meaning: 'rely on', **progress)
+    unrelated = create_term(phrase: 'Bank', meaning: 'rely on', priority: 7, **progress)
     other_source = owner.sources.create!(title: 'Other dictionary')
     other_card = other_source.terms.create!(phrase: 'Bank', meaning: 'shore', **progress)
     unrelated_attributes = unrelated.reload.attributes

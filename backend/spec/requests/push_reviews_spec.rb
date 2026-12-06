@@ -87,7 +87,6 @@ RSpec.describe 'Push reviews', type: :request do
   it 'records Forgot without requesting a translation when none exists', :aggregate_failures do
     allow(PushRecallFeedbackJob).to receive(:perform_later)
     term.update!(meaning: nil)
-    replace_review_snapshot(fresh_snapshot_for_same_presentation)
 
     answer_review('forgot')
 
@@ -96,15 +95,17 @@ RSpec.describe 'Push reviews', type: :request do
     expect(PushRecallFeedbackJob).not_to have_received(:perform_later)
   end
 
-  it 'rejects logout and keeps the old review revoked after a new sign-in and re-enable', :aggregate_failures do
-    delete '/api/v1/sessions', params: { push_endpoint: subscription.endpoint }, as: :json
+  it 'keeps the old review revoked after manual sign-out, sign-in and re-enable', :aggregate_failures do
+    register_subscription
+    delete '/api/v1/sessions', params: { expected_user_id: owner.id, subscription: proof_for(subscription) }, as: :json
     expect(response).to have_http_status(:ok)
     expect(subscription.reload).not_to be_enabled
     answer_review
     expect(response).to have_http_status(:unauthorized)
 
     login_as_account(owner)
-    subscription.update!(enabled: true)
+    patch "/api/v1/push_subscriptions/#{subscription.id}", params: { push_subscription: { enabled: true } }, as: :json
+    expect(response).to have_http_status(:ok)
     answer_review
     expect(response).to have_http_status(:not_found)
     expect(term.reload).to have_attributes(success_count: 0, last_reviewed_at: nil)
@@ -121,20 +122,86 @@ RSpec.describe 'Push reviews', type: :request do
     expect(term.reload.success_count).to eq(1)
   end
 
+  it 'refreshes an expired access token and extends inactivity only after a push answer succeeds', :aggregate_failures do
+    register_subscription
+    user_session = owner.user_sessions.sole
+    original_expiry = user_session.expires_at
+
+    travel 29.days
+    answer_review
+    expect(response).to have_http_status(:unauthorized)
+
+    post '/api/v1/sessions/refresh', params: {}, as: :json
+    expect(response).to have_http_status(:no_content)
+    expect(user_session.reload.expires_at).to eq(original_expiry)
+
+    answer_review('forgot')
+    expect(response).to have_http_status(:ok)
+    expect(user_session.reload.last_active_at).to be_within(1.second).of(Time.current)
+    expect(user_session.expires_at).to be_within(1.second).of(30.days.from_now)
+
+    travel 2.days
+    post '/api/v1/sessions/refresh', params: {}, as: :json
+    expect(response).to have_http_status(:no_content)
+  end
+
+  it 'keeps an idle browser subscribed and accepts its delivered review after same-account sign-in',
+     :aggregate_failures do
+    register_subscription
+    old_user_session = owner.user_sessions.sole
+
+    travel 30.days + 16.minutes
+    late_review = create_review
+    record_delivery(subscription, scheduled_review: late_review)
+    answer_review(scheduled_review: late_review)
+    expect(response).to have_http_status(:unauthorized)
+
+    post '/api/v1/sessions/refresh', params: {}, as: :json
+    expect(response).to have_http_status(:unauthorized)
+    expect(subscription.reload).to be_enabled
+    expect(old_user_session.reload.revoked_at).to be_nil
+
+    login_as_account(owner)
+    answer_review(scheduled_review: late_review)
+    expect(response).to have_http_status(:ok)
+    expect(term.reload.success_count).to eq(1)
+  end
+
+  it 'stops the previous account deliveries on this browser only after proof of an account switch', :aggregate_failures do
+    register_subscription
+    other_device = create(:push_subscription, user: owner)
+    travel 30.days + 16.minutes
+    next_owner = create(:user)
+    login_as_account(next_owner)
+
+    proof = proof_for(subscription)
+    invalid = proof.deep_merge(keys: { auth: 'wrong-key' })
+    path = '/api/v1/push_subscriptions/reconcile_browser_owner'
+    post path, params: { expected_user_id: next_owner.id, subscription: invalid }, as: :json
+    expect(response).to have_http_status(:not_found)
+    expect(subscription.reload).to be_enabled
+
+    post path, params: { expected_user_id: next_owner.id, subscription: proof }, as: :json
+    expect(response).to have_http_status(:no_content)
+    expect(subscription.reload).to have_attributes(user_id: owner.id, enabled: false)
+    expect(other_device.reload).to be_enabled
+  end
+
   it 'revokes delivered reviews for a signed-out browser even with an earlier authenticated session',
      :aggregate_failures do
+    register_subscription
     browser = open_browser(owner)
     travel 1.second
     earlier = create_review
     delivery = record_delivery(subscription, scheduled_review: earlier)
 
-    delete '/api/v1/sessions', params: { push_endpoint: subscription.endpoint }, as: :json
-    subscription.reload.update!(enabled: true)
+    delete '/api/v1/sessions', params: { expected_user_id: owner.id, subscription: proof_for(subscription) }, as: :json
+    register_subscription(client: browser)
 
     answer_review(client: browser, scheduled_review: earlier)
     expect(browser.response).to have_http_status(:not_found)
     expect(term.reload.last_reviewed_at).to be_nil
-    expect(delivery.reload).to have_attributes(push_subscription_id: subscription.id, status: 'sent')
+    expect(delivery.reload.metadata).to include('revoked' => true)
   end
 
   it 'accepts an existing review with current browser keys after rotation', :aggregate_failures do
@@ -157,7 +224,7 @@ RSpec.describe 'Push reviews', type: :request do
     expect(response).to have_http_status(:ok)
     get '/api/v1/current_user', as: :json
     expect(json_response).to include(id: other_owner.id)
-    expect(subscription.reload).to have_attributes(user_id: owner.id, enabled: false)
+    expect(subscription.reload.user_id).to eq(owner.id)
 
     expect { answer_review }.not_to change { term.reload.attributes }
     expect(response).to have_http_status(:not_found)
@@ -186,6 +253,8 @@ RSpec.describe 'Push reviews', type: :request do
     expect(response).to have_http_status(:not_found)
 
     travel 1.hour
+    post '/api/v1/sessions/refresh', params: {}, as: :json
+    expect(response).to have_http_status(:no_content)
     fresh_review = create_review(Time.current.beginning_of_hour)
     record_delivery(subscription, scheduled_review: fresh_review)
     answer_review(scheduled_review: fresh_review)
@@ -194,7 +263,7 @@ RSpec.describe 'Push reviews', type: :request do
     expect(term.reload).to have_attributes(success_count: 1)
   end
 
-  it 'revokes earlier pushes after logout without a known endpoint and leaves other sessions active',
+  it 'keeps earlier pushes usable after logout without browser proof',
      :aggregate_failures do
     post '/api/v1/push_subscriptions', params: { subscription: proof_for(subscription) }, as: :json
     expect(response).to have_http_status(:created)
@@ -205,13 +274,14 @@ RSpec.describe 'Push reviews', type: :request do
 
     travel 1.minute
     earlier = create_review(1.hour.ago.beginning_of_hour)
-    record_delivery(subscription, scheduled_review: earlier)
+    delivery = record_delivery(subscription, scheduled_review: earlier)
     record_delivery(other_device, scheduled_review: earlier)
 
     browser.delete '/api/v1/sessions', as: :json
     expect(browser.response).to have_http_status(:ok)
     expect(subscription.reload).to be_enabled
     expect(other_device.reload).to be_enabled
+    expect(delivery.reload.metadata).not_to have_key('revoked')
 
     answer_review(client: browser, scheduled_review: earlier)
     expect(browser.response).to have_http_status(:unauthorized)
@@ -219,11 +289,11 @@ RSpec.describe 'Push reviews', type: :request do
     travel 1.second
     login_as_account(owner, client: browser)
     answer_review(client: browser, scheduled_review: earlier)
-    expect(browser.response).to have_http_status(:not_found)
-    expect(term.reload).to have_attributes(success_count: 0, last_reviewed_at: nil)
+    expect(browser.response).to have_http_status(:ok)
+    expect(term.reload).to have_attributes(success_count: 1, last_reviewed_at: be_present)
 
     answer_review(device: other_device, client: other_browser, scheduled_review: earlier)
-    expect(other_browser.response).to have_http_status(:ok)
+    expect(other_browser.response).to have_http_status(:conflict)
 
     travel 1.second
     current = create_review(Time.current.beginning_of_hour)
@@ -233,24 +303,21 @@ RSpec.describe 'Push reviews', type: :request do
     expect(term.reload).to have_attributes(success_count: 2)
   end
 
-  it 'lets a legacy session answer after a different browser signs in again', :aggregate_failures do
+  it 'lets an independently signed-in browser answer after a different browser signs in again', :aggregate_failures do
     browser = open_browser(owner)
-    legacy_browser = open_browser
-    legacy_device = create(:push_subscription, user: owner)
-    record_delivery(legacy_device)
+    other_browser = open_browser(owner)
+    other_device = create(:push_subscription, user: owner)
+    register_subscription(device: other_device, client: other_browser)
+    record_delivery(other_device)
 
     travel 1.minute
-    browser.delete '/api/v1/sessions', as: :json
+    browser.delete '/api/v1/sessions', params: { expected_user_id: owner.id, subscription: proof_for(subscription) }, as: :json
     login_as_account(owner, client: browser)
     answer_review(client: browser)
     expect(browser.response).to have_http_status(:not_found)
 
-    answer_review(device: legacy_device, client: legacy_browser)
-    expect(legacy_browser.response).to have_http_status(:unauthorized)
-    # NOTE: Simulate Warden loading the authenticated user from an old, unmarked cookie.
-    login_as(owner.reload, scope: :user, event: :fetch)
-    answer_review(device: legacy_device, client: legacy_browser)
-    expect(legacy_browser.response).to have_http_status(:ok)
+    answer_review(device: other_device, client: other_browser)
+    expect(other_browser.response).to have_http_status(:ok)
     expect(term.reload.success_count).to eq(1)
   end
 
@@ -269,14 +336,14 @@ RSpec.describe 'Push reviews', type: :request do
     expect(term.reload.success_count).to eq(0)
   end
 
-  it 'rejects a stale card revision and accepts the refreshed presentation', :aggregate_failures do
+  it 'accepts an open push review once after the card is edited', :aggregate_failures do
     term.update!(meaning: 'банк')
     answer_review
-    expect(response).to have_http_status(:conflict)
-
-    replace_review_snapshot(fresh_snapshot_for_same_presentation)
-    answer_review
     expect(response).to have_http_status(:ok)
+    expect(term.reload).to have_attributes(meaning: 'банк', success_count: 1)
+
+    answer_review
+    expect(response).to have_http_status(:conflict)
     expect(term.reload.success_count).to eq(1)
   end
 
@@ -351,6 +418,11 @@ RSpec.describe 'Push reviews', type: :request do
   def answer_review(answer = 'remember', device: subscription, client: self, scheduled_review: review, term_id: term.id)
     client.post path(scheduled_review), params: { term_id: term_id, answer: answer, subscription: proof_for(device) },
                                         as: :json
+  end
+
+  def register_subscription(device: subscription, client: self)
+    client.post '/api/v1/push_subscriptions', params: { subscription: proof_for(device) }, as: :json
+    expect(client.response).to have_http_status(:created)
   end
 
   def proof_for(device)

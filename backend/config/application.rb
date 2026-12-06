@@ -12,6 +12,5 @@ module Api
     config.action_mailer.perform_deliveries = false
     config.middleware.use Rack::TempfileReaper
     config.middleware.use ActionDispatch::Cookies
-    config.middleware.use ActionDispatch::Session::CookieStore
   end
 end

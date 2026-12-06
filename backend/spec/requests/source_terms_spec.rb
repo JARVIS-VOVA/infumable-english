@@ -134,7 +134,7 @@ RSpec.describe 'Source terms pagination', type: :request do
     remaining = Array.new(10) { create_term(phrase: 'word') }
     moved = create_term(phrase: 'word')
     snapshot = RecallSnapshot.issue(source: source, term: moved, channel: 'dictionary')
-    RecallRules::DEFAULT_THRESHOLD.times do
+    owner.learning_threshold.times do
       post "#{source_path}/terms/#{moved.id}/recall",
            params: { answer: 'remember', snapshot: snapshot, action_id: SecureRandom.uuid }, as: :json
       expect(response).to have_http_status(:ok)
@@ -166,6 +166,7 @@ RSpec.describe 'Source terms pagination', type: :request do
   it 'reports learning and translation counts independently', :aggregate_failures do
     owner.update!(time_zone: 'America/Los_Angeles')
     travel_to Time.utc(2026, 11, 18, 23) do
+      sign_in(owner)
       create_term(phrase: 'known', learnt_at: 1.day.ago, last_reviewed_at: 1.hour.ago)
       create_term(phrase: 'future', meaning: "\u00A0translation\u202F", learnt_at: 1.day.ago,
                   last_reviewed_at: Time.utc(2026, 11, 19, 8))
@@ -219,7 +220,7 @@ RSpec.describe 'Source terms pagination', type: :request do
     get source_path
 
     expect(json_response).to include(terms_count: 0, learnt_count: 0, unlearnt_count: 0, learning_count: 0,
-                                     new_count: 0, review_today_count: 0, untranslated_count: 0)
+                                     new_count: 0, untranslated_count: 0)
   end
 
   it 'uses the first page for malformed pagination parameters', :aggregate_failures do

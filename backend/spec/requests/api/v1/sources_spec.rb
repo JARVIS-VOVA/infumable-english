@@ -8,6 +8,14 @@ RSpec.describe 'api/v1/sources', type: :request do
 
   before { sign_in current_user }
 
+  it 'rejects importing inline text when creating a source', :aggregate_failures do
+    post '/api/v1/sources', params: { source: { title: 'Import attempt', text: 'some words' } }, as: :json
+
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(json_response).to eq(errors: ['Preview and confirm text imports before saving.'])
+    expect(current_user.sources).to be_empty
+  end
+
   path '/api/v1/sources' do
     get '#index' do
       tags 'Sources'

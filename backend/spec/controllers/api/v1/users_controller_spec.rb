@@ -24,13 +24,13 @@ RSpec.describe Api::V1::UsersController, type: :controller do
 
   describe '#create' do
     let(:user_data) { build(:user) }
+    let(:created_user) { User.find_by!(email: user_data.email) }
     let(:user_params) do
       {
         user: {
           email: user_data.email,
           username: user_data.username,
           password: user_data.password
-          # password_confirmation: 'password' # optional
         }
       }
     end
@@ -43,20 +43,9 @@ RSpec.describe Api::V1::UsersController, type: :controller do
       expect(response).to have_http_status(:created)
     end
 
-    it 'sets current_user' do
-      expect(controller.current_user).to be_present
-    end
-
-    it 'assigns the correct email to current_user' do
-      expect(controller.current_user.email).to eq(user_params[:user][:email])
-    end
-
-    it 'assigns the correct username to current_user' do
-      expect(controller.current_user.username).to eq(user_params[:user][:username])
-    end
-
-    it 'sets a non-empty session' do
-      expect(session).not_to be_empty
+    it 'creates an account and its initial login session' do
+      expect(created_user).to have_attributes(email: user_data.email, username: user_data.username)
+      expect(created_user.user_sessions.count).to eq(1)
     end
 
     context 'when the browser sends a time zone' do
@@ -64,7 +53,7 @@ RSpec.describe Api::V1::UsersController, type: :controller do
 
       it 'persists the time zone with the new account settings' do
         expect(response).to have_http_status(:created)
-        expect(controller.current_user.reload.user_settings.time_zone).to eq('Europe/Kyiv')
+        expect(created_user.user_settings.time_zone).to eq('Europe/Kyiv')
       end
     end
   end

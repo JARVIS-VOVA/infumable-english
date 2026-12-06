@@ -104,12 +104,6 @@ GEM
     debug (1.11.1)
       irb (~> 1.10)
       reline (>= 0.3.8)
-    devise (5.0.2)
-      bcrypt (~> 3.0)
-      orm_adapter (~> 0.1)
-      railties (>= 7.0)
-      responders
-      warden (~> 1.2.3)
     diff-lcs (1.6.2)
     docile (1.4.1)
     domain_name (0.6.20240107)
@@ -202,7 +196,6 @@ GEM
     nokogiri (1.19.1-x86_64-linux-musl)
       racc (~> 1.4)
     openssl (4.0.2)
-    orm_adapter (0.5.0)
     ostruct (0.6.3)
     pagy (43.3.1)
       json
@@ -284,9 +277,6 @@ GEM
     regexp_parser (2.11.3)
     reline (0.6.3)
       io-console (~> 0.5)
-    responders (3.2.0)
-      actionpack (>= 7.0)
-      railties (>= 7.0)
     rest-client (2.1.0)
       http-accept (>= 1.7.0, < 2.0)
       http-cookie (>= 1.0.2, < 2.0)
@@ -401,8 +391,6 @@ GEM
     unicode-emoji (4.2.0)
     uri (1.1.1)
     useragent (0.16.11)
-    warden (1.2.9)
-      rack (>= 2.0.9)
     web-push (3.1.0)
       jwt (~> 3.0)
       openssl (>= 3.0)
@@ -427,16 +415,17 @@ PLATFORMS
 
 DEPENDENCIES
   airborne (~> 0.2.13)
+  bcrypt (~> 3.1)
   blueprinter (~> 1.2)
   bootsnap
   brakeman
   codecov (~> 0.2.12)
   debug
-  devise (~> 5.0)
   factory_bot_rails (~> 6.5)
   fasterer (~> 0.11.0)
   ffaker (~> 2.25)
   fuubar (~> 2.5.1)
+  jwt (~> 3.2)
   ostruct (~> 0.6.3)
   pagy (~> 43.3)
   pg (~> 1.6.1)

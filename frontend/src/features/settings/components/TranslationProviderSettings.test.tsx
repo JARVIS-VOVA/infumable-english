@@ -61,6 +61,25 @@ it('edits model settings and removes only the selected connection ID', async () 
   expect(screen.getByRole('form', { name: 'Personal #1 connection' })).toBeTruthy()
 })
 
+it('adds a Claude key with a Claude model', async () => {
+  const claude = { ...current, id: 3, name: 'Claude key', provider: 'anthropic', defaultModel: 'claude-haiku-5-5' }
+  vi.mocked(api.post).mockResolvedValue({ data: claude })
+  renderSettings()
+  const user = userEvent.setup()
+  const form = within(await screen.findByRole('form', { name: 'Add provider key' }))
+  await user.selectOptions(form.getByLabelText('Provider'), 'Claude')
+  expect(form.getByLabelText<HTMLSelectElement>('Default model').value).toBe(claude.defaultModel)
+  expect(form.queryByRole('option', { name: current.defaultModel })).toBeNull()
+  await user.type(form.getByLabelText('Key name'), claude.name)
+  await user.type(form.getByLabelText('Claude API key'), 'test-api-key')
+  await user.click(form.getByRole('button', { name: 'Verify and save key' }))
+
+  expect(api.post).toHaveBeenCalledWith(path, {
+    expectedUserId: 5, provider: 'anthropic', name: claude.name, defaultModel: claude.defaultModel, apiKey: 'test-api-key',
+  }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
+  expect(await form.findByText('Key verified and saved.')).toBeTruthy()
+})
+
 it('distinguishes duplicate names for one provider and shows a failed creation for editing', async () => {
   const duplicate = { ...other, name: current.name }
   const suffixInName = { ...other, id: 4, name: 'Personal #1' }

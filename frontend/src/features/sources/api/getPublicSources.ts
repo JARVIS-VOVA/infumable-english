@@ -13,6 +13,7 @@ type PublicSourcesResponse = { data: PublicSource[]; meta?: PaginationMeta }
 
 const validPublicSourceRow = (source: PublicSource) =>
   Number.isSafeInteger(source?.id) && source.id > 0 && typeof source.title === 'string' &&
+  Number.isSafeInteger(source.userId) && source.userId > 0 &&
   (source.authorUsername === undefined || typeof source.authorUsername === 'string') &&
   (source.termsCount === undefined || (Number.isSafeInteger(source.termsCount) && source.termsCount >= 0))
 

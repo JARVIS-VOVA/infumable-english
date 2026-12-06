@@ -2,19 +2,18 @@ import { useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useSt
 import type { FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { UNSAFE_NavigationContext, useLocation, type Location } from 'react-router-dom'
-import { Button, Input } from 'src/features/shared/components/ui'
+import { Button } from 'src/features/shared/components/ui'
 import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
 import { getApiErrorMessage } from 'src/lib/apiError'
 import { isOnline } from 'src/lib/connection'
 import { saveTextImport, type ImportFrequency } from '../api/textImports'
 import type { ImportFileResult } from '../textImport'
 import type { TextImportWorkerRequest, TextImportWorkerResponse } from '../textImport.worker'
-import type { Source } from '../types'
 
 const controlClass = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500'
 const focusPreviewHeading = (node: HTMLHeadingElement | null) => { node?.focus() }
 
-type TextImportFormProps = { open: boolean; sourceId?: number; onSaved: (source: Source) => void }
+type TextImportFormProps = { open: boolean; sourceId: number; onSaved: () => void }
 
 export const TextImportForm = ({ open, ...props }: TextImportFormProps) => open ? <TextImportAttempt {...props} /> : null
 
@@ -26,7 +25,6 @@ const TextImportAttempt = ({ sourceId, onSaved }: Omit<TextImportFormProps, 'ope
   const saveButton = useRef<HTMLButtonElement>(null)
   const mounted = useRef(false)
   const preparationWorker = useRef<Worker | null>(null)
-  const [title, setTitle] = useState('')
   const [text, setText] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [restoredFiles, setRestoredFiles] = useState(false)
@@ -36,7 +34,6 @@ const TextImportAttempt = ({ sourceId, onSaved }: Omit<TextImportFormProps, 'ope
   const [action, setAction] = useState<'prepare' | 'save' | null>(null)
   const [error, setError] = useState('')
   const pending = action !== null
-  const newSource = sourceId === undefined
   const hasText = useMemo(() => Boolean(text.trim()), [text])
   const inputCount = files.length + Number(hasText)
 
@@ -69,7 +66,7 @@ const TextImportAttempt = ({ sourceId, onSaved }: Omit<TextImportFormProps, 'ope
 
   const prepare = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!isCurrentEntry() || pending || preparationWorker.current || (newSource && !title.trim()) || !inputCount) return
+    if (!isCurrentEntry() || pending || preparationWorker.current || !inputCount) return
 
     setAction('prepare')
     setError('')
@@ -126,12 +123,11 @@ const TextImportAttempt = ({ sourceId, onSaved }: Omit<TextImportFormProps, 'ope
     event.preventDefault()
     if (!isOnline() || !isCurrentEntry() || !frequencies?.length || !selected.size || pending) return
 
-    const destination = sourceId === undefined ? { source: { title: title.trim() } } : { sourceId }
     setAction('save')
     setError('')
     try {
-      const source = await saveTextImport({
-        ...destination,
+      await saveTextImport({
+        sourceId,
         frequencies: frequencies.filter(({ key }) => selected.has(key)),
       })
       await invalidateVocabulary(queryClient)
@@ -141,7 +137,7 @@ const TextImportAttempt = ({ sourceId, onSaved }: Omit<TextImportFormProps, 'ope
         setRestoredFiles(false)
         setFrequencies(undefined)
         setInputResults([])
-        onSaved(source)
+        onSaved()
       }
     } catch (failure) {
       if (isCurrentEntry()) setError(getApiErrorMessage(failure, 'Could not save the import. Try again.'))
@@ -181,16 +177,13 @@ const TextImportAttempt = ({ sourceId, onSaved }: Omit<TextImportFormProps, 'ope
       .sort((left, right) => right.occurrences - left.occurrences || left.key.localeCompare(right.key))
     return (
       <form onSubmit={save} className="space-y-4">
-        <div>
-          <h4
-            ref={focusPreviewHeading}
-            tabIndex={-1}
-            className="text-lg font-bold text-slate-900 dark:text-white"
-          >
-            Review import
-          </h4>
-          {newSource && <p className="text-sm text-slate-700 dark:text-slate-300">{title.trim()}</p>}
-        </div>
+        <h4
+          ref={focusPreviewHeading}
+          tabIndex={-1}
+          className="text-lg font-bold text-slate-900 dark:text-white"
+        >
+          Review import
+        </h4>
         {fileResults}
         <p className="text-sm text-slate-700 dark:text-slate-300">
           Remove any words you don’t want to save. Saving adds the occurrences shown here to the dictionary.
@@ -199,7 +192,7 @@ const TextImportAttempt = ({ sourceId, onSaved }: Omit<TextImportFormProps, 'ope
         {errorMessage}
         <div className="flex flex-wrap gap-2">
           <Button ref={saveButton} type="submit" isLoading={action === 'save'} disabled={pending || !selected.size}>
-            {newSource ? 'Create source' : 'Save import'}
+            Save import
           </Button>
           <Button type="button" variant="outline" disabled={pending} onClick={cancel}>
             Cancel preview
@@ -249,9 +242,6 @@ const TextImportAttempt = ({ sourceId, onSaved }: Omit<TextImportFormProps, 'ope
 
   return (
     <form onSubmit={prepare} className="space-y-4">
-      {newSource && (
-        <Input label="Title" value={title} onChange={(event) => setTitle(event.target.value)} disabled={pending} required fullWidth />
-      )}
       <div className="space-y-2">
         <label htmlFor={`${fieldId}-text`} className="block text-sm font-semibold">Text to analyze</label>
         <textarea
@@ -284,7 +274,7 @@ const TextImportAttempt = ({ sourceId, onSaved }: Omit<TextImportFormProps, 'ope
       </div>
       {fileResults}
       {errorMessage}
-      <Button type="submit" isLoading={action === 'prepare'} disabled={pending || (newSource && !title.trim()) || !inputCount}>
+      <Button type="submit" isLoading={action === 'prepare'} disabled={pending || !inputCount}>
         Preview import
       </Button>
     </form>

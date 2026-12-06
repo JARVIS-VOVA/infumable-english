@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
+  reconcilePushBrowserOwner,
   registerAppServiceWorker,
   subscribeToPushNotifications,
 } from 'src/features/notifications/api/pushNotifications'
@@ -11,7 +12,7 @@ import api from 'src/lib/axios'
 import { usePushSettings } from '../hooks/usePushSettings'
 import { PushDevicesSettings } from './PushDevicesSettings'
 
-vi.mock('src/lib/axios', () => ({ default: { get: vi.fn() } }))
+vi.mock('src/lib/axios', () => ({ default: { get: vi.fn(), patch: vi.fn(), post: vi.fn() } }))
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn() } }))
 
 const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Version/26.0 Mobile/15E148 Safari/604.1'
@@ -171,4 +172,38 @@ it('leaves push disabled in a Home Screen app without the required APIs', async 
   expect(screen.queryByRole('button', { name: 'Grant Access' })).toBeNull()
   expect(screen.queryByText('Add to Home Screen')).toBeNull()
   expect(notification.requestPermission).not.toHaveBeenCalled()
+})
+
+it('checks the browser subscription owner after sign-in using proof without asking for permission', async () => {
+  const proof = { endpoint: 'https://push.example/device', keys: { p256dh: 'public-key', auth: 'secret' } }
+  serviceWorker.getRegistration.mockResolvedValue({ pushManager: { getSubscription: async () => ({ toJSON: () => proof }) } })
+  const signal = new AbortController().signal
+
+  await reconcilePushBrowserOwner(17, signal)
+
+  expect(api.post).toHaveBeenCalledExactlyOnceWith('/api/v1/push_subscriptions/reconcile_browser_owner', {
+    expectedUserId: 17, subscription: proof,
+  }, { signal, timeout: 8000 })
+  expect(notification.requestPermission).not.toHaveBeenCalled()
+})
+
+it('disables notifications for the current browser in Settings', async () => {
+  const endpoint = 'https://push.example/device'
+  const device = {
+    id: 4, endpoint, deviceName: 'Chrome', enabled: true, lastSeenAt: '2026-12-05T12:00:00Z',
+  }
+  serviceWorker.getRegistration.mockResolvedValue({ pushManager: { getSubscription: async () => ({ endpoint }) } })
+  vi.mocked(api.get).mockImplementation(async (url) => ({
+    data: { data: url === '/api/v1/push_subscriptions' ? [device] : [] },
+  }))
+  vi.mocked(api.patch).mockResolvedValue({ data: { ...device, enabled: false } })
+  renderSettings()
+
+  await screen.findByText('Enabled on this browser')
+  await userEvent.click(screen.getByRole('button', { name: 'Disable' }))
+
+  expect(api.patch).toHaveBeenCalledExactlyOnceWith('/api/v1/push_subscriptions/4', {
+    pushSubscription: { enabled: false },
+  })
+  expect(await screen.findByText('Disabled on this browser')).toBeTruthy()
 })

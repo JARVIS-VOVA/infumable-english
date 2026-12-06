@@ -2,8 +2,6 @@ Rails.application.routes.draw do
   mount Rswag::Ui::Engine => '/api-docs'
   mount Rswag::Api::Engine => '/api-docs'
 
-  devise_for :users, skip: :all
-
   get 'up', to: 'rails/health#show', as: :rails_health_check
 
   namespace :api do
@@ -12,11 +10,16 @@ Rails.application.routes.draw do
     namespace :v1 do
       resources :users, only: %w[index create show]
       resource :current_user, only: %w[show update]
-      resource :sessions, only: %w[create show destroy]
+      resource :sessions, only: %w[create show destroy] do
+        post :refresh
+      end
+      delete 'user_sessions/others', to: 'user_sessions#destroy_others'
+      resources :user_sessions, only: %i[index destroy]
       resources :ai_provider_keys, only: %w[index create update destroy]
       resources :push_subscriptions, only: %w[index create update destroy] do
         collection do
           get :vapid_public_key
+          post :reconcile_browser_owner
           post :test
         end
       end

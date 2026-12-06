@@ -3,7 +3,7 @@
 class Api::V1::AiProviderKeysController < ApplicationController
   use ParseSensitiveRequestParameters
 
-  prepend_before_action :disable_caching_and_session_cookie
+  prepend_before_action :no_store
   before_action :verify_account
 
   def index
@@ -123,12 +123,6 @@ class Api::V1::AiProviderKeysController < ApplicationController
     payload = { errors: [message] }
     payload[:retained_connection_id] = retained_connection_id if retained_connection_id
     render json: payload, status: status
-  end
-
-  def disable_caching_and_session_cookie
-    # NOTE: A late response must not overwrite a cookie from a more recent sign-in.
-    request.session_options[:skip] = true
-    response.headers['Cache-Control'] = 'no-store'
   end
 
   def verify_account

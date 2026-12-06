@@ -75,7 +75,6 @@ RSpec.describe Api::V1::PushSubscriptionsController, type: :controller do
       post :create, params: { subscription: subscription_params }
 
       expect(response).to have_http_status(:created)
-      expect(session[:push_subscription_id]).to eq(user.push_subscriptions.last.id)
     end
 
     it 'rejects private endpoints' do

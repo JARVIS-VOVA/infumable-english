@@ -20,7 +20,7 @@ export type PublicSource = {
   termsCount?: number;
 };
 
-export type Source = PublicSource & {
+export type Source = PublicSource & Partial<SourceProgress> & {
   updatedAt?: string;
   terms?: SourceTerm[];
 };

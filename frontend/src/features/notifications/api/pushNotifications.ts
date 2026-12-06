@@ -128,6 +128,16 @@ export const getCurrentPushSubscription = async (): Promise<PushSubscription | n
   return registration?.pushManager.getSubscription() ?? null
 }
 
+export const reconcilePushBrowserOwner = async (expectedUserId: number, signal: AbortSignal) => {
+  const subscription = await getCurrentPushSubscription()
+  if (!subscription || signal.aborted) return
+
+  await api.post('/api/v1/push_subscriptions/reconcile_browser_owner', {
+    expectedUserId,
+    subscription: subscription.toJSON(),
+  }, { signal, timeout: 8000 })
+}
+
 const pushWorkerUrl = () => {
   const apiBase = new URL(BACKEND_URL || '/', window.location.origin)
   apiBase.pathname = `${apiBase.pathname.replace(/\/$/, '')}/`

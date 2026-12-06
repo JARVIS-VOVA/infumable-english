@@ -13,20 +13,28 @@ class PushSubscription < ApplicationRecord
   validate :endpoint_is_safe, if: :will_save_change_to_endpoint?
   validate :push_keys_are_valid, if: :push_keys_changed?
 
-  def self.disable_for_sign_out
+  def self.disable_for_sign_out(user_id:, endpoint:, keys:)
     transaction do
-      order(:id).lock.each do |subscription|
-        subscription.update_columns(enabled: false) if subscription.enabled?
-        subscription.push_notification_deliveries.where(notification_type: 'term_review', status: 'sent')
-                    .where.not('metadata @> ?', { revoked: true }.to_json)
-                    .update_all(%q(metadata = metadata || '{"revoked": true}'::jsonb))
-      end
+      subscription = lock.find_by(user_id: user_id, endpoint: endpoint)
+      next false unless subscription&.matches_browser_keys?(keys)
+
+      subscription.disable_for_sign_out!
+      true
+    end
+  end
+
+  def disable_for_sign_out!
+    with_lock do
+      update_columns(enabled: false) if enabled?
+      push_notification_deliveries.where(notification_type: 'term_review', status: 'sent')
+                                  .where.not('metadata @> ?', { revoked: true }.to_json)
+                                  .update_all(%q(metadata = metadata || '{"revoked": true}'::jsonb))
     end
   end
 
   def matches_browser_keys?(keys)
-    ActiveSupport::SecurityUtils.secure_compare(p256dh, keys&.[](:p256dh).to_s) &&
-      ActiveSupport::SecurityUtils.secure_compare(auth, keys&.[](:auth).to_s)
+    keys.respond_to?(:key?) && ActiveSupport::SecurityUtils.secure_compare(p256dh, keys[:p256dh].to_s) &&
+      ActiveSupport::SecurityUtils.secure_compare(auth, keys[:auth].to_s)
   end
 
   def device_name
@@ -34,26 +42,11 @@ class PushSubscription < ApplicationRecord
   end
 
   def browser_name
-    case user_agent.to_s
-    when /Edg\// then 'Edge'
-    when /CriOS\// then 'Chrome'
-    when /FxiOS\// then 'Firefox'
-    when /Chrome\// then 'Chrome'
-    when /Firefox\// then 'Firefox'
-    when /Version\/.+Safari\// then 'Safari'
-    when /Safari\// then 'Safari'
-    end
+    BrowserIdentity.browser_name(user_agent)
   end
 
   def platform_name
-    case user_agent.to_s
-    when /iPhone/ then 'iPhone'
-    when /iPad/ then 'iPad'
-    when /Android/ then 'Android'
-    when /Macintosh|Mac OS X/ then 'macOS'
-    when /Windows/ then 'Windows'
-    when /Linux/ then 'Linux'
-    end
+    BrowserIdentity.platform_name(user_agent)
   end
 
   private

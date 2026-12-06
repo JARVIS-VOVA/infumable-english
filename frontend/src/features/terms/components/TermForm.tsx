@@ -1,7 +1,7 @@
 import React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Form, Field } from 'react-final-form'
-import { FORM_ERROR } from 'final-form'
+import { FORM_ERROR, type FormApi } from 'final-form'
 import { useCreateTerm } from '../api/createTerms'
 import { getTerm } from '../api/getTerms'
 import { invalidateVocabulary } from '../api/invalidateVocabulary'
@@ -30,6 +30,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
   const queryClient = useQueryClient()
   const createMutation = useCreateTerm()
   const updateMutation = useUpdateTerm()
+  const phraseInput = React.useRef<HTMLInputElement>(null)
   const [card, setCard] = React.useState(initialValues)
   const [reloadError, setReloadError] = React.useState<string>()
   const [isReloading, setIsReloading] = React.useState(false)
@@ -48,7 +49,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
     void invalidateVocabulary(queryClient).finally(() => setIsRefreshingVocabulary(false))
   }
 
-  const onSubmit = async (values: TermFormValues) => {
+  const onSubmit = async (values: TermFormValues, form: FormApi<TermFormValues>) => {
     try {
       const payload = {
         phrase: values.phrase?.trim() ?? '',
@@ -59,6 +60,8 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
         await updateMutation.mutateAsync({ id: card.id, term: payload })
       } else {
         await createMutation.mutateAsync({ term: { ...payload, sourceId: Number(values.sourceId) } })
+        form.restart({ sourceId: values.sourceId })
+        phraseInput.current?.focus()
       }
       onSuccess?.()
     } catch (error) {
@@ -113,6 +116,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
               {({ input, meta }) => (
                 <Input
                   {...input}
+                  ref={phraseInput}
                   label="Phrase"
                   placeholder="Enter term or phrase"
                   error={meta.touched && meta.error}

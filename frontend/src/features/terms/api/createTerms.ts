@@ -12,6 +12,6 @@ export const useCreateTerm = () => {
 
   return useMutation({
     mutationFn: createTerm,
-    onSuccess: () => invalidateVocabulary(queryClient),
+    onSuccess: () => { void invalidateVocabulary(queryClient) },
   })
 }

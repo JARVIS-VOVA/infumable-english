@@ -7,11 +7,12 @@ class Api::V1::SourcesController < ApplicationController
 
   def index
     no_store
-    sources_scope = current_user.sources.with_terms_count.includes(:user).order(created_at: :desc, id: :desc)
+    sources_scope = current_user.sources.includes(:user).order(created_at: :desc, id: :desc)
     sources, pagination_meta = paginate(sources_scope)
+    progress = SourceLearningProgress.for_sources(sources.map(&:id))
 
     render json: {
-      data: SourceBlueprint.render_as_hash(sources, view: :owner),
+      data: sources.map { |source| render_owner_source(source, progress.fetch(source.id)) },
       meta: pagination_meta
     }, status: :ok
   end
@@ -81,7 +82,12 @@ class Api::V1::SourcesController < ApplicationController
 
   def clone
     no_store
-    copied_source = Source.find(params[:id]).copy_to_user(current_user)
+    source = Source.find(params[:id])
+    if source.user_id == current_user.id
+      return render json: { errors: ['You already own this source.'] }, status: :unprocessable_content
+    end
+
+    copied_source = source.copy_to_user(current_user)
 
     render json: SourceBlueprint.render_as_hash(copied_source, view: :with_terms), status: :created
   end
@@ -98,10 +104,12 @@ class Api::V1::SourcesController < ApplicationController
   end
 
   def owner_source_details
-    progress = SourceLearningProgress.for(@source)
-    SourceBlueprint.render_as_hash(@source, view: :owner, terms_count: progress.fetch(:terms_count)).merge(
-      progress,
+    render_owner_source(@source, SourceLearningProgress.for(@source)).merge(
       reset_progress_snapshot: RecallSnapshot.issue(source: @source, channel: 'source_reset')
     )
+  end
+
+  def render_owner_source(source, progress)
+    SourceBlueprint.render_as_hash(source, view: :owner, terms_count: progress.fetch(:terms_count)).merge(progress)
   end
 end

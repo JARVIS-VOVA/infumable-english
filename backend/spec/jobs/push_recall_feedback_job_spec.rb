@@ -26,19 +26,25 @@ RSpec.describe PushRecallFeedbackJob do
     expect(WebPush).to have_received(:payload_send).once do |**args|
       expect(args[:endpoint]).to eq(subscription.endpoint)
       payload = JSON.parse(args[:message])
-      expect(payload).to include('body' => 'bank - берег', 'url' => "/terms?term_id=#{term.id}")
+      expect(payload).to include('body' => 'Bank - берег', 'url' => "/terms?term_id=#{term.id}")
       expect(payload).not_to have_key('actions')
     end
   end
 
-  it 'skips feedback after sign-out or an edit' do
+  it 'skips feedback for a disabled subscription' do
     subscription.update!(enabled: false)
-    described_class.perform_now(delivery.id)
-    subscription.update!(enabled: true)
-    term.update!(meaning: 'банк')
     described_class.perform_now(delivery.id)
 
     expect(WebPush).not_to have_received(:payload_send)
+  end
+
+  it 'uses the current definition when a card was edited before feedback' do
+    term.update!(meaning: 'банк')
+    described_class.perform_now(delivery.id)
+
+    expect(WebPush).to have_received(:payload_send).once do |**args|
+      expect(JSON.parse(args[:message])).to include('body' => 'Bank - банк')
+    end
   end
 
   it 'skips feedback after deleting the card' do
@@ -48,8 +54,17 @@ RSpec.describe PushRecallFeedbackJob do
     expect(WebPush).not_to have_received(:payload_send)
   end
 
+  it 'skips queued feedback when the device subscription was deleted', :aggregate_failures do
+    subscription.destroy!
+
+    expect(delivery.reload.push_subscription_id).to be_nil
+    expect { described_class.perform_now(delivery.id) }.not_to raise_error
+    expect(WebPush).not_to have_received(:payload_send)
+  end
+
   it 'skips queued feedback after sign-out and re-enable' do
-    subscription.user.push_subscriptions.where(id: subscription.id).disable_for_sign_out
+    keys = { p256dh: subscription.p256dh, auth: subscription.auth }
+    PushSubscription.disable_for_sign_out(user_id: subscription.user_id, endpoint: subscription.endpoint, keys: keys)
     subscription.reload.update!(enabled: true)
 
     described_class.perform_now(delivery.id)

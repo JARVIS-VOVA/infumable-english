@@ -6,9 +6,9 @@ class User < ApplicationRecord
     notification_allowed_start_hour notification_allowed_end_hour time_zone learning_threshold translation_language
   ].freeze
 
-  devise :database_authenticatable, :registerable, :rememberable, :validatable,
-         :trackable
+  has_secure_password reset_token: false
 
+  has_many :user_sessions, dependent: :delete_all
   has_many :sources, dependent: :destroy
   has_many :terms, through: :sources
   has_many :push_subscriptions, dependent: :destroy
@@ -22,8 +22,11 @@ class User < ApplicationRecord
            to: :user_settings)
   delegate(*SETTINGS_ATTRIBUTES.map { |attribute| "#{attribute}=" }, to: :ensure_user_settings)
 
+  normalizes :email, with: ->(email) { email.strip.downcase }
   normalizes :username, with: ->(username) { username&.strip }
 
+  validates :email, presence: true, uniqueness: { case_sensitive: false }, format: { with: /\A[^@\s]+@[^@\s]+\z/ }
+  validates :password, length: { minimum: 6 }, allow_nil: true
   validates :username, presence: true,
                        allow_blank: false,
                        uniqueness: { case_sensitive: false }

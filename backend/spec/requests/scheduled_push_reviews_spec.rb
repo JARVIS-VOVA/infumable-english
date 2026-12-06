@@ -73,6 +73,30 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       subscription
     end
 
+    it 'delivers to the browser after remote sign-out and accepts its review after sign-in', :aggregate_failures do
+      remote_id = owner.user_sessions.sole.id
+      administrator = open_session
+      administrator.host! 'api.example.test'
+      administrator.https!
+      credentials = { session: { email: owner.email, password: owner.password } }
+      administrator.post '/api/v1/sessions', params: credentials, as: :json
+      administrator.delete "/api/v1/user_sessions/#{remote_id}", as: :json
+      expect(administrator.response).to have_http_status(:no_content)
+
+      term = source.terms.create!(phrase: 'bridge')
+      travel 1.minute
+      deliver_scheduled_review
+      push = Rack::Utils.parse_query(URI.parse(messages.sole.fetch(:url)).query)
+      answer_review(push, 'remember')
+      expect(response).to have_http_status(:unauthorized)
+
+      post '/api/v1/sessions', params: credentials, as: :json
+      expect(open_review(messages.sole, term)).to eq(push)
+      answer_review(push, 'remember')
+      expect(response).to have_http_status(:ok)
+      expect(term.reload.success_count).to eq(1)
+    end
+
     it 'sends an ungraded review with both actions when every card is untranslated', :aggregate_failures do
       cards = %w[bridge lantern].map { |phrase| source.terms.create!(phrase: phrase) }
 
@@ -116,12 +140,13 @@ RSpec.describe 'Scheduled push reviews', type: :request do
       expect { perform_enqueued_jobs(at: Time.current) }
         .not_to change { term.reload.attributes }
       expect(messages.size).to eq(3)
-      expect(messages.last).to include(term_id: term.id, body: 'bank - берег', url: "/terms?term_id=#{term.id}")
+      feedback_text = "#{term.phrase} - #{term.meaning}"
+      expect(messages.last).to include(term_id: term.id, body: feedback_text, url: "/terms?term_id=#{term.id}")
       expect(messages.last).not_to have_key(:actions)
       expect(WebPush).to have_received(:payload_send)
-        .with(hash_including(endpoint: second_device.endpoint, message: a_string_including('bank - берег'))).once
+        .with(hash_including(endpoint: second_device.endpoint, message: a_string_including(feedback_text))).once
       expect(WebPush).to have_received(:payload_send).with(hash_including(endpoint: subscription.endpoint)).once
-      expect(subscription.push_notification_deliveries.sole).to have_attributes(body: 'bank', status: 'sent')
+      expect(subscription.push_notification_deliveries.sole).to have_attributes(body: term.phrase, status: 'sent')
 
       travel 1.minute
       expect_push_replay_rejected(term) { answer_review(push, 'forgot') }

@@ -7,13 +7,19 @@ RSpec.describe 'Text imports', type: :request do
 
   before { sign_in(user) }
 
-  it 'creates a new source with only the submitted words and their priorities', :aggregate_failures do
-    post path, params: { source: { title: 'Imported' }, frequencies: [{ key: 'king', occurrences: 3 }] },
-               as: :json
+  it 'imports only the submitted words and their priorities into an existing source', :aggregate_failures do
+    post path, params: { source_id: source.id, frequencies: [{ key: 'king', occurrences: 3 }] }, as: :json
 
     expect(response).to have_http_status(:ok)
-    expect(json_response).to include(title: 'Imported', terms_count: 1)
-    expect(user.sources.find(json_response.fetch(:id)).terms.sole).to have_attributes(phrase: 'King', priority: 3)
+    expect(json_response).to include(id: source.id, terms_count: 1)
+    expect(source.terms.sole).to have_attributes(phrase: 'King', priority: 3)
+  end
+
+  it 'rejects source creation through the import endpoint' do
+    expect do
+      post path, params: { source: { title: 'Imported' }, frequencies: [{ key: 'king', occurrences: 1 }] }, as: :json
+    end.not_to change(Source, :count)
+    expect(response).to have_http_status(:bad_request)
   end
 
   it 'adds repeated import counts without changing the card learning state', :aggregate_failures do
@@ -46,6 +52,30 @@ RSpec.describe 'Text imports', type: :request do
     expect(other_source.terms).to be_empty
   end
 
+  it 'rejects malformed JSON without importing any words', :aggregate_failures do
+    expect do
+      post path, params: '{', headers: { 'CONTENT_TYPE' => 'application/json', 'Origin' => 'http://www.example.com' }
+    end.not_to change(Term, :count)
+
+    expect(response).to have_http_status(:bad_request)
+    expect(json_response).to eq(errors: ['Send a JSON import with word frequencies.'])
+  end
+
+  it 'rolls back words already imported when a card fails validation', :aggregate_failures do
+    allow(SourceProcessor).to receive(:apply).and_wrap_original do |apply, destination, frequencies, keys|
+      apply.call(destination, frequencies, keys)
+      destination.terms.create!(phrase: nil, meaning: nil)
+    end
+
+    id = source.id
+    expect do
+      post path, params: { source_id: id, frequencies: [{ key: 'king', occurrences: 1 }] }, as: :json
+    end.not_to change { source.terms.count }
+
+    expect(response).to have_http_status(:unprocessable_content)
+    expect(json_response).to include(errors: ['Phrase or meaning must be present'])
+  end
+
   [
     [],
     [nil],
@@ -57,19 +87,11 @@ RSpec.describe 'Text imports', type: :request do
     [{ key: 'king😀', occurrences: 1 }]
   ].each do |frequencies|
     it "rejects invalid submitted counts #{frequencies.inspect}" do
+      id = source.id
       expect do
-        post path, params: { source: { title: 'Invalid' }, frequencies: frequencies }, as: :json
-      end.not_to change(Source, :count)
+        post path, params: { source_id: id, frequencies: frequencies }, as: :json
+      end.not_to change(Term, :count)
       expect(response).to have_http_status(:bad_request)
     end
-  end
-
-  it 'rolls back a new source when applying a card fails' do
-    allow(SourceProcessor).to receive(:apply).and_raise(ActiveRecord::RecordInvalid.new(Term.new))
-
-    expect do
-      post path, params: { source: { title: 'Import' }, frequencies: [{ key: 'king', occurrences: 1 }] }, as: :json
-    end.not_to change(Source, :count)
-    expect(response).to have_http_status(:unprocessable_content)
   end
 end

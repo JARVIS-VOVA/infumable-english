@@ -12,7 +12,7 @@ class TranslateSourceSelection
 
   class ProviderError < Error; end
 
-  PROVIDER_NAMES = { 'groq' => 'Groq', 'openrouter' => 'OpenRouter' }.freeze
+  PROVIDER_NAMES = { 'groq' => 'Groq', 'openrouter' => 'OpenRouter', 'anthropic' => 'Claude' }.freeze
   PROVIDER_ERRORS = {
     authorization: ['rejected the saved API key. Check the key in Settings.', :unprocessable_content],
     budget_exhausted: ['reported insufficient credits. Check the balance for your key.', :unprocessable_content],

@@ -39,7 +39,8 @@ RSpec.describe 'api/v1/users', type: :request do
 
         run_test!(aggregate_failures: true) do
           created_user = User.find_by!(email: email)
-          expect(created_user).to be_active_for_authentication
+          expect(created_user.authenticate_password(password)).to eq(created_user)
+          expect(created_user.password_digest).not_to eq(password)
 
           get '/api/v1/current_user', as: :json
           expect(response).to have_http_status(:ok)
