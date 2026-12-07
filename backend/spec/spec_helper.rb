@@ -2,6 +2,7 @@
 
 require 'simplecov'
 require_relative 'support/simplecov_setup'
+ENV['DISABLE_BOOTSNAP_COMPILE_CACHE'] = '1'
 
 unless SimpleCovSetup.disabled_for_swagger?
   SimpleCov.add_filter '/spec/'

@@ -25,7 +25,7 @@ class SourceProcessor
         existing = source.terms.matching_phrase_keys(keys).order(:id).group_by { |card| Term.phrase_key(card.phrase) }
         keys.each do |key|
           count = frequencies.fetch(key)
-          cards = existing.fetch(key, [])
+          cards = existing.fetch(key) { [] }
           if cards.empty?
             source.terms.create!(phrase: key, priority: count)
           else

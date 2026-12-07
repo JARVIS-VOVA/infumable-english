@@ -144,7 +144,7 @@ RSpec.describe TranslationBatch do
     second = source.terms.create!(phrase: 'Shore')
     translations = { first.id => 'банк', second.id => 'берег' }
     allow(translations).to receive(:fetch).and_call_original
-    allow(translations).to receive(:fetch).with(second.id, nil).and_raise(ActiveRecord::RecordNotFound)
+    allow(translations).to receive(:fetch).with(second.id).and_raise(ActiveRecord::RecordNotFound)
 
     expect { batch_for(first, second).call { translations } }.to raise_error(ActiveRecord::RecordNotFound)
     expect(first.reload).to have_attributes(meaning: nil)

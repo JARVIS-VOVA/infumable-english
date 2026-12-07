@@ -21,7 +21,7 @@ class UserTermPushJob < ApplicationJob
         next unless subscription
 
         payload = TermNotificationPayload.for(term, snapshot: snapshot, subscription: subscription)
-        payload[:metadata] = payload.fetch(:metadata, {}).merge(slot_at: slot_at)
+        payload[:metadata] = payload.fetch(:metadata) { {} }.merge(slot_at: slot_at)
         PushNotificationSender.new(subscription).call(**payload)
       rescue PushNotificationSender::DeliveryError
         # NOTE: The sender records the failure before returning control to this worker.

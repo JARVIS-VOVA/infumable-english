@@ -19,7 +19,7 @@ class SourceLearningProgress
     ).to_h { |id, *values| [id, values] }
 
     source_ids.index_with do |id|
-      terms_count, learnt_count, learning_count, untranslated_count = counts.fetch(id, [0, 0, 0, 0])
+      terms_count, learnt_count, learning_count, untranslated_count = counts.fetch(id) { [0, 0, 0, 0] }
       unlearnt_count = terms_count - learnt_count
       {
         terms_count:,
