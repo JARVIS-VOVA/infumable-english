@@ -1,19 +1,34 @@
 version: 2
 updates:
-  - package-ecosystem: bundler
-    directory: "/backend"
-    schedule:
-      interval: daily
-    open-pull-requests-limit: 10
-
-  - package-ecosystem: npm
-    directory: "/frontend"
-    schedule:
-      interval: daily
-    open-pull-requests-limit: 10
-
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
-      interval: daily
-    open-pull-requests-limit: 10
+      interval: weekly
+      day: sunday
+    open-pull-requests-limit: 1
+    groups:
+      github-actions-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: bundler
+    directory: "/backend"
+    schedule:
+      interval: weekly
+      day: sunday
+    open-pull-requests-limit: 1
+    groups:
+      backend-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: bun
+    directory: "/frontend"
+    schedule:
+      interval: weekly
+      day: sunday
+    open-pull-requests-limit: 1
+    groups:
+      frontend-dependencies:
+        patterns:
+          - "*"
