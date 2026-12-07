@@ -6,6 +6,8 @@ default: &default
   username: <%= Rails.application.credentials.dig(:db, :username) %>
   password: <%= Rails.application.credentials.dig(:db, :password) %>
   host: <%= Rails.application.credentials.dig(:db, :host) %>
+  sslmode: <%= Rails.application.credentials.dig(:db, :pg_sslmode) %>
+  channel_binding: <%= Rails.application.credentials.dig(:db, :pg_channel_binding) %>
   port: 5432
 
 test:
@@ -16,4 +18,3 @@ development:
 
 production:
   <<: *default
-
