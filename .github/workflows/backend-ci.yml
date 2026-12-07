@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  RUBY_VERSION: '3.4.5'
+  RUBY_VERSION: '3.4.13'
   BUNDLE_GEMFILE: ${{ github.workspace }}/backend/Gemfile
   BUNDLE_PATH: ${{ github.workspace }}/vendor/bundle
   RAILS_ENV: test

@@ -6,7 +6,7 @@ plugins:
   - rubocop-rspec
 
 AllCops:
-  TargetRubyVersion: 3.4.5
+  TargetRubyVersion: 3.4.13
   NewCops: enable
 
 Style/Documentation:
