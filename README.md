@@ -27,9 +27,10 @@ Figma https://www.figma.com/file/WoyEEo8LBPl67Wf5YL7NzT/Infumable-English
   rails new . --force --database=postgresql --api
 
   # Create *.key
-  echo -n 'd3_fa0c205928111_978f6025d392ed7' >> backend/config/credentials/development.key
-  echo -n '80b53bad_45af4dc1af4dabdb7051714' >> backend/config/credentials/production.key
-  echo -n 'd62b5cfbb14a117d1f46_cb040d1d468' >> backend/config/credentials/test.key
+  # Ask someone for the keys
+  echo -n 'key' >> backend/config/credentials/development.key
+  echo -n 'key' >> backend/config/credentials/production.key
+  echo -n 'key' >> backend/config/credentials/test.key
 
   # Cache
   Check records in solid_cache_entries

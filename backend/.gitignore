@@ -20,9 +20,7 @@
 !/tmp/storage/.keep
 
 # Ignore keys for decrypting credentials and more.
-/config/credentials/development.key
-/config/credentials/production.key
-/config/credentials/test.key
+/config/credentials/*.key
 
 # test
 /coverage
