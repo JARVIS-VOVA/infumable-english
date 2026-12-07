@@ -7,5 +7,3 @@ test:
 production:
   adapter: postgresql
 
-staging:
-  adapter: postgresql
