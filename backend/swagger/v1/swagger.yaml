@@ -334,15 +334,12 @@ paths:
       summary: "#update"
       tags:
       - Terms
-      description: Content edits reset learning progress. The last successful save is final.
+      description: Content edits reset learning progress. The last successful save
+        is final.
       parameters: []
       responses:
         '202':
           description: term updated
-        '400':
-          description: invalid expected content or version
-        '409':
-          description: the term content changed since the client loaded it
         '422':
           description: term update invalid
       requestBody:
@@ -374,9 +371,19 @@ paths:
       summary: Save the selected words
       tags:
       - Sources
-      description: Send aggregate word counts produced locally from valid TXT, SRT,
-        VTT, EPUB or pasted text. Provide the ID of a Source owned by the current user.
+      description: Send aggregate word counts produced locally from TXT, SRT, VTT,
+        EPUB or pasted text. Provide the ID of a Source owned by the current user.
         Counts are added to the priority of each submitted word.
+      parameters: []
+      responses:
+        '200':
+          description: saved source returned
+        '400':
+          description: invalid JSON import, destination, or no recognizable word keys
+        '404':
+          description: Source missing or not owned by the current user
+        '422':
+          description: frequency total outside the exact JSON integer range
       requestBody:
         content:
           application/json:
@@ -398,8 +405,9 @@ paths:
                     properties:
                       key:
                         type: string
-                        description: NFC lowercase word candidate with ASCII internal apostrophes.
-                          Exclude emoji, variation selectors and enclosing marks.
+                        description: NFC lowercase word candidate with ASCII internal
+                          apostrophes. Exclude emoji, variation selectors and enclosing
+                          marks.
                       occurrences:
                         type: integer
                         minimum: 1
@@ -410,31 +418,6 @@ paths:
               required:
               - source_id
               - frequencies
-      parameters: []
-      responses:
-        '200':
-          description: saved source returned
-          content:
-            application/json:
-              schema:
-                type: object
-                required:
-                - id
-                - title
-                - terms_count
-                properties:
-                  id:
-                    type: integer
-                  title:
-                    type: string
-                  terms_count:
-                    type: integer
-        '400':
-          description: invalid JSON import, destination, or no recognizable word keys
-        '404':
-          description: Source missing or not owned by the current user
-        '422':
-          description: frequency total outside the exact JSON integer range
   "/api/v1/users":
     get:
       summary: "#index"

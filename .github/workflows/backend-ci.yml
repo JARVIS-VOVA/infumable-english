@@ -97,6 +97,9 @@ jobs:
           SIMPLECOV_DISABLED_BY_SWAGGER: 'true'
         run: bundle exec rails rswag
 
+      - name: Check generated Swagger is up to date
+        run: git diff --exit-code -- swagger/v1/swagger.yaml
+
       - name: Upload coverage artifact
         if: always()
         uses: actions/upload-artifact@v7
