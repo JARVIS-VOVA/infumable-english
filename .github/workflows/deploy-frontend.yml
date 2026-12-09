@@ -28,7 +28,7 @@ jobs:
       - manual-frontend-ci
     if: >-
       always() &&
-      (github.event_name == 'workflow_call' ||
+      (github.event_name != 'workflow_dispatch' ||
        (needs.manual-backend-ci.result == 'success' && needs.manual-frontend-ci.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
