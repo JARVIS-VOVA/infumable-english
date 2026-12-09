@@ -2,42 +2,17 @@ name: Deploy Frontend
 
 on:
   workflow_call:
-  workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: frontend-production-deploy
-  cancel-in-progress: false
-
 jobs:
-  manual-backend-ci:
-    if: github.event_name == 'workflow_dispatch'
-    uses: ./.github/workflows/ci-backend.yml
-    secrets: inherit
-
-  manual-frontend-ci:
-    if: github.event_name == 'workflow_dispatch'
-    uses: ./.github/workflows/ci-frontend.yml
-    secrets: inherit
-
   deploy:
-    needs:
-      - manual-backend-ci
-      - manual-frontend-ci
-    if: >-
-      always() &&
-      (github.event_name == 'workflow_call' ||
-       (needs.manual-backend-ci.result == 'success' && needs.manual-frontend-ci.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: frontend
     env:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_TEAM_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
 
     steps:

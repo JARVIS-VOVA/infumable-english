@@ -1,0 +1,31 @@
+name: Pipeline Frontend
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/ci-frontend.yml'
+      - '.github/workflows/pipeline-frontend.yml'
+      - '.github/workflows/deploy-frontend.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  frontend-ci:
+    name: CI Frontend
+    uses: ./.github/workflows/ci-frontend.yml
+    secrets: inherit
+
+  deploy:
+    name: Deploy Frontend
+    needs: frontend-ci
+    uses: ./.github/workflows/deploy-frontend.yml
+    secrets: inherit
