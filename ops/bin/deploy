@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+HEALTH_HOST="infumable-english-th96.go.altare.global"
+BACKEND_ROOT="$APP_ROOT/backend"
+
+if [[ -x "$HOME/.local/bin/mise" ]]; then
+  export PATH="$HOME/.local/bin:$PATH"
+fi
+if command -v mise >/dev/null 2>&1; then
+  eval "$(mise activate bash)"
+fi
+cd "$BACKEND_ROOT"
+
+export RAILS_ENV=production
+export BUNDLE_PATH="${BUNDLE_PATH:-$APP_ROOT/shared/bundle}"
+export BUNDLE_WITHOUT="${BUNDLE_WITHOUT:-development:test}"
+export BUNDLE_DEPLOYMENT=1
+
+if [[ ! -r "$APP_ROOT/backend/config/credentials/production.key" ]]; then
+  echo "Missing readable backend/config/credentials/production.key on the server" >&2
+  exit 1
+fi
+
+expected_ruby="$(sed 's/^ruby-//' "$APP_ROOT/backend/.ruby-version")"
+command -v ruby >/dev/null 2>&1 || { echo "Ruby is not available in this SSH environment" >&2; exit 1; }
+actual_ruby="$(ruby -e 'print RUBY_VERSION')"
+if [[ "$actual_ruby" != "$expected_ruby" ]]; then
+  echo "Expected Ruby $expected_ruby, found $actual_ruby" >&2
+  exit 1
+fi
+
+command -v bundle >/dev/null 2>&1 || { echo "Bundler is not installed" >&2; exit 1; }
+command -v nginx >/dev/null 2>&1 || { echo "Nginx is not installed" >&2; exit 1; }
+mkdir -p "$APP_ROOT/run/pids" "$APP_ROOT/log" "$APP_ROOT/shared"
+nginx -t -c "$APP_ROOT/ops/nginx/infumable-english.conf" -p "$APP_ROOT/"
+
+bundle install --jobs "${BUNDLE_JOBS:-4}" --retry "${BUNDLE_RETRY:-3}"
+bundle exec rails db:migrate
+
+cd "$APP_ROOT"
+ops/bin/services restart web
+ops/bin/services restart worker
+ops/bin/services reload nginx
+
+echo "Waiting for the Rails health endpoint"
+for _ in {1..30}; do
+  status="$(ruby -rnet/http -ruri -e '
+    uri = URI("http://127.0.0.1:8080/up")
+    request = Net::HTTP::Get.new(uri)
+    request["Host"] = ARGV.fetch(0)
+    http = Net::HTTP.new(uri.host, uri.port, nil)
+    http.open_timeout = 2
+    http.read_timeout = 5
+    response = http.start { |connection| connection.request(request) }
+    puts response.code
+  ' "$HEALTH_HOST" 2>/dev/null || true)"
+
+  if [[ "$status" == 200 ]]; then
+    echo "Health check passed (HTTP 200)"
+    exit 0
+  fi
+
+  sleep 2
+done
+
+echo "Health check failed for http://127.0.0.1:8080/up; recent logs:" >&2
+tail -n 40 "$APP_ROOT/log/puma.log" "$APP_ROOT/log/nginx-error.log" >&2 || true
+exit 1

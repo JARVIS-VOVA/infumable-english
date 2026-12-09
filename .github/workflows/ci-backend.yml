@@ -5,14 +5,16 @@ on:
   pull_request:
     paths:
       - 'backend/**'
+      - 'ops/**'
       - '.github/workflows/ci-backend.yml'
+      - '.github/workflows/deploy-backend.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: backend-ci-${{ github.ref }}
+  group: backend-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:

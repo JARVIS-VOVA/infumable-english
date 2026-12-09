@@ -1,7 +1,14 @@
 name: Deploy Backend
 
 on:
-  workflow_call:
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - 'ops/**'
+      - '.github/workflows/ci-backend.yml'
+      - '.github/workflows/deploy-backend.yml'
   workflow_dispatch:
 
 permissions:
@@ -12,24 +19,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  manual-backend-ci:
-    if: github.event_name == 'workflow_dispatch'
+  backend-ci:
     uses: ./.github/workflows/ci-backend.yml
     secrets: inherit
 
-  manual-frontend-ci:
-    if: github.event_name == 'workflow_dispatch'
-    uses: ./.github/workflows/ci-frontend.yml
-    secrets: inherit
-
   deploy:
-    needs:
-      - manual-backend-ci
-      - manual-frontend-ci
-    if: >-
-      always() &&
-      (github.event_name == 'workflow_call' ||
-       (needs.manual-backend-ci.result == 'success' && needs.manual-frontend-ci.result == 'success'))
+    needs: backend-ci
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
@@ -38,7 +33,6 @@ jobs:
       SSH_PORT: ${{ vars.SSH_PORT }}
       SSH_USER: root
       DEPLOY_PATH: /opt/infumable-english
-      RAILS_MASTER_KEY: ${{ secrets.RAILS_MASTER_KEY }}
 
     steps:
       - name: Check out selected branch
@@ -53,7 +47,6 @@ jobs:
           test -n "$SSH_PORT" || { echo "SSH_PORT is missing"; exit 1; }
           test -n "$SSH_PRIVATE_KEY" || { echo "SSH_PRIVATE_KEY secret is missing"; exit 1; }
           test -n "$SSH_KNOWN_HOSTS" || { echo "SSH_KNOWN_HOSTS repository variable is missing"; exit 1; }
-          test -n "$RAILS_MASTER_KEY" || { echo "RAILS_MASTER_KEY production environment secret is missing"; exit 1; }
 
       - name: Configure SSH
         env:
@@ -67,23 +60,12 @@ jobs:
           chmod 600 ~/.ssh/known_hosts
 
       - name: Prepare server directories
-        run: ssh -i ~/.ssh/id_rsa -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "mkdir -p '$DEPLOY_PATH/backend' '$DEPLOY_PATH/docker'"
+        run: ssh -i ~/.ssh/id_rsa -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "mkdir -p '$DEPLOY_PATH/backend' '$DEPLOY_PATH/ops' '$DEPLOY_PATH/shared' '$DEPLOY_PATH/run/pids' '$DEPLOY_PATH/log'"
 
-      - name: Upload backend and Docker configuration
+      - name: Upload application and process scripts
         run: |
-          rsync -az --delete -e "ssh -i ~/.ssh/id_rsa -p $SSH_PORT" backend/ "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/backend/"
-          rsync -az --delete -e "ssh -i ~/.ssh/id_rsa -p $SSH_PORT" docker/ "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/docker/"
+          rsync -az --delete --exclude='/log/***' --exclude='/tmp/***' --exclude='/storage/***' --exclude='/config/credentials/production.key' -e "ssh -i ~/.ssh/id_rsa -p $SSH_PORT" backend/ "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/backend/"
+          rsync -az --delete -e "ssh -i ~/.ssh/id_rsa -p $SSH_PORT" ops/ "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/ops/"
 
-      - name: Configure Rails production key
-        run: |
-          umask 077
-          printf 'RAILS_MASTER_KEY=%s\n' "$RAILS_MASTER_KEY" > "$RUNNER_TEMP/production.env"
-          scp -i ~/.ssh/id_rsa -P "$SSH_PORT" "$RUNNER_TEMP/production.env" "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/.env"
-
-      - name: Build, migrate, and deploy
-        run: |
-          ssh -i ~/.ssh/id_rsa -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" \
-            "cd '$DEPLOY_PATH' && \
-             docker compose -f docker/compose.production.yml build backend && \
-             docker compose -f docker/compose.production.yml run --rm backend bundle exec rails db:prepare && \
-             docker compose -f docker/compose.production.yml up -d --remove-orphans"
+      - name: Install gems, migrate, and restart processes
+        run: ssh -i ~/.ssh/id_rsa -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "cd '$DEPLOY_PATH' && ops/bin/deploy"
