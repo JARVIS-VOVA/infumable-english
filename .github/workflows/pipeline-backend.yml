@@ -1,0 +1,32 @@
+name: Pipeline Backend
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - 'ops/**'
+      - '.github/workflows/ci-backend.yml'
+      - '.github/workflows/pipeline-backend.yml'
+      - '.github/workflows/deploy-backend.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  backend-ci:
+    name: CI Backend
+    uses: ./.github/workflows/ci-backend.yml
+    secrets: inherit
+
+  deploy:
+    name: Deploy Backend
+    needs: backend-ci
+    uses: ./.github/workflows/deploy-backend.yml
+    secrets: inherit

@@ -1,4 +1,4 @@
-name: Frontend CI
+name: CI Frontend
 
 on:
   workflow_call:
@@ -6,17 +6,20 @@ on:
     paths:
       - 'frontend/**'
       - '.github/workflows/ci-frontend.yml'
+      - '.github/workflows/pipeline-frontend.yml'
+      - '.github/workflows/deploy-frontend.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: frontend-ci-${{ github.ref }}
+  group: frontend-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  lint_and_build:
+  ci:
+    name: Checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

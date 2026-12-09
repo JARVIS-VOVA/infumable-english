@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BACKEND_ROOT="$APP_ROOT/backend"
+RUN_DIR="$APP_ROOT/run"
+PID_DIR="$RUN_DIR/pids"
+LOG_DIR="$APP_ROOT/log"
+NGINX_CONFIG="$APP_ROOT/ops/nginx/infumable-english.conf"
+
+mkdir -p "$PID_DIR" "$LOG_DIR" "$BACKEND_ROOT/log" "$BACKEND_ROOT/tmp/pids"
+
+if [[ -x "$HOME/.local/bin/mise" ]]; then
+  export PATH="$HOME/.local/bin:$PATH"
+fi
+if command -v mise >/dev/null 2>&1; then
+  eval "$(mise activate bash)"
+fi
+cd "$BACKEND_ROOT"
+
+export RAILS_ENV="${RAILS_ENV:-production}"
+export BUNDLE_PATH="${BUNDLE_PATH:-$APP_ROOT/shared/bundle}"
+export BUNDLE_WITHOUT="${BUNDLE_WITHOUT:-development:test}"
+export BUNDLE_DEPLOYMENT="${BUNDLE_DEPLOYMENT:-1}"
+
+usage() {
+  echo "Usage: $0 {start|stop|restart|status|logs|reload} {web|worker|nginx|all}"
+}
+
+pid_file() {
+  case "$1" in
+    web) echo "$PID_DIR/puma.pid" ;;
+    worker) echo "$PID_DIR/solid-queue.pid" ;;
+    nginx) echo "$PID_DIR/nginx.pid" ;;
+    *) return 1 ;;
+  esac
+}
+
+log_file() {
+  case "$1" in
+    web) echo "$LOG_DIR/puma.log" ;;
+    worker) echo "$LOG_DIR/solid-queue.log" ;;
+    nginx) echo "$LOG_DIR/nginx-error.log" ;;
+    *) return 1 ;;
+  esac
+}
+
+process_matches() {
+  local service="$1" pid="$2" command
+  command="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+
+  case "$service" in
+    web) [[ "$command" == *puma* ]] ;;
+    worker) [[ "$command" == *solid-queue-fork-supervisor* || "$command" == *solid_queue:start* ]] ;;
+    nginx) [[ "$command" == *nginx* && "$command" == *"$NGINX_CONFIG"* ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+service_pid() {
+  local file pid
+  file="$(pid_file "$1")"
+  [[ -f "$file" ]] || return 1
+  pid="$(cat "$file")"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  process_matches "$1" "$pid" || return 1
+  echo "$pid"
+}
+
+start_service() {
+  local service="$1" file pid log
+  file="$(pid_file "$service")"
+
+  if pid="$(service_pid "$service")"; then
+    echo "$service is already running (pid $pid)"
+    return 0
+  fi
+  rm -f "$file"
+
+  case "$service" in
+    web)
+      log="$(log_file web)"
+      (
+        cd "$BACKEND_ROOT"
+        PIDFILE="$file" nohup bundle exec puma -C config/puma.rb >> "$log" 2>&1 < /dev/null &
+        echo "$!" > "$file"
+      )
+      ;;
+    worker)
+      log="$(log_file worker)"
+      (
+        cd "$BACKEND_ROOT"
+        nohup bundle exec rails solid_queue:start >> "$log" 2>&1 < /dev/null &
+        echo "$!" > "$file"
+      )
+      ;;
+    nginx)
+      command -v nginx >/dev/null 2>&1 || { echo "nginx is not installed" >&2; return 1; }
+      nginx -t -c "$NGINX_CONFIG" -p "$APP_ROOT/"
+      nginx -c "$NGINX_CONFIG" -p "$APP_ROOT/"
+      ;;
+    *) echo "Unknown service: $service" >&2; return 2 ;;
+  esac
+
+  for _ in {1..30}; do
+    if pid="$(service_pid "$service")"; then
+      echo "$service started (pid $pid)"
+      return 0
+    fi
+    sleep 2
+  done
+
+  echo "Failed to start $service; recent log output:" >&2
+  tail -n 40 "$(log_file "$service")" >&2 || true
+  pid="$(cat "$file" 2>/dev/null || true)"
+  if [[ "$pid" =~ ^[0-9]+$ ]] && process_matches "$service" "$pid"; then
+    kill -TERM "$pid" 2>/dev/null || true
+  fi
+  rm -f "$file"
+  return 1
+}
+
+stop_service() {
+  local service="$1" file pid
+  file="$(pid_file "$service")"
+
+  if ! pid="$(service_pid "$service")"; then
+    rm -f "$file"
+    echo "$service is stopped"
+    return 0
+  fi
+
+  if [[ "$service" == nginx ]]; then
+    nginx -c "$NGINX_CONFIG" -p "$APP_ROOT/" -s quit
+  else
+    kill -TERM "$pid"
+  fi
+
+  for _ in {1..30}; do
+    if ! process_matches "$service" "$pid"; then
+      rm -f "$file"
+      echo "$service stopped"
+      return 0
+    fi
+    sleep 1
+  done
+
+  if process_matches "$service" "$pid"; then
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  rm -f "$file"
+  echo "$service stopped after forced termination"
+}
+
+status_service() {
+  local service="$1" pid
+  if pid="$(service_pid "$service")"; then
+    echo "$service is running (pid $pid)"
+    return 0
+  fi
+  echo "$service is stopped"
+  return 1
+}
+
+service_list() {
+  if [[ "$2" == all ]]; then
+    case "$1" in
+      start) echo "web worker nginx" ;;
+      stop|restart|status) echo "nginx worker web" ;;
+      logs) echo "web worker nginx" ;;
+    esac
+  else
+    echo "$2"
+  fi
+}
+
+action="${1:-}"
+target="${2:-}"
+if [[ -z "$action" || -z "$target" || $# -gt 2 ]]; then
+  usage
+  exit 2
+fi
+
+if [[ "$action" == reload ]]; then
+  [[ "$target" == nginx ]] || { usage; exit 2; }
+  if service_pid nginx >/dev/null; then
+    nginx -t -c "$NGINX_CONFIG" -p "$APP_ROOT/"
+    nginx -c "$NGINX_CONFIG" -p "$APP_ROOT/" -s reload
+    echo "nginx reloaded"
+  else
+    start_service nginx
+  fi
+  exit 0
+fi
+
+case "$action" in
+  start)
+    for service in $(service_list "$action" "$target"); do start_service "$service"; done
+    ;;
+  stop)
+    for service in $(service_list "$action" "$target"); do stop_service "$service"; done
+    ;;
+  restart)
+    for service in $(service_list stop "$target"); do stop_service "$service"; done
+    for service in $(service_list start "$target"); do start_service "$service"; done
+    ;;
+  status)
+    result=0
+    for service in $(service_list "$action" "$target"); do status_service "$service" || result=1; done
+    exit "$result"
+    ;;
+  logs)
+    if [[ "$target" == all ]]; then
+      tail -n 100 -F "$(log_file web)" "$(log_file worker)" "$(log_file nginx)" "$LOG_DIR/nginx-access.log"
+    else
+      log="$(log_file "$target")"
+      [[ "$target" != nginx ]] || log="$LOG_DIR/nginx-error.log"
+      tail -n 100 -F "$log"
+    fi
+    ;;
+  *) usage; exit 2 ;;
+esac

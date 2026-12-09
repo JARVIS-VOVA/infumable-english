@@ -1,6 +1,6 @@
 # Infumable English
-[![Backend CI](https://github.com/JARVIS-VOVA/infumable-english/actions/workflows/backend-ci.yml/badge.svg)](https://github.com/JARVIS-VOVA/infumable-english/actions/workflows/backend-ci.yml)
-[![Frontend CI](https://github.com/JARVIS-VOVA/infumable-english/actions/workflows/frontend-ci.yml/badge.svg)](https://github.com/JARVIS-VOVA/infumable-english/actions/workflows/frontend-ci.yml)
+[![Backend CI](https://github.com/JARVIS-VOVA/infumable-english/actions/workflows/ci-backend.yml/badge.svg)](https://github.com/JARVIS-VOVA/infumable-english/actions/workflows/ci-backend.yml)
+[![Frontend CI](https://github.com/JARVIS-VOVA/infumable-english/actions/workflows/ci-frontend.yml/badge.svg)](https://github.com/JARVIS-VOVA/infumable-english/actions/workflows/ci-frontend.yml)
 [![codecov](https://codecov.io/gh/JARVIS-VOVA/infumable-english/branch/main/graph/badge.svg)](https://codecov.io/gh/JARVIS-VOVA/infumable-english)
 
 Infumavle English is easy program for quick study words
