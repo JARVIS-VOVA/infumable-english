@@ -33,7 +33,7 @@ jobs:
 
     steps:
       - name: Check out selected branch
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Install Vercel deployment CLI
         run: npm install --global vercel@latest
