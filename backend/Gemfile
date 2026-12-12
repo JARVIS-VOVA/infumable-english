@@ -20,7 +20,7 @@ gem 'solid_cable', '~> 3.0.12'
 gem 'solid_cache', '~> 1.0.7'
 gem 'solid_queue', '~> 1.3.2'
 gem 'thruster', require: false
-gem 'tzinfo-data', platforms: %i[windows jruby]
+gem 'tzinfo-data'
 gem 'web-push', '~> 3.0'
 
 group :development, :test do

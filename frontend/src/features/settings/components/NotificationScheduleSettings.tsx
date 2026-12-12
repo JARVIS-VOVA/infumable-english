@@ -26,8 +26,12 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
     updateCurrentUserMutation.mutate(
       { expectedUserId: user.id, user: draft },
       {
-        onSuccess: () => {
+        onSuccess: (updatedUser) => {
           setDraft({})
+          if (draft.timeZone?.trim() && draft.timeZone.trim() !== 'UTC' && updatedUser.timeZone === 'UTC') {
+            toast.error('Timezone was not recognized; UTC is being used. You can choose another timezone in settings.')
+            return
+          }
           toast.success('Notification settings updated')
         },
         onError: (error: unknown) => {

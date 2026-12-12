@@ -124,6 +124,21 @@ describe('settings drafts', () => {
     }))
   })
 
+  it('reports when the server falls back to UTC for an unsupported time zone', async () => {
+    vi.mocked(api.patch).mockResolvedValue({ data: user })
+    renderForms()
+    const actions = userEvent.setup()
+    const timezone = screen.getByLabelText('Timezone')
+
+    await actions.clear(timezone)
+    await actions.type(timezone, 'Unknown/Zone')
+    await actions.click(screen.getByRole('button', { name: 'Save Notifications' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+      'Timezone was not recognized; UTC is being used. You can choose another timezone in settings.'
+    ))
+  })
+
   it('loads a disabled schedule and enables reminders without changing its other settings', async () => {
     const disabledUser = {
       ...user, notificationsEnabled: false, notificationIntervalMinutes: 240,
