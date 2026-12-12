@@ -23,17 +23,35 @@ RSpec.describe User, type: :model do
     it { should validate_uniqueness_of(:email).ignoring_case_sensitivity }
     it { should validate_uniqueness_of(:username).ignoring_case_sensitivity }
 
-    it 'rejects unknown time zones and out-of-range hours' do
-      user = build(:user, time_zone: 'Unknown/Zone', notification_allowed_start_hour: -1,
-                          notification_allowed_end_hour: 24)
+    it 'falls back to UTC and logs when the time zone is unknown' do
+      allow(Rails.logger).to receive(:warn)
 
-      expect(user).not_to be_valid
-      expect(user.errors.attribute_names).to include(:time_zone, :notification_allowed_start_hour,
-                                                     :notification_allowed_end_hour)
+      user = build(:user, time_zone: 'Unknown/Zone')
+
+      expect(user).to be_valid
+      expect(user.time_zone).to eq('UTC')
+      expect(Rails.logger).to have_received(:warn).with(include('Unrecognized time zone', 'Unknown/Zone'))
     end
 
-    it 'rejects blank time zones' do
-      expect(build(:user, time_zone: '')).not_to be_valid
+    it 'canonicalizes timezone aliases' do
+      expect(build(:user, time_zone: 'Europe/Kiev').time_zone).to eq('Europe/Kyiv')
+    end
+
+    it 'normalizes equivalent UTC identifiers to UTC' do
+      expect(build(:user, time_zone: 'UTC').time_zone).to eq('UTC')
+      expect(build(:user, time_zone: 'Etc/UTC').time_zone).to eq('UTC')
+    end
+
+    it 'uses UTC when the time zone is blank' do
+      expect(build(:user, time_zone: '').time_zone).to eq('UTC')
+    end
+
+    it 'still rejects out-of-range notification hours' do
+      user = build(:user, notification_allowed_start_hour: -1, notification_allowed_end_hour: 24)
+
+      expect(user).not_to be_valid
+      expect(user.errors.attribute_names).to include(:notification_allowed_start_hour,
+                                                     :notification_allowed_end_hour)
     end
 
     it 'rejects fractional intervals even when they round down to a supported minute' do

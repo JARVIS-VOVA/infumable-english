@@ -94,6 +94,14 @@ RSpec.describe Api::V1::CurrentUsersController, type: :controller do
       expect(user.reload).to have_attributes(notification_interval_minutes: 60, notifications_enabled: true)
     end
 
+    it 'saves UTC instead of rejecting an unsupported time zone', :aggregate_failures do
+      patch :update, params: { user: { time_zone: 'Unknown/Zone' } }
+
+      expect(response).to have_http_status(:ok)
+      expect(json_response[:time_zone]).to eq('UTC')
+      expect(user.reload.time_zone).to eq('UTC')
+    end
+
     it 'returns unprocessable entity when username already exists' do
       create(:user, username: 'taken_name')
 

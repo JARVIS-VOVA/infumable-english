@@ -56,6 +56,15 @@ RSpec.describe Api::V1::UsersController, type: :controller do
         expect(created_user.user_settings.time_zone).to eq('Europe/Kyiv')
       end
     end
+
+    context 'when the browser sends an unsupported time zone' do
+      let(:user_params) { super().deep_merge(user: { time_zone: 'Unknown/Zone' }) }
+
+      it 'creates the account using UTC instead of rejecting registration' do
+        expect(response).to have_http_status(:created)
+        expect(created_user.user_settings.time_zone).to eq('UTC')
+      end
+    end
   end
 
   describe '#show' do

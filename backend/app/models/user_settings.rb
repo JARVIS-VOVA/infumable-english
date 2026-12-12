@@ -13,12 +13,12 @@ class UserSettings < ApplicationRecord
 
   validates :translation_language, format: { with: TRANSLATION_LANGUAGE_FORMAT,
                                              message: 'must be a language code such as uk or pt-BR' }, allow_nil: true
+  normalizes :time_zone, with: ->(time_zone) { TimeZoneNormalizer.normalize(time_zone) }
   validates :time_zone, presence: true
   validates :notification_interval_minutes, numericality: {
     only_integer: true, greater_than_or_equal_to: 15, less_than_or_equal_to: 2_147_483_647
   }
   validates :notifications_enabled, inclusion: { in: [true, false] }
-  validate :time_zone_exists
 
   def notifications_allowed_now?(time = Time.current)
     return false unless notifications_enabled?
@@ -30,14 +30,5 @@ class UserSettings < ApplicationRecord
     else
       local_hour >= notification_allowed_start_hour || local_hour < notification_allowed_end_hour
     end
-  end
-
-  private
-
-  def time_zone_exists
-    return if time_zone.blank?
-    return if ActiveSupport::TimeZone[time_zone]
-
-    errors.add(:time_zone, 'is invalid')
   end
 end
