@@ -37,7 +37,7 @@ const SignInForm = () => {
           render={({ handleSubmit, submitting, hasValidationErrors, submitError, dirtySinceLastSubmit }) => (
             <form onSubmit={handleSubmit} className="space-y-5">
               <Field name="email" validate={composeValidators(required, email)}>
-                {({ input, meta }) => <Input {...input} type="email" autoComplete="email" label="Email" placeholder="you@example.com" error={meta.touched && meta.error} fullWidth />}
+                {({ input, meta }) => <Input {...input} type="email" autoComplete="username" label="Email" placeholder="you@example.com" error={meta.touched && meta.error} fullWidth />}
               </Field>
               <Field name="password" validate={composeValidators(required, minLengthPassword)}>
                 {({ input, meta }) => <Input {...input} type="password" autoComplete="current-password" label="Password" error={meta.touched && meta.error} fullWidth />}

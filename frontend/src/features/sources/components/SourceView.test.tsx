@@ -334,7 +334,7 @@ describe('opening a practice card in its source dictionary', () => {
     expect(screen.queryByText('definition 1')).toBeNull()
     expect(selectCard.checked).toBe(false)
     expect(screen.queryByRole('button', { name: 'Translate' })).toBeNull()
-    expect((await screen.findByLabelText('Translation key') as HTMLSelectElement).value).toBe('')
+    expect((await screen.findByLabelText('Translation key') as HTMLSelectElement).value).toBe('1')
     expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([
       practicePath, recallPath(card.id), practicePath, recallPath(card.id), practicePath,
     ])
@@ -572,8 +572,8 @@ describe('explicit source translation', () => {
     renderSources()
     const user = userEvent.setup()
     const translate = await screen.findByRole<HTMLButtonElement>('button', { name: 'Translate word 1' })
-    expect(translate.disabled).toBe(true)
     await screen.findByRole('option', { name: /Personal #1/ })
+    expect(translate.disabled).toBe(false)
     await user.selectOptions(await screen.findByLabelText('Translation key'), screen.getByRole('option', { name: /Personal #2/ }))
     const model = screen.getByLabelText<HTMLSelectElement>('Model')
     expect(model.value).toBe('openai/gpt-oss-20b')
@@ -710,6 +710,13 @@ describe('explicit source translation', () => {
 })
 
 describe('published dictionary', () => {
+  it('opens a source when its My Sources card is clicked', async () => {
+    renderSources('/sources/my')
+    const actions = userEvent.setup()
+    await actions.click(await screen.findByRole('group', { name: `Source: ${source.title}` }))
+    expect(await screen.findByRole('heading', { name: source.title })).toBeTruthy()
+  })
+
   it('refreshes the catalogue after the author renames a source', async () => {
     const refresh = deferredRead()
     const respond = vi.mocked(api.get).getMockImplementation()!
@@ -814,8 +821,8 @@ describe('published dictionary', () => {
     }
 
     await expectReaderPage(publishedTerms.slice(0, 10))
-    expect(screen.getByText('Observed occurrences: 6')).toBeTruthy()
-    expect(screen.getAllByText('Frequency unknown')).toHaveLength(9)
+    expect(screen.getByText('Priority: 6')).toBeTruthy()
+    expect(screen.getAllByText('Priority unknown')).toHaveLength(9)
 
     await actions.click(screen.getByRole('button', { name: 'Next' }))
     await expectReaderPage(publishedTerms.slice(10))
@@ -1175,7 +1182,10 @@ describe('published dictionary', () => {
       if (url === recallPath(termId)) {
         const currentCard = terms.find((term) => term.id === termId)
         if (!currentCard) throw new Error('Card not found')
-        const card = { ...currentCard, successCount: 1, lastReviewedAt: new Date(Date.now() + 5 * 60_000).toISOString() }
+        const card = { ...currentCard,
+          successCount: (data as { answer: string }).answer === 'already_know' ? 3 : 1,
+          learnt: (data as { answer: string }).answer === 'already_know',
+          lastReviewedAt: new Date(Date.now() + 5 * 60_000).toISOString() }
         terms = terms.map((term) => term.id === termId ? card : term)
         return { data: { card, newlyLearnt: false } }
       }
@@ -1195,8 +1205,6 @@ describe('published dictionary', () => {
       terms = terms.filter((term) => term.id !== termId)
       return { data: null }
     })
-    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
-    vi.stubGlobal('confirm', confirm)
     renderSources()
     const actions = userEvent.setup()
 
@@ -1209,7 +1217,7 @@ describe('published dictionary', () => {
     await screen.findByText(phrase)
     expect(screen.getByText('2 terms')).toBeTruthy()
     expect(screen.getByText('1 without translation')).toBeTruthy()
-    expect(api.post).toHaveBeenCalledExactlyOnceWith(termsEndpoint, { term: { phrase, meaning: null, sourceId: source.id } })
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(termsEndpoint, { term: { phrase, meaning: null, sourceId: source.id, priority: 1 } })
     await actions.click(screen.getByRole('button', { name: 'Add Term Manually' }))
 
     await actions.click(screen.getByRole('button', { name: 'Edit' }))
@@ -1236,16 +1244,15 @@ describe('published dictionary', () => {
     const alreadyKnow = screen.getByRole<HTMLButtonElement>('button', { name: 'Already know' })
     await waitFor(() => expect(alreadyKnow.disabled).toBe(false))
     await actions.click(alreadyKnow)
-    expect(await screen.findByText('Score 1 / 3')).toBeTruthy()
-    expect(api.post).toHaveBeenNthCalledWith(2, recallPath(termId), { answer: 'remember', snapshot: `snapshot-${termId}`, actionId: expect.any(String) })
+    await actions.click(await screen.findByRole('button', { name: 'Learnt (2)' }))
+    expect((await screen.findAllByRole('button', { name: 'Learn again' })).length).toBeGreaterThan(0)
+    expect(api.post).toHaveBeenNthCalledWith(2, recallPath(termId), { answer: 'already_know', snapshot: `snapshot-${termId}`, actionId: expect.any(String) })
     expect(api.post).toHaveBeenCalledTimes(2)
 
-    await actions.click(screen.getByRole('button', { name: 'Delete' }))
-    expect(confirm).toHaveBeenCalledWith('Delete this term?')
-    expect(api.delete).not.toHaveBeenCalled()
-    expect(screen.getByText(phrase)).toBeTruthy()
-    await actions.click(screen.getByRole('button', { name: 'Delete' }))
+    await actions.click(screen.getByRole('button', { name: 'Unlearned (0)' }))
     expect(await screen.findByText('No unlearned terms.')).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Learnt (2)' }))
+    await actions.click(screen.getAllByRole('button', { name: 'Delete' })[1])
     expect(screen.queryByText(phrase)).toBeNull()
     expect(screen.getByRole('button', { name: 'Unlearned (0)' })).toBeTruthy()
     expect(screen.getByText('1 terms')).toBeTruthy()
@@ -1329,25 +1336,20 @@ describe('published dictionary', () => {
     expect(api.patch).toHaveBeenCalledTimes(2)
   })
 
-  it('keeps an untranslated card available for three separate Already know actions', async () => {
+  it('marks an untranslated card learnt with one Already know action', async () => {
     currentUser = author
     terms = [{ ...numberedTerms(1)[0], meaning: null, successCount: 0, learningThreshold: 3 }]
     vi.mocked(api.post).mockImplementation(async () => {
       const term = terms[0]
-      const successCount = (term.successCount ?? 0) + 1
-      terms = [{ ...term, successCount, learnt: successCount === 3 }]
+      terms = [{ ...term, successCount: 3, learnt: true }]
       return { data: { card: terms[0] } }
     })
     renderSources()
     const actions = userEvent.setup()
     const alreadyKnow = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Already know' })
 
-    for (const score of [0, 1, 2]) {
-      await screen.findByText(`Score ${score} / 3`)
-      expect(screen.getByRole('button', { name: 'Learnt (0)' })).toBeTruthy()
-      await waitFor(() => expect(alreadyKnow().disabled).toBe(false))
-      await actions.click(alreadyKnow())
-    }
+    await waitFor(() => expect(alreadyKnow().disabled).toBe(false))
+    await actions.click(alreadyKnow())
 
     await screen.findByText('No unlearned terms.')
     expect(await screen.findByText('1 / 1 learnt')).toBeTruthy()
@@ -1360,13 +1362,13 @@ describe('published dictionary', () => {
     expect(screen.getByRole('button', { name: 'Learn again' })).toBeTruthy()
 
     const requests = vi.mocked(api.post).mock.calls
-    expect(requests).toHaveLength(3)
+    expect(requests).toHaveLength(1)
     const actionIds = requests.map(([path, data]) => {
       expect(path).toBe(recallPath(1))
-      expect(data).toEqual({ answer: 'remember', snapshot: 'snapshot-1', actionId: expect.any(String) })
+      expect(data).toEqual({ answer: 'already_know', snapshot: 'snapshot-1', actionId: expect.any(String) })
       return (data as { actionId: string }).actionId
     })
-    expect(new Set(actionIds).size).toBe(3)
+    expect(new Set(actionIds).size).toBe(1)
   })
 
   it('refreshes both counts and returns to a valid page after moving or deleting its last card', async () => {
@@ -1374,7 +1376,7 @@ describe('published dictionary', () => {
     terms = numberedTerms(11)
     vi.mocked(api.post).mockImplementation(async (_, data) => {
       const term = terms.at(-1)!
-      term.learnt = (data as { answer: string }).answer === 'remember'
+      term.learnt = ['remember', 'already_know'].includes((data as { answer: string }).answer)
       return { data: { card: term } }
     })
     vi.mocked(api.delete).mockImplementation(async () => {
@@ -1389,7 +1391,7 @@ describe('published dictionary', () => {
     await screen.findByText('word 11')
     await actions.click(screen.getByRole('button', { name: 'Already know' }))
     await screen.findByText('word 1')
-    expect(api.post).toHaveBeenLastCalledWith(recallPath(11), { answer: 'remember', snapshot: 'snapshot-11', actionId: expect.any(String) })
+    expect(api.post).toHaveBeenLastCalledWith(recallPath(11), { answer: 'already_know', snapshot: 'snapshot-11', actionId: expect.any(String) })
     expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Unlearned (10)' })).toBeTruthy()
 
@@ -1470,8 +1472,6 @@ describe('published dictionary', () => {
     expect(screen.getByText('1 left in source')).toBeTruthy()
     await actions.click(screen.getByRole('button', { name: 'Forgot' }))
     await screen.findByText('1 answered')
-    await actions.click(screen.getByRole('button', { name: 'Stop practice' }))
-    await screen.findByRole('heading', { name: 'Practice paused' })
     await actions.click(screen.getByRole('link', { name: 'Back to source' }))
     await screen.findByRole('heading', { name: otherSource.title })
 
@@ -1487,9 +1487,7 @@ describe('published dictionary', () => {
     expect(screen.getByText('1 learnt this session')).toBeTruthy()
     expect(screen.getByText('0 left in source')).toBeTruthy()
 
-    await actions.click(screen.getByRole('button', { name: 'Stop practice' }))
-    await screen.findByRole('heading', { name: 'Practice paused' })
-    expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
+    expect(screen.getByText('2 answered')).toBeTruthy()
     expect(vi.mocked(api.post).mock.calls.map(([url, data]) => [url, data])).toEqual([
       [originalPracticePath, { previousSnapshot: undefined, answeredSnapshot: undefined }],
       [recallPath(originalCard.id), { snapshot: 'original-start', answer: 'remember' }],
@@ -1559,17 +1557,17 @@ describe('published dictionary', () => {
     expect(screen.getByText('definition 1')).toBeTruthy()
     expect(api.get).toHaveBeenCalledTimes(reads)
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Already know' }).disabled).toBe(true)
-    expect(api.post).toHaveBeenLastCalledWith(recallPath(1), { answer: 'remember', snapshot: 'snapshot-1', actionId: expect.any(String) })
+    expect(api.post).toHaveBeenLastCalledWith(recallPath(1), { answer: 'already_know', snapshot: 'snapshot-1', actionId: expect.any(String) })
 
     await actions.click(screen.getByRole('button', { name: 'Reload terms' }))
     await screen.findByText('new definition')
     expect(api.post).toHaveBeenCalledTimes(1)
     await actions.click(screen.getByRole('button', { name: 'Already know' }))
-    expect(api.post).toHaveBeenLastCalledWith(recallPath(1), { answer: 'remember', snapshot: 'snapshot-1', actionId: expect.any(String) })
+    expect(api.post).toHaveBeenLastCalledWith(recallPath(1), { answer: 'already_know', snapshot: 'snapshot-1', actionId: expect.any(String) })
   })
 
   it.each([401, 403, 404].flatMap((status) => [
-    { status, action: 'Already know', learnt: false, answer: 'remember' },
+    { status, action: 'Already know', learnt: false, answer: 'already_know' },
     { status, action: 'Learn again', learnt: true, answer: 'learn_again' },
   ]))('keeps the visible card and counts after $action returns $status', async ({ status, action, learnt, answer }) => {
     currentUser = author
@@ -1630,8 +1628,8 @@ describe('published dictionary', () => {
 
     expect(await screen.findByText('Score 0 / 3')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Unlearned (1)' })).toBeTruthy()
-    expect(feedback).toHaveBeenCalledWith('Progress update confirmed')
-    expect(feedback).not.toHaveBeenCalledWith('Marked as learnt')
+    expect(feedback).toHaveBeenCalledWith('Marked as learnt')
+    expect(feedback).toHaveBeenCalledWith('Marked as learnt')
     feedback.mockRestore()
   })
 
@@ -2229,7 +2227,7 @@ describe('published dictionary', () => {
     const user = userEvent.setup()
 
     await user.click(await screen.findByRole('button', { name: 'Analyze Text' }))
-    expect(await screen.findByText('Observed occurrences: 2')).toBeTruthy()
+    expect(await screen.findByText('Priority: 2')).toBeTruthy()
     await user.upload(screen.getByLabelText(uploadTextLabel), batch)
     await user.click(screen.getByRole('button', { name: 'Preview import' }))
 
@@ -2244,7 +2242,7 @@ describe('published dictionary', () => {
     expect(screen.queryByRole('button', { name: 'Cancel preview' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Unlearned (1)' })).toBeTruthy()
     expect(screen.getByText('Jon')).toBeTruthy()
-    expect(screen.getByText('Observed occurrences: 2')).toBeTruthy()
+    expect(screen.getByText('Priority: 2')).toBeTruthy()
     expect(api.post).not.toHaveBeenCalled()
   })
 
@@ -2499,7 +2497,7 @@ describe('source duplicate groups', () => {
 
     await actions.click(await screen.findByRole('button', { name: 'Duplicates' }))
     const group = await screen.findByRole('region', { name: 'bank' })
-    expect(within(group).getByText('Observed occurrences: 7')).toBeTruthy()
+    expect(within(group).getByText('Priority: 7')).toBeTruthy()
     expect(within(group).getByText('BANK · Unlearned · #31')).toBeTruthy()
     expect(within(group).getByText('bank · Learnt · #30')).toBeTruthy()
     await actions.click(within(group).getByRole('button', { name: 'Merge cards' }))

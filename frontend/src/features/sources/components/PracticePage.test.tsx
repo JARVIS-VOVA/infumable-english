@@ -96,7 +96,7 @@ describe('translation updates during practice', () => {
     try {
       otherTab.postMessage(update)
       await userEvent.click(await screen.findByRole('button', { name: 'Reveal definition' }))
-      expect(screen.getByText(translated.meaning).closest('[hidden]')).toBeNull()
+      expect(screen.getByText(translated.meaning).classList.contains('visible')).toBe(true)
       expect(screen.getByText('Score 0 / 3')).toBeTruthy()
       expect(api.post).toHaveBeenCalledTimes(2)
       expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
@@ -339,10 +339,10 @@ describe('scheduled practice', () => {
     await screen.findByRole('heading', { name: 'bank' })
     const actions = userEvent.setup()
     expect(screen.getByText('Score 2 / 3')).toBeTruthy()
-    expect(screen.getByText('банк').closest('[hidden]')).toBeTruthy()
+    expect(screen.getByText('банк').classList.contains('invisible')).toBe(true)
     expect(screen.queryByText('берег')).toBeNull()
     await actions.click(screen.getByRole('button', { name: 'Reveal definition' }))
-    expect(screen.getByText('банк').closest('[hidden]')).toBeNull()
+    expect(screen.getByText('банк').classList.contains('visible')).toBe(true)
     expect(api.post).toHaveBeenCalledTimes(1)
 
     vi.mocked(api.post).mockResolvedValueOnce({ data: { card: forgotten, newlyLearnt: false, returnedToLearning: false } })
@@ -351,11 +351,11 @@ describe('scheduled practice', () => {
     const revealSecond = await screen.findByRole('button', { name: 'Reveal definition' })
     expect(screen.getByRole('heading', { name: 'bank' })).toBeTruthy()
     expect(screen.getByText('Score 1 / 3')).toBeTruthy()
-    expect(screen.getByText('берег').closest('[hidden]')).toBeTruthy()
+    expect(screen.getByText('берег').classList.contains('invisible')).toBe(true)
     expect(screen.getByText('bank — банк. Score after this answer: 1 / 3.')).toBeTruthy()
     expect(screen.queryByText(/Returned to learning/)).toBeNull()
     await actions.click(revealSecond)
-    expect(screen.getByText('берег').closest('[hidden]')).toBeNull()
+    expect(screen.getByText('берег').classList.contains('visible')).toBe(true)
     expect(api.post).toHaveBeenCalledTimes(3)
 
     vi.mocked(api.post).mockResolvedValueOnce({ data: { card: remembered, newlyLearnt: false } })
@@ -414,27 +414,26 @@ describe('scheduled practice', () => {
     expect(screen.queryByText(/Returned to learning/) !== null).toBe(!answeredCardLearnt)
   })
 
-  it('explains self-assessment and toggles the definition without scoring until Remember is selected', async () => {
+  it('toggles the definition without scoring until Remember is selected', async () => {
     const almostLearnt = { ...firstCard, successCount: 2 }
     cards = [almostLearnt, secondCard]
     renderPractice()
     const actions = userEvent.setup()
     const reveal = await screen.findByRole('button', { name: 'Reveal definition' })
-    const description = 'One correct meaning is enough to choose Remember.'
-    const remember = screen.getByRole('button', { name: 'Remember', description })
-    expect(screen.getByText(description)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Forgot', description })).toBeTruthy()
+    const remember = screen.getByRole('button', { name: 'Remember' })
+    expect(screen.getByRole('button', { name: 'Forgot' })).toBeTruthy()
+    expect(screen.queryByText('One correct meaning is enough to choose Remember.')).toBeNull()
     const definition = screen.getByText('first definition')
     expect(document.getElementById(reveal.getAttribute('aria-controls') ?? '')).toBe(definition)
     expect(reveal.getAttribute('aria-expanded')).toBe('false')
-    expect(definition.hidden).toBe(true)
+    expect(definition.classList.contains('invisible')).toBe(true)
     reveal.focus()
 
     for (const [key, expanded] of [['{Enter}', true], [' ', false], ['{Enter}', true]] as const) {
       await actions.keyboard(key)
       expect(screen.getByRole('button', { name: expanded ? 'Hide definition' : 'Reveal definition' })).toBe(reveal)
       expect(reveal.getAttribute('aria-expanded')).toBe(String(expanded))
-      expect(definition.hidden).toBe(!expanded)
+      expect(definition.classList.contains(expanded ? 'visible' : 'invisible')).toBe(true)
       expect(screen.getByRole('heading', { name: 'word one' })).toBeTruthy()
       expect(screen.getByText('Score 2 / 3')).toBeTruthy()
       expect(screen.getByText('0 answered')).toBeTruthy()
@@ -585,90 +584,6 @@ describe('scheduled practice', () => {
       [answerPath, { snapshot: 'snapshot-1', answer: 'remember' }],
       [answerPath, { snapshot: 'snapshot-1', answer: 'remember' }],
     ])
-  })
-
-  it('keeps Practice paused after refresh until the user resumes', async () => {
-    const firstVisit = renderPractice()
-    await screen.findByRole('heading', { name: 'word one' })
-    const actions = userEvent.setup()
-    await actions.click(screen.getByRole('button', { name: 'Stop practice' }))
-    firstVisit.unmount()
-
-    renderPractice()
-    const resume = await screen.findByRole('button', { name: 'Resume practice' })
-    expect(api.post).toHaveBeenCalledTimes(1)
-    expect(screen.queryByText('word one')).toBeNull()
-    vi.mocked(api.post).mockResolvedValueOnce({ data: { card: firstCard, snapshot: 'snapshot-resumed', learningEpoch: 0, progress } })
-    await actions.click(resume)
-    await screen.findByRole('heading', { name: 'word one' })
-    expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
-  })
-
-  it('retries a failed resume with the unfinished card and uses its refreshed state', async () => {
-    cards = [firstCard, { ...secondCard, meaning: 'old definition' }]
-    renderPractice()
-    await screen.findByRole('heading', { name: 'word one' })
-    const actions = userEvent.setup()
-    await actions.click(screen.getByRole('button', { name: 'Remember' }))
-    await screen.findByRole('heading', { name: 'word two' })
-    await actions.click(screen.getByRole('button', { name: 'Reveal definition' }))
-    expect(screen.getByText('old definition').hidden).toBe(false)
-    await actions.click(screen.getByRole('button', { name: 'Stop practice' }))
-
-    const resume = deferred<ReturnType<typeof present>>()
-    vi.mocked(api.post).mockReturnValueOnce(resume.promise)
-    await actions.click(screen.getByRole('button', { name: 'Resume practice' }))
-    await screen.findByRole('heading', { name: 'Loading practice…' })
-    expect(screen.queryByRole('heading', { name: 'word two' })).toBeNull()
-    expect(screen.queryByText('old definition')).toBeNull()
-    expectPresentationRequest({ previousSnapshot: 'snapshot-2' })
-
-    await act(async () => { resume.reject({ response: { status: 503 } }) })
-    const retry = await screen.findByRole('button', { name: 'Load current card' })
-    expect(screen.queryByRole('heading', { name: 'word two' })).toBeNull()
-    expect(screen.queryByText('old definition')).toBeNull()
-
-    vi.mocked(api.post).mockResolvedValueOnce(present({ ...secondCard, successCount: 2 }, 'snapshot-resumed'))
-    await actions.click(retry)
-
-    expect(await screen.findByText('Score 2 / 3')).toBeTruthy()
-    expectPresentationRequest({ previousSnapshot: 'snapshot-2' })
-    expect(screen.getByText('1 answered')).toBeTruthy()
-    expect(vi.mocked(api.post).mock.calls.filter(([url]) => url.includes('/recall'))).toEqual([
-      [answerPath, { snapshot: 'snapshot-1', answer: 'remember' }],
-    ])
-    await actions.click(screen.getByRole('button', { name: 'Remember' }))
-    expect(api.post).toHaveBeenCalledWith('/api/v1/sources/1/terms/2/recall', { snapshot: 'snapshot-resumed', answer: 'remember' })
-  })
-
-  it('reads current progress on resume before offering a new presentation', async () => {
-    renderPractice()
-    await screen.findByRole('heading', { name: 'word one' })
-    const actions = userEvent.setup()
-    vi.mocked(api.post).mockRejectedValueOnce(new Error('The response was lost'))
-    await actions.click(screen.getByRole('button', { name: 'Remember' }))
-    await screen.findByRole('alert')
-    await actions.click(screen.getByRole('button', { name: 'Stop practice' }))
-
-    const fresh = deferred<ReturnType<typeof present>>()
-    vi.mocked(api.post).mockReturnValueOnce(fresh.promise)
-    await actions.click(screen.getByRole('button', { name: 'Resume practice' }))
-    await screen.findByRole('heading', { name: 'Loading practice…' })
-    expect(screen.queryByRole('button', { name: 'Remember' })).toBeNull()
-    expect(screen.queryByRole('heading', { name: 'word one' })).toBeNull()
-    expectPresentationRequest({ previousSnapshot: 'snapshot-1' })
-
-    await act(async () => { fresh.resolve(present({ ...firstCard, successCount: 1 }, 'resumed-snapshot')) })
-    expect(screen.getByText('Score 1 / 3')).toBeTruthy()
-    expect(vi.mocked(api.post).mock.calls.filter(([url]) => url === answerPath)).toHaveLength(1)
-
-    await actions.click(screen.getByRole('button', { name: 'Remember' }))
-    await screen.findByRole('heading', { name: 'word two' })
-    expect(vi.mocked(api.post).mock.calls.filter(([url]) => url === answerPath)).toEqual([
-      [answerPath, { snapshot: 'snapshot-1', answer: 'remember' }],
-      [answerPath, { snapshot: 'resumed-snapshot', answer: 'remember' }],
-    ])
-    expect(screen.getByText('1 answered')).toBeTruthy()
   })
 
   it('asks for current content after returning from the source', async () => {

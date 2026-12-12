@@ -16,6 +16,7 @@ type TermFormValues = {
   phrase?: string;
   meaning?: string | null;
   sourceId?: string | number;
+  priority?: string | number;
 }
 
 type TermFormProps = {
@@ -59,8 +60,14 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
       if (card) {
         await updateMutation.mutateAsync({ id: card.id, term: payload })
       } else {
-        await createMutation.mutateAsync({ term: { ...payload, sourceId: Number(values.sourceId) } })
-        form.restart({ sourceId: values.sourceId })
+        await createMutation.mutateAsync({
+          term: {
+            ...payload,
+            sourceId: Number(values.sourceId),
+            ...(values.priority !== '' && values.priority != null ? { priority: Number(values.priority) } : {}),
+          },
+        })
+        form.restart({ sourceId: values.sourceId, priority: 1 })
         phraseInput.current?.focus()
       }
       onSuccess?.()
@@ -108,9 +115,9 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
       key={JSON.stringify([card?.id, card?.phrase, card?.meaning])}
       onSubmit={onSubmit}
       validate={validate}
-      initialValues={{ phrase: card?.phrase, meaning: card?.meaning, sourceId: defaultSourceId }}
+      initialValues={{ phrase: card?.phrase, meaning: card?.meaning, sourceId: defaultSourceId, priority: card?.priority ?? 1 }}
       render={({ handleSubmit, submitting, hasValidationErrors, submitError, dirtySinceLastSubmit }) => (
-        <form onSubmit={handleSubmit} className="w-full space-y-6">
+        <form onSubmit={handleSubmit} className="w-full space-y-6" autoComplete="off">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <Field name="phrase">
               {({ input, meta }) => (
@@ -119,6 +126,7 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
                   ref={phraseInput}
                   label="Phrase"
                   placeholder="Enter term or phrase"
+                  autoComplete="off"
                   error={meta.touched && meta.error}
                   autoFocus={!!termId}
                   fullWidth
@@ -131,12 +139,31 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
                   {...input}
                   label="Definition"
                   placeholder="What does it mean?"
+                  autoComplete="off"
                   error={meta.touched && meta.error}
                   fullWidth
                 />
               )}
             </Field>
           </div>
+
+          {!termId && (
+            <Field name="priority">
+              {({ input, meta }) => (
+                <div className="space-y-2 sm:max-w-xs">
+                  <Input
+                    {...input}
+                    type="number"
+                    min={1}
+                    step={1}
+                    label="Priority"
+                    helperText="Higher priority words appear earlier in practice. Default: 1."
+                    error={meta.touched && meta.error}
+                  />
+                </div>
+              )}
+            </Field>
+          )}
 
           {showSourceSelect && (
             <Field name="sourceId">

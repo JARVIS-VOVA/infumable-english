@@ -30,10 +30,10 @@ const SignUpForm = () => {
           render={({ handleSubmit, submitting, hasValidationErrors, submitError, dirtySinceLastSubmit }) => (
             <form onSubmit={handleSubmit} className="space-y-5">
               <Field name="email" validate={composeValidators(required, email)}>
-                {({ input, meta }) => <Input {...input} type="email" autoComplete="email" label="Email" error={meta.touched && meta.error} fullWidth />}
+                {({ input, meta }) => <Input {...input} type="email" autoComplete="username" label="Email" error={meta.touched && meta.error} fullWidth />}
               </Field>
               <Field name="username" validate={required}>
-                {({ input, meta }) => <Input {...input} autoComplete="username" label="Username" error={meta.touched && meta.error} fullWidth />}
+                {({ input, meta }) => <Input {...input} autoComplete="nickname" label="Username" error={meta.touched && meta.error} fullWidth />}
               </Field>
               <Field name="password" validate={composeValidators(required, minLengthPassword)}>
                 {({ input, meta }) => <Input {...input} type="password" autoComplete="new-password" label="Password" error={meta.touched && meta.error} helperText="At least 6 characters" fullWidth />}

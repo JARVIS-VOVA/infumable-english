@@ -28,7 +28,7 @@ it('accepts a definition-only word and trims its value', async () => {
   await actions.type(screen.getByLabelText('Definition'), '  meaning only  ')
   await actions.click(screen.getByRole('button', { name: 'Add term' }))
 
-  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/v1/terms', { term: { phrase: '', meaning: 'meaning only', sourceId: 1 } }))
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/v1/terms', { term: { phrase: '', meaning: 'meaning only', sourceId: 1, priority: 1 } }))
 })
 
 it('clears the phrase and definition after saving and focuses the next entry', async () => {
@@ -52,7 +52,22 @@ it('clears the phrase and definition after saving and focuses the next entry', a
   await actions.click(add)
 
   await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(2))
-  expect(api.post).toHaveBeenNthCalledWith(2, '/api/v1/terms', { term: { phrase: 'goodbye', meaning: null, sourceId: 1 } })
+  expect(api.post).toHaveBeenNthCalledWith(2, '/api/v1/terms', { term: { phrase: 'goodbye', meaning: null, sourceId: 1, priority: 1 } })
+})
+
+it('uses the default priority and lets the user set a custom priority', async () => {
+  renderForm()
+  const actions = userEvent.setup()
+  const priority = screen.getByLabelText<HTMLInputElement>('Priority')
+  expect(priority.value).toBe('1')
+  await actions.type(screen.getByLabelText('Phrase'), 'important word')
+  await actions.clear(priority)
+  await actions.type(priority, '8')
+  await actions.click(screen.getByRole('button', { name: 'Add term' }))
+
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/v1/terms', {
+    term: { phrase: 'important word', meaning: null, sourceId: 1, priority: 8 },
+  }))
 })
 
 it('lets the user choose a source when creating a term without a preset source', async () => {
@@ -66,7 +81,7 @@ it('lets the user choose a source when creating a term without a preset source',
   await actions.selectOptions(sourceSelect, sourceOption)
   await actions.click(screen.getByRole('button', { name: 'Add term' }))
 
-  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/v1/terms', { term: { phrase: 'hello', meaning: null, sourceId: 2 } }))
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/v1/terms', { term: { phrase: 'hello', meaning: null, sourceId: 2, priority: 1 } }))
   await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('Phrase').value).toBe(''))
   expect((sourceSelect as HTMLSelectElement).value).toBe('2')
 })

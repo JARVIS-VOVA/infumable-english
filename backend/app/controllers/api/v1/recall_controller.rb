@@ -9,11 +9,18 @@ class Api::V1::RecallController < ApplicationController
     presentation = @source.with_learning_lock do
       queue = PracticeQueue.new(@source.terms)
       term = practice_card(queue)
+      working_set = queue.working_set
 
       answered_card = answered_card_in_current_context
       {
         card: term && TermBlueprint.render_as_hash(term),
         snapshot: term && RecallSnapshot.issue(source: @source, term: term, channel: 'web'),
+        working_set: working_set.map do |card|
+          {
+            card: TermBlueprint.render_as_hash(card),
+            snapshot: RecallSnapshot.issue(source: @source, term: card, channel: 'web')
+          }
+        end,
         answered_snapshot_current: answered_card.present?,
         answered_card_learnt: answered_card&.learnt? || false,
         progress: SourceLearningProgress.for(@source)

@@ -29,6 +29,7 @@ it('adds a named key with its default model alongside another key from the same 
   vi.mocked(api.post).mockResolvedValue({ data: other })
   renderSettings()
   const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Add translation provider' }))
   const form = within(await screen.findByRole('form', { name: 'Add provider key' }))
   await user.type(form.getByLabelText('Key name'), 'Test key')
   await user.selectOptions(form.getByLabelText('Default model'), other.defaultModel)
@@ -40,7 +41,7 @@ it('adds a named key with its default model alongside another key from the same 
     expectedUserId: 5, provider: 'groq', name: 'Test key', defaultModel: other.defaultModel, apiKey: 'secret-key',
   }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
   expect(keyInput.value).toBe('')
-  expect(await form.findByText('Key verified and saved.')).toBeTruthy()
+  expect(await screen.findByRole('button', { name: 'Add translation provider' })).toBeTruthy()
 })
 
 it('edits model settings and removes only the selected connection ID', async () => {
@@ -48,6 +49,9 @@ it('edits model settings and removes only the selected connection ID', async () 
   vi.mocked(api.delete).mockResolvedValue({ status: 204 })
   renderSettings()
   const user = userEvent.setup()
+  const editButtons = await screen.findAllByRole('button', { name: 'Edit' })
+  const workSummary = editButtons[1]
+  await user.click(workSummary)
   const work = within(await screen.findByRole('form', { name: 'Work #2 connection' }))
   await user.selectOptions(work.getByLabelText('Default model'), current.defaultModel)
   await user.click(work.getByRole('button', { name: 'Save key settings' }))
@@ -58,7 +62,7 @@ it('edits model settings and removes only the selected connection ID', async () 
   await work.findByText('Key settings saved.')
   await user.click(work.getByRole('button', { name: 'Remove key' }))
   expect(api.delete).toHaveBeenCalledWith(`${path}/2`, expect.objectContaining({ params: { expectedUserId: 5 } }))
-  expect(screen.getByRole('form', { name: 'Personal #1 connection' })).toBeTruthy()
+  expect(screen.getByText('Personal #1 · Groq')).toBeTruthy()
 })
 
 it('adds a Claude key with a Claude model', async () => {
@@ -66,6 +70,7 @@ it('adds a Claude key with a Claude model', async () => {
   vi.mocked(api.post).mockResolvedValue({ data: claude })
   renderSettings()
   const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Add translation provider' }))
   const form = within(await screen.findByRole('form', { name: 'Add provider key' }))
   await user.selectOptions(form.getByLabelText('Provider'), 'Claude')
   expect(form.getByLabelText<HTMLSelectElement>('Default model').value).toBe(claude.defaultModel)
@@ -77,7 +82,7 @@ it('adds a Claude key with a Claude model', async () => {
   expect(api.post).toHaveBeenCalledWith(path, {
     expectedUserId: 5, provider: 'anthropic', name: claude.name, defaultModel: claude.defaultModel, apiKey: 'test-api-key',
   }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
-  expect(await form.findByText('Key verified and saved.')).toBeTruthy()
+  expect(await screen.findByRole('button', { name: 'Add translation provider' })).toBeTruthy()
 })
 
 it('distinguishes duplicate names for one provider and shows a failed creation for editing', async () => {
@@ -93,9 +98,7 @@ it('distinguishes duplicate names for one provider and shows a failed creation f
 
   renderSettings()
   const user = userEvent.setup()
-  expect(await screen.findByRole('form', { name: 'Personal #1 connection' })).toBeTruthy()
-  expect(screen.getByRole('form', { name: 'Personal #2 connection' })).toBeTruthy()
-  expect(screen.getByRole('form', { name: 'Personal #1 #4 connection' })).toBeTruthy()
+  await user.click(await screen.findByRole('button', { name: 'Add translation provider' }))
   const form = within(screen.getByRole('form', { name: 'Add provider key' }))
   const name = form.getByLabelText<HTMLInputElement>('Key name')
   await user.type(name, saved.name)
@@ -104,5 +107,5 @@ it('distinguishes duplicate names for one provider and shows a failed creation f
 
   expect((await form.findByRole('alert')).textContent).toContain('Edit the new entry')
   expect(name.value).toBe('')
-  expect(await screen.findByRole('form', { name: 'Rejected #3 connection' })).toBeTruthy()
+    expect(await screen.findByText('Rejected #3 · Groq')).toBeTruthy()
 })

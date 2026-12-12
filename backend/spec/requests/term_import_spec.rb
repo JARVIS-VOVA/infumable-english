@@ -292,6 +292,13 @@ RSpec.describe 'Excel term import', type: :request do
     expect(json_response.first).to include(phrase: nil, meaning: 'Definition only', observed_frequency: 1)
   end
 
+  it 'accepts an explicit priority for a manually created card' do
+    post '/api/v1/terms', params: { term: { phrase: 'High priority', source_id: source.id, priority: 8 } }, as: :json
+
+    expect(response).to have_http_status(:created)
+    expect(json_response.first).to include(phrase: 'High priority', priority: 8, observed_frequency: 8)
+  end
+
   it 'rejects a fully empty manual card' do
     post '/api/v1/terms', params: { term: { phrase: ' ', meaning: '', source_id: source.id } }, as: :json
 

@@ -111,7 +111,7 @@ const DuplicateGroup = ({ group, isOpen, onToggle, disabled, busy, onAction }: {
     <section className="rounded-2xl border border-slate-200 px-4 py-4 dark:border-white/10" aria-labelledby={`${formId}-title`}>
       <h4 id={`${formId}-title`} className="text-lg font-bold text-slate-900 [overflow-wrap:anywhere] dark:text-white">{group.phrase}</h4>
       <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-        {group.observedFrequency == null ? 'Frequency unknown' : `Observed occurrences: ${group.observedFrequency}`}
+        {group.observedFrequency == null ? 'Priority unknown' : `Priority: ${group.observedFrequency}`}
       </p>
       <ul className="mt-3 divide-y divide-slate-200 border-y border-slate-200 dark:divide-white/10 dark:border-white/10">
         {group.terms.map((term) => (

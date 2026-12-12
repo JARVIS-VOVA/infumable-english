@@ -1,7 +1,7 @@
 import { isAxiosError } from 'axios'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { Button } from 'src/features/shared/components/ui'
 import {
   deleteAiProviderKey, saveAiProviderKey, aiProviderKeysQuery, useAiProviderKeys,
@@ -12,9 +12,9 @@ import { getApiErrorMessage, getApiErrorStatus } from 'src/lib/apiError'
 const providerNames = PROVIDER_NAMES
 const fieldClass = 'w-full rounded-2xl border border-slate-200 bg-slate-100 px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-60 dark:border-white/10 dark:bg-white/5 dark:text-white'
 
-type KeyFormProps = { connection?: TranslationProviderConnection; keyLabel?: string; userId: number }
+type KeyFormProps = { connection?: TranslationProviderConnection; keyLabel?: string; userId: number; onSaved?: () => void; extraAction?: ReactNode }
 
-const ProviderKeyForm = ({ connection, keyLabel, userId }: KeyFormProps) => {
+const ProviderKeyForm = ({ connection, keyLabel, userId, onSaved, extraAction }: KeyFormProps) => {
   const [provider, setProvider] = useState<TranslationProvider>(connection?.provider ?? 'groq')
   const connected = connection?.connected
   const providerName = providerNames[provider]
@@ -49,6 +49,7 @@ const ProviderKeyForm = ({ connection, keyLabel, userId }: KeyFormProps) => {
       await queryClient.invalidateQueries(query)
       if (controller.signal.aborted) return
       if (!connection) form.current?.reset()
+      onSaved?.()
       setNotice(operation === 'save' ? (details?.apiKey ? 'Key verified and saved.' : 'Key settings saved.') : 'Key removed.')
     } catch (error) {
       if (controller.signal.aborted) return
@@ -126,7 +127,7 @@ const ProviderKeyForm = ({ connection, keyLabel, userId }: KeyFormProps) => {
           Last check: {connection.connectionStatus ?? 'Unknown'} · {new Date(connection.lastCheckedAt).toLocaleString()}
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-nowrap items-center gap-2 overflow-x-auto">
         <Button type="submit" size="sm" disabled={pending !== null}>
           {pending === 'save' ? 'Verifying…' : connected ? 'Save key settings' : 'Verify and save key'}
         </Button>
@@ -135,6 +136,7 @@ const ProviderKeyForm = ({ connection, keyLabel, userId }: KeyFormProps) => {
             {pending === 'delete' ? 'Removing…' : 'Remove key'}
           </Button>
         )}
+        {extraAction}
       </div>
       {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
       {notice && <p role="status" className="text-sm text-slate-600 dark:text-slate-300">{notice}</p>}
@@ -145,6 +147,7 @@ const ProviderKeyForm = ({ connection, keyLabel, userId }: KeyFormProps) => {
 export const TranslationProviderSettings = ({ userId }: { userId: number }) => {
   const { data: connections, isPending, isError, error, refetch } = useAiProviderKeys(userId)
   const accountChanged = getApiErrorStatus(error) === 409 || getApiErrorStatus(error) === 401
+  const [editingId, setEditingId] = useState<number | 'new' | null>(null)
 
   return (
     <section className="glass-card space-y-5 rounded-3xl p-6 sm:p-8">
@@ -159,13 +162,31 @@ export const TranslationProviderSettings = ({ userId }: { userId: number }) => {
         </div>
       )}
       {!accountChanged && connections && (
-        <div className="space-y-5 divide-y divide-slate-200 dark:divide-white/10">
+        <div className="space-y-3">
           {connections.map((connection) => (
-            <div key={connection.id} className="pb-5 last:pb-0">
-              <ProviderKeyForm connection={connection} keyLabel={providerKeyLabel(connection)} userId={userId} />
+            <div key={connection.id} className="rounded-2xl border border-slate-200 p-4 dark:border-white/10">
+              {editingId === connection.id ? (
+                <ProviderKeyForm connection={connection} keyLabel={providerKeyLabel(connection)} userId={userId}
+                  extraAction={<Button size="sm" variant="outline" onClick={() => setEditingId(null)}>Done</Button>} />
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold">{providerKeyLabel(connection)} · {providerNames[connection.provider]}</p>
+                    <p className="text-sm text-slate-600 dark:text-slate-300">{connection.connected ? 'Connected' : 'Not connected'} · {connection.defaultModel}</p>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={() => setEditingId(connection.id)}>Edit</Button>
+                </div>
+              )}
             </div>
           ))}
-          <ProviderKeyForm userId={userId} />
+          {editingId === 'new' ? (
+            <div className="rounded-2xl border border-slate-200 p-4 dark:border-white/10">
+              <ProviderKeyForm userId={userId} onSaved={() => setEditingId(null)}
+                extraAction={<Button size="sm" variant="outline" onClick={() => setEditingId(null)}>Cancel</Button>} />
+            </div>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => setEditingId('new')}>Add translation provider</Button>
+          )}
         </div>
       )}
     </section>

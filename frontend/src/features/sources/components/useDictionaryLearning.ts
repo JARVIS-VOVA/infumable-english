@@ -11,7 +11,7 @@ import { readSession, saveSession } from './recallSession'
 type DictionaryAction = {
   snapshot: string
   actionId: string
-} & ({ kind: 'reset_source' } | { kind: 'answer'; termId: number; answer: 'remember' | 'learn_again' })
+  } & ({ kind: 'reset_source' } | { kind: 'answer'; termId: number; answer: 'remember' | 'learn_again' | 'already_know' })
 
 export const useDictionaryLearning = (sourceId: number, viewerId: number, hasCurrentReads: () => boolean) => {
   const queryClient = useQueryClient()
@@ -41,7 +41,7 @@ export const useDictionaryLearning = (sourceId: number, viewerId: number, hasCur
         await saveRecallAnswer(sourceId, {
           termId: action.termId, answer: action.answer, snapshot: action.snapshot, actionId: action.actionId,
         })
-        toast.success('Progress update confirmed')
+        toast.success(action.answer === 'already_know' ? 'Marked as learnt' : 'Progress update confirmed')
       }
       store()
       setAwaitingConfirmation(false)
@@ -63,7 +63,7 @@ export const useDictionaryLearning = (sourceId: number, viewerId: number, hasCur
   const answer = (term: Pick<SourceTerm, 'id' | 'learnt' | 'learningSnapshot'>) => {
     if (pending || hasConflict || !term.learningSnapshot) return
     void submit({
-      kind: 'answer', termId: term.id, answer: term.learnt ? 'learn_again' : 'remember',
+      kind: 'answer', termId: term.id, answer: term.learnt ? 'learn_again' : 'already_know',
       snapshot: term.learningSnapshot, actionId: crypto.randomUUID(),
     })
   }

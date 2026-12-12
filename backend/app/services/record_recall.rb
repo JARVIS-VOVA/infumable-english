@@ -6,7 +6,7 @@ class RecordRecall
   ANSWERS = {
     'web' => %w[remember forgot].freeze,
     'push' => %w[remember forgot].freeze,
-    'dictionary' => %w[remember learn_again].freeze,
+    'dictionary' => %w[remember learn_again already_know].freeze,
     'source_reset' => %w[reset].freeze
   }.freeze
 
@@ -40,6 +40,16 @@ class RecordRecall
     when 'learn_again'
       term.update!(RecallRules::RESET_ATTRIBUTES)
       { card: TermBlueprint.render_as_hash(term) }
+    when 'already_know'
+      term.success_count = @user.learning_threshold
+      at = Time.current
+      was_learnt = term.learnt?
+      term.last_reviewed_at = at
+      term.learnt_at ||= at
+      term.save!
+      newly_learnt = !was_learnt
+      RecallMatches.propagate(term, @user, at: at) if newly_learnt
+      { card: TermBlueprint.render_as_hash(term), newly_learnt: newly_learnt }
     else
       review(term)
     end

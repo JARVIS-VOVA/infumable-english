@@ -37,7 +37,7 @@ export const useSourceTranslation = (sourceId: number, viewerId: number, canTran
   const latestRequest = useRef(0)
   const connections = useAiProviderKeys(viewerId, canTranslate)
   const keys = connections.data?.filter(({ connected }) => connected) ?? []
-  const key = keys.find(({ id }) => id === selectedKeyId)
+  const key = keys.find(({ id }) => id === selectedKeyId) ?? keys[0]
   const model = key && (modelOverride ?? key.defaultModel)
   const chooseKey = (id?: number) => {
     setSelectedKeyId(id)

@@ -105,7 +105,18 @@ const MySourcesPage: React.FC = () => {
 
           <div className="space-y-3">
             {mySources.map((source) => (
-              <div key={source.id} className="rounded-2xl border border-slate-200 dark:border-white/10 px-4 py-4 space-y-4">
+              <div key={source.id} role="group" aria-label={`Source: ${source.title}`} tabIndex={editingId === source.id ? undefined : 0}
+                onClick={(event) => {
+                  if (editingId === source.id || (event.target as HTMLElement).closest('button,input')) return
+                  navigate(`${ROUTES.sources}/${source.id}`)
+                }}
+                onKeyDown={(event) => {
+                  if (editingId !== source.id && !(event.target as HTMLElement).closest('button,input') && (event.key === 'Enter' || event.key === ' ')) {
+                    event.preventDefault()
+                    navigate(`${ROUTES.sources}/${source.id}`)
+                  }
+                }}
+                className="rounded-2xl border border-slate-200 dark:border-white/10 px-4 py-4 space-y-4 cursor-pointer hover:border-primary-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500">
                 {editingId === source.id ? (
                   <div className="space-y-3">
                     <Input

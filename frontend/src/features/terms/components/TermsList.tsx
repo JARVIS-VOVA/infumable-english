@@ -150,38 +150,16 @@ export const TermsList: React.FC = () => {
                       />
                     </div>
                   ) : (
-                    <div className="p-5 sm:p-6 flex flex-col h-full">
-                      <div className="flex flex-wrap justify-between items-start gap-4 mb-6">
-                        <div className="min-w-0 flex-1 basis-48 space-y-4">
-                          <h4 className="text-2xl sm:text-3xl font-black italic uppercase tracking-tight text-slate-900 dark:text-white group-hover:text-primary-500 transition-colors duration-500 leading-none [overflow-wrap:anywhere]">
+                    <div className="p-4 flex flex-col h-full">
+                      <div className="mb-3">
+                        <div className="min-w-0 flex-1 basis-48">
+                          <h4 className="text-xl font-bold leading-tight text-white group-hover:text-primary-400 transition-colors [overflow-wrap:anywhere]">
                             {term.phrase || (hasPushReview && term.id === termId ? term.meaning : null) || 'Definition only'}
                           </h4>
                         </div>
-                        <div className="ml-auto flex gap-2 shrink-0">
-                          <IconButton
-                            onClick={() => setEditingTerm(term)}
-                            variant="glass"
-                            color="primary"
-                            title="Edit term"
-                          >
-                            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
-                              <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
-                            </svg>
-                          </IconButton>
-                          <IconButton
-                            onClick={() => handleDelete(term.id)}
-                            variant="glass"
-                            color="danger"
-                            title="Delete term"
-                          >
-                            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
-                              <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
-                            </svg>
-                          </IconButton>
-                        </div>
                       </div>
 
-                      <div className="mt-auto space-y-6">
+                      <div className="mt-auto space-y-3">
                         {hasPushReview && term.id === termId ? (
                           <PushReviewActions
                             key={reviewRoute}
@@ -191,10 +169,10 @@ export const TermsList: React.FC = () => {
                             unconfirmed={answerUnconfirmed}
                             onUnconfirmedChange={setAnswerUnconfirmed}
                           >
-                            <TermDetails term={term} />
+                            <TermDetails term={term} actions={<TermActions onEdit={() => setEditingTerm(term)} onDelete={() => handleDelete(term.id)} />} />
                           </PushReviewActions>
                         ) : (
-                          <TermDetails term={term} />
+                          <TermDetails term={term} actions={<TermActions onEdit={() => setEditingTerm(term)} onDelete={() => handleDelete(term.id)} />} />
                         )}
                       </div>
                     </div>
@@ -210,20 +188,37 @@ export const TermsList: React.FC = () => {
   )
 }
 
-const TermDetails = ({ term }: { term: Term }) => (
+const TermActions = ({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) => (
+  <div className="flex shrink-0 gap-1">
+    <IconButton onClick={onEdit} variant="glass" color="primary" title="Edit term" aria-label="Edit term">
+      <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+        <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
+      </svg>
+    </IconButton>
+    <IconButton onClick={onDelete} variant="glass" color="danger" title="Delete term" aria-label="Delete term">
+      <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+        <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
+      </svg>
+    </IconButton>
+  </div>
+)
+
+const TermDetails = ({ term, actions }: { term: Term; actions: React.ReactNode }) => (
   <>
-    <div className="bg-slate-50 dark:bg-black/20 p-4 sm:p-5 rounded-xl">
-      <span className="text-[10px] uppercase font-black tracking-[0.3em] text-slate-400 dark:text-slate-500 block mb-3 leading-none">Definition</span>
-      <p className="text-slate-800 dark:text-slate-100 leading-relaxed font-medium text-lg sm:text-xl [overflow-wrap:anywhere]">{term.meaning}</p>
+    <div>
+      <p className="text-sm leading-snug text-slate-400 [overflow-wrap:anywhere]">{term.meaning}</p>
     </div>
-    <TermProgress term={term} />
     {term.example && (
       <div className="px-2">
-        <span className="text-[10px] uppercase font-black tracking-[0.3em] text-slate-400 dark:text-slate-500 block mb-3 leading-none">Example</span>
-        <p className="text-slate-600 dark:text-slate-300 italic font-medium text-base md:text-lg leading-relaxed [overflow-wrap:anywhere]">
+        <span className="text-[10px] uppercase font-black tracking-[0.3em] text-slate-400 dark:text-slate-500 block mb-2 leading-none">Example</span>
+        <p className="text-slate-600 dark:text-slate-300 italic font-medium text-sm leading-snug [overflow-wrap:anywhere]">
           "{term.example}"
         </p>
       </div>
     )}
+    <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-2 text-sm text-slate-500 dark:border-white/10 dark:text-slate-400">
+      <TermProgress term={term} />
+      {actions}
+    </div>
   </>
 )

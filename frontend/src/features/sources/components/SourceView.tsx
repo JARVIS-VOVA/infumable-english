@@ -629,7 +629,6 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                               value={translation.key?.id ?? ''}
                               onChange={(event) => translation.chooseKey(event.target.value ? Number(event.target.value) : undefined)}
                             >
-                              <option value="">Choose a key</option>
                               {translation.keys.map((key) => (
                                 <option key={key.id} value={key.id}>
                                   {key.provider === 'groq' ? '⚡' : '↗'} {providerKeyLabel(key)} · {PROVIDER_NAMES[key.provider]}
@@ -658,6 +657,8 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                           )}
                           <Button
                             size="sm"
+                            title={!translation.online ? 'Reconnect to translate.' : !translation.key ? 'Connect or verify a translation key in Settings.' : !translationLanguage ? 'Choose a translation language in Settings.' : undefined}
+                            aria-label={!translation.online ? 'Translate (reconnect to translate)' : !translation.key ? 'Translate (connect or verify a translation key in Settings)' : !translationLanguage ? 'Translate (choose a translation language in Settings)' : 'Translate'}
                             disabled={!translation.online || !translation.key || !translationLanguage}
                             onClick={() => { void translation.submit() }}
                           >
@@ -691,7 +692,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                         </p>
                       )}
                       {translation.online && translation.connections.isFetching && !translation.key && <p>Checking connected providers…</p>}
-                      {translation.online && translation.connections.isSuccess && translation.keys.length === 0 && <p>Connect a translation key in Settings.</p>}
+                      {translation.online && translation.connections.isSuccess && translation.keys.length === 0 && <p>Add or verify a translation key in Settings.</p>}
                     </div>
                     {translation.pending > 0 && (
                       <p role="status">{translation.pending === 1 ? 'Translating…' : `${translation.pending} translation requests in progress…`}</p>
@@ -737,7 +738,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                             onCancel={() => setEditingTerm(null)}
                           />
                         ) : (
-                          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                          <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
                             <div className="min-w-0 flex-1">
                               <div className="flex items-start gap-2">
                                 {isOwner && term.phrase && (
@@ -757,8 +758,8 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                               {term.phrase && term.meaning && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 [overflow-wrap:anywhere]">{term.meaning}</p>}
                               <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                                 {term.observedFrequency == null
-                                  ? 'Frequency unknown'
-                                  : `Observed occurrences: ${term.observedFrequency}`}
+                                  ? 'Priority unknown'
+                                  : `Priority: ${term.observedFrequency}`}
                               </p>
                               {isOwner && <div className="mt-2"><TermProgress term={term} /></div>}
                             </div>
@@ -767,6 +768,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                                 {term.phrase && (
                                   <Button size="sm" variant="outline"
                                     aria-label={`Translate ${term.phrase}`}
+                                    title={!translation.online ? 'Reconnect to translate.' : !translation.key ? 'Connect or verify a translation key in Settings.' : !translationLanguage ? 'Choose a translation language in Settings.' : undefined}
                                     disabled={!translation.online || !translation.key || !translationLanguage}
                                     onClick={() => { void translation.submit([{ id: term.id, phrase: term.phrase }]) }}>
                                     Translate
@@ -779,7 +781,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                                   size="sm"
                                   variant="danger"
                                   isLoading={deleteTermMutation.isPending}
-                                  onClick={() => { if (window.confirm('Delete this term?')) deleteTermMutation.mutate(term.id) }}
+                                  onClick={() => deleteTermMutation.mutate(term.id)}
                                 >
                                   Delete
                                 </Button>

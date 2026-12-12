@@ -71,6 +71,20 @@ RSpec.describe 'Source terms pagination', type: :request do
     )
   end
 
+  it 'marks a dictionary card learnt immediately when the owner already knows it', :aggregate_failures do
+    card = create_term(phrase: 'Known word', success_count: 0)
+    get "#{source_path}/terms"
+    snapshot = json_response.fetch(:data).sole.fetch(:learning_snapshot)
+
+    post "#{source_path}/terms/#{card.id}/recall",
+         params: { answer: 'already_know', snapshot:, action_id: SecureRandom.uuid }, as: :json
+
+    expect(response).to have_http_status(:ok)
+    expect(json_response[:card]).to include(id: card.id, success_count: owner.learning_threshold,
+                                           learnt_at: be_present, last_reviewed_at: be_present)
+    expect(json_response[:newly_learnt]).to be(true)
+  end
+
   it 'keeps translated definitions available after an equivalent or phrase-only edit', :aggregate_failures do
     card = create_term(phrase: 'Bank')
     translate_card(card, 'café')

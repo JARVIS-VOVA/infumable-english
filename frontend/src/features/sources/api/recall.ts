@@ -7,7 +7,7 @@ export type PracticeAnswer = 'remember' | 'forgot'
 export type RecallRequest = {
   termId: number
   snapshot: string
-  answer: PracticeAnswer | 'learn_again'
+  answer: PracticeAnswer | 'learn_again' | 'already_know'
   actionId?: string
 }
 
@@ -20,6 +20,7 @@ export type RecallResult = {
 export type PracticePresentation = {
   card: Term | null
   snapshot: string | null
+  workingSet?: { card: Term; snapshot: string }[]
   answeredSnapshotCurrent: boolean
   answeredCardLearnt: boolean
   progress: SourceProgress

@@ -103,15 +103,17 @@ class Api::V1::TermsController < ApplicationController
   end
 
   def create_manual_term
-    row = params.require(:term).permit(:phrase, :meaning, :source_id)
+    row = params.require(:term).permit(:phrase, :meaning, :source_id, :priority)
     source = current_user.sources.find_by(id: row[:source_id].to_i)
     return head :forbidden unless source
     if row[:phrase].blank? && row[:meaning].blank?
       return render json: { errors: ['At least one non-empty row is required'] }, status: :unprocessable_content
     end
 
+    attributes = { phrase: row[:phrase], meaning: row[:meaning] }
+    attributes[:priority] = row[:priority] if row[:priority].present?
     term = source.with_learning_lock do
-      source.add_card!({ phrase: row[:phrase], meaning: row[:meaning] })
+      source.add_card!(attributes)
     end
     render json: TermBlueprint.render_as_hash([term]), status: :created
   end

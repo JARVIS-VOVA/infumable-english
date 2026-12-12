@@ -49,6 +49,7 @@ const holdUserResponse = (method: 'get' | 'patch') => {
 }
 
 const saveUsername = async (actions: ReturnType<typeof userEvent.setup>, value: string) => {
+  if (!screen.queryByLabelText('Username')) await actions.click(screen.getByRole('button', { name: 'Edit' }))
   const username = screen.getByLabelText('Username')
   await actions.clear(username)
   await actions.type(username, value)
@@ -62,6 +63,7 @@ describe('settings drafts', () => {
     vi.mocked(api.patch).mockResolvedValue({ data: { ...user, username: 'new-name' } })
     renderForms()
     const actions = userEvent.setup()
+    await actions.click(screen.getByRole('button', { name: 'Edit' }))
     const username = screen.getByLabelText('Username') as HTMLInputElement
 
     await actions.clear(username)
@@ -198,7 +200,7 @@ describe('settings drafts', () => {
     await actions.click(screen.getByRole('button', { name: 'Save Notifications' }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(message))
-    await waitFor(() => expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe(otherUser.username))
+    await waitFor(() => expect(screen.getByText(otherUser.username)).toBeTruthy())
     expect((screen.getByLabelText('Reminder interval (minutes)') as HTMLInputElement).value).toBe('240')
     expect((screen.getByLabelText('Scheduled reminders enabled') as HTMLInputElement).checked).toBe(true)
     expect(api.get).toHaveBeenCalledWith('/api/v1/current_user', { signal: expect.any(AbortSignal) })
@@ -217,7 +219,7 @@ describe('settings drafts', () => {
     await screen.findByRole('button', { name: 'Saving...' })
 
     act(() => { client.setQueryData(['user'], otherUser) })
-    await waitFor(() => expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe(otherUser.username))
+    await waitFor(() => expect(screen.getByText(otherUser.username)).toBeTruthy())
     finishSave({ ...user, notificationsEnabled: false })
     await waitFor(() => expect(client.getMutationCache().getAll()[0]?.state.status).toBe('success'))
 
@@ -252,7 +254,7 @@ describe('settings drafts', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Notification settings updated'))
 
     expect(client.getQueryData(['user'])).toEqual(updated)
-    expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe(updated.username)
+    expect(screen.getByText(updated.username)).toBeTruthy()
     expect((screen.getByLabelText('Timezone') as HTMLInputElement).value).toBe(updated.timeZone)
   })
 

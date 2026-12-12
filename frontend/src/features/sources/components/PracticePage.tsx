@@ -20,7 +20,6 @@ import { TermProgress } from 'src/features/terms/components/TermProgress'
 type SessionSummary = {
   answered: number
   learnt: number
-  paused: boolean
   remaining?: number
   confirmedAnswer?: { snapshot: string; learnt: boolean }
 }
@@ -37,13 +36,23 @@ const formatAnswerFeedback = ({ card, newlyLearnt, returnedToLearning }: RecallR
 
 const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: number }) => {
   const [online, setOnline] = React.useState(() => navigator.onLine)
-  const answerHintId = React.useId()
   const client = useQueryClient()
   const sessionKey = `practice:${viewerId}:${sourceId}`
   const snapshotKey = `${sessionKey}:snapshot`
-  const [summary, setSummary] = React.useState(() => readSession<SessionSummary>(sessionKey) ?? { answered: 0, learnt: 0, paused: false })
-  const [connectionChecked, setConnectionChecked] = React.useState(online && summary.paused)
+  const [summary, setSummary] = React.useState(() => {
+    const saved = readSession<SessionSummary & { paused?: boolean }>(sessionKey)
+    return {
+      answered: saved?.answered ?? 0,
+      learnt: saved?.learnt ?? 0,
+      ...(saved?.remaining === undefined ? {} : { remaining: saved.remaining }),
+      ...(saved?.confirmedAnswer ? { confirmedAnswer: saved.confirmedAnswer } : {}),
+    }
+  })
+  const [connectionChecked, setConnectionChecked] = React.useState(false)
   const [presentation, setPresentation] = React.useState<PracticePresentation>()
+  const [workingSet, setWorkingSet] = React.useState<NonNullable<PracticePresentation['workingSet']>>([])
+  const workingSetRef = React.useRef<NonNullable<PracticePresentation['workingSet']>>([])
+  const [activeIndex, setActiveIndex] = React.useState(0)
   const [revealed, setRevealed] = React.useState(false)
   const [editing, setEditing] = React.useState(false)
   const [definition, setDefinition] = React.useState('')
@@ -53,6 +62,9 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
   const [needsCard, setNeedsCard] = React.useState(false)
   const [isSaving, setIsSaving] = React.useState(false)
   const [isReading, setIsReading] = React.useState(false)
+  const isBusy = isSaving || isReading
+  const blocked = isBusy || needsCard
+  const card = presentation?.card
   const busyGuard = React.useRef(false)
   const mounted = React.useRef(false)
   const disconnectCount = React.useRef(0)
@@ -83,7 +95,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     saveSession(snapshotKey, snapshot ?? null)
   }, [snapshotKey])
 
-  const loadCard = React.useCallback(async function readCard(previousSnapshot?: string, preserveDraft = false) {
+  const loadCard = React.useCallback(async function readCard(previousSnapshot?: string, preserveDraft = false, preferredCardId?: number) {
     if (!mounted.current || !navigator.onLine) return
 
     const request = new AbortController()
@@ -101,22 +113,37 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
       )
       if (presentationRequest.current !== request || !navigator.onLine) return
 
+      const serverWorkingSet = next.workingSet?.length
+        ? next.workingSet
+        : next.card && next.snapshot ? [{ card: next.card, snapshot: next.snapshot }] : []
+      const cardsById = new Map(serverWorkingSet.map((item) => [item.card.id, item]))
+      const nextWorkingSet = workingSetRef.current.flatMap(({ card: previousCard }) => {
+        const refreshedCard = cardsById.get(previousCard.id)
+        return refreshedCard ? [refreshedCard] : []
+      })
+      const existingIds = new Set(nextWorkingSet.map(({ card: item }) => item.id))
+      nextWorkingSet.push(...serverWorkingSet.filter(({ card: item }) => !existingIds.has(item.id)))
+      const selected = nextWorkingSet.find(({ card: item }) => item.id === preferredCardId)
+        ?? nextWorkingSet.find(({ card: item }) => item.id === next.card?.id)
+        ?? nextWorkingSet[0]
+      const current = selected
+        ? { ...next, card: selected.card, snapshot: selected.snapshot }
+        : next
       // NOTE: Keep the prior signed resume context for a read-only card without an answer snapshot.
-      const nextResumeSnapshot = next.snapshot ?? (next.card ? previousSnapshot : undefined)
+      const nextResumeSnapshot = current.snapshot ?? (current.card ? previousSnapshot : undefined)
       rememberSnapshot(nextResumeSnapshot)
-      const translatedDuringRead = next.card && translatedCards.current.has(next.card.id)
+      const translatedDuringRead = current.card && translatedCards.current.has(current.card.id)
       translatedCards.current.clear()
       if (nextResumeSnapshot && translatedDuringRead) {
         await readCard(nextResumeSnapshot, preserveDraft)
         return
       }
 
-      setUnconfirmedAnswer((answer) => answer?.inFlight || answer?.snapshot === next.snapshot ? answer : undefined)
+      setUnconfirmedAnswer((answer) => answer?.inFlight || answer?.snapshot === current.snapshot ? answer : undefined)
       const currentAnswer = next.answeredSnapshotCurrent ? confirmedAnswer : undefined
       updateSummary({
         answered: currentSummary.current.answered + Number(Boolean(currentAnswer)),
-        learnt: currentSummary.current.learnt + Number(Boolean(currentAnswer?.learnt && next.answeredCardLearnt)),
-        paused: false,
+        learnt: currentSummary.current.learnt + Number(Boolean(currentAnswer?.learnt && current.answeredCardLearnt)),
         remaining: next.progress.unlearntCount,
       })
       if (confirmedAnswer) {
@@ -128,9 +155,12 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
         confirmedFeedback.current = undefined
       }
       const previousCard = lastRead.current?.card
-      const sameCard = previousCard?.id === next.card?.id && previousCard?.meaning === next.card?.meaning
-      lastRead.current = next
-      setPresentation(next)
+      const sameCard = previousCard?.id === current.card?.id && previousCard?.meaning === current.card?.meaning
+      workingSetRef.current = nextWorkingSet
+      setWorkingSet(nextWorkingSet)
+      setActiveIndex(selected ? nextWorkingSet.indexOf(selected) : 0)
+      lastRead.current = current
+      setPresentation(current)
       setConnectionChecked(true)
       setRevealed(false)
       if (!preserveDraft || !sameCard) {
@@ -161,8 +191,24 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     }
   }, [cancelRead, rememberSnapshot, sourceId, updateSummary])
 
+  const showWorkingCard = React.useCallback((index: number) => {
+    if (busyGuard.current || presentationRequest.current || !connectionChecked || editing || needsCard) return
+    const item = workingSet[index]
+    if (!item || item.card.id === presentation?.card?.id) return
+    const next = presentation ? { ...presentation, card: item.card, snapshot: item.snapshot } : undefined
+    if (!next) return
+    setActiveIndex(index)
+    setPresentation(next)
+    lastRead.current = next
+    rememberSnapshot(item.snapshot)
+    setRevealed(false)
+    setFeedback('')
+    setError('')
+    confirmedFeedback.current = undefined
+  }, [connectionChecked, editing, needsCard, presentation, rememberSnapshot, workingSet])
+
   const refreshTranslatedCard = React.useCallback(() => {
-    if (busyGuard.current || presentationRequest.current || currentSummary.current.paused || !navigator.onLine) return
+    if (busyGuard.current || presentationRequest.current || !navigator.onLine) return
 
     const shown = lastRead.current ?? conflictedRead.current
     const previousSnapshot = shown?.snapshot ?? getResumeSnapshot()
@@ -201,16 +247,14 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     const reconnect = () => {
       setOnline(true)
       setConnectionChecked(false)
-      if (!currentSummary.current.paused) {
-        const previousSnapshot = getResumeSnapshot() ?? lastRead.current?.snapshot ?? undefined
-        void loadCard(previousSnapshot, true)
-      }
+      const previousSnapshot = getResumeSnapshot() ?? lastRead.current?.snapshot ?? undefined
+      void loadCard(previousSnapshot, true)
     }
 
     let active = true
     const unsubscribe = subscribeToTranslationUpdates((update) => {
       if (update?.viewerId !== viewerId || update.sourceId !== sourceId || !Array.isArray(update.cardIds)
-        || currentSummary.current.paused || !navigator.onLine) return
+        || !navigator.onLine) return
 
       const shown = (lastRead.current ?? conflictedRead.current)?.card
       for (const id of update.cardIds) {
@@ -222,7 +266,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     window.addEventListener('offline', disconnect)
     window.addEventListener('online', reconnect)
     queueMicrotask(() => {
-      if (active && navigator.onLine && !presentationRequest.current && !currentSummary.current.paused) {
+      if (active && navigator.onLine && !presentationRequest.current) {
         void loadCard(getResumeSnapshot())
       }
     })
@@ -251,7 +295,6 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     setNeedsCard(true)
   }
 
-  const card = presentation?.card
   const answer = (choice: PracticeAnswer) => {
     const snapshot = presentation?.snapshot
     if (!card || !snapshot || needsCard || editing || !connectionChecked) return
@@ -277,7 +320,8 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
           confirmedAnswer: { snapshot, learnt: Boolean(result.newlyLearnt) },
         })
         rememberSnapshot()
-        await loadCard()
+        const nextCard = workingSet.length > 1 ? workingSet[(activeIndex + 1) % workingSet.length] : undefined
+        await loadCard(undefined, false, nextCard?.card.id)
       } catch (requestError) {
         if (!mounted.current) return
 
@@ -312,6 +356,33 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     })
   }
 
+  React.useEffect(() => {
+    const navigate = (event: KeyboardEvent) => {
+      const target = event.target
+      if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
+      if (event.altKey || event.ctrlKey || event.metaKey) return
+
+      if (event.code === 'Space' && !(target instanceof HTMLButtonElement) && card?.phrase && card.meaning && !editing && !blocked) {
+        event.preventDefault()
+        setRevealed((current) => !current)
+      } else if (event.key === 'Enter' && !(target instanceof HTMLButtonElement) && !(target instanceof HTMLAnchorElement) && card && !editing && !blocked) {
+        event.preventDefault()
+        answer('remember')
+      } else if (event.key === 'Escape' && card && !editing && !blocked) {
+        event.preventDefault()
+        answer('forgot')
+      } else if (event.key === 'ArrowRight' && workingSet.length > 1) {
+        event.preventDefault()
+        showWorkingCard((activeIndex + 1) % workingSet.length)
+      } else if (event.key === 'ArrowLeft' && workingSet.length > 1) {
+        event.preventDefault()
+        showWorkingCard((activeIndex - 1 + workingSet.length) % workingSet.length)
+      }
+    }
+    window.addEventListener('keydown', navigate)
+    return () => window.removeEventListener('keydown', navigate)
+  }, [activeIndex, answer, blocked, card, editing, showWorkingCard, workingSet.length])
+
   const saveDefinition = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const meaning = definition.trim()
@@ -336,16 +407,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     })
   }
 
-  const resume = () => {
-    updateSummary({ ...summary, paused: false })
-    setConnectionChecked(false)
-    setFeedback('')
-    void loadCard(getResumeSnapshot())
-  }
-
-  const isBusy = isSaving || isReading
-  const blocked = isBusy || needsCard
-  const hideCard = summary.paused || !online || !connectionChecked
+  const hideCard = !online || !connectionChecked
   const retryCard = () => {
     void loadCard(getResumeSnapshot())
   }
@@ -357,7 +419,6 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
           <Link to={`/sources/${sourceId}`} className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary-700 hover:underline dark:text-primary-300">
             <ArrowLeft aria-hidden="true" className="h-4 w-4" />Back to source
           </Link>
-          {!summary.paused && <Button variant="outline" size="sm" disabled={isBusy} onClick={() => updateSummary({ ...summary, paused: true })}>Stop practice</Button>}
         </div>
         <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums text-slate-600 dark:text-slate-300">
           <span>{summary.answered} answered</span>
@@ -369,8 +430,6 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
             title="You’re offline"
             message={unconfirmedAnswer ? `${unconfirmedAnswerError} Reconnect to continue practice.` : 'Reconnect to continue practice.'}
           />
-        ) : summary.paused ? (
-          <RequestState title="Practice paused" action="Resume practice" onAction={resume} />
         ) : (
           <>
             <div role="status" aria-live="polite" className="text-sm text-slate-700 dark:text-slate-300 [overflow-wrap:anywhere]">{feedback}</div>
@@ -382,9 +441,10 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
         )}
 
         {!hideCard && card && (
+          <>
           <Card padding="lg" className="space-y-6" aria-busy={isBusy}>
-            <h2 ref={cardHeading} tabIndex={-1} className="text-3xl font-black tracking-tight sm:text-5xl [overflow-wrap:anywhere]">{card.phrase || card.meaning}</h2>
             <TermProgress term={card} />
+            <h2 ref={cardHeading} tabIndex={-1} className="text-3xl font-black tracking-tight sm:text-5xl [overflow-wrap:anywhere]">{card.phrase || card.meaning}</h2>
 
             {presentation?.snapshot === null ? (
               <div className="space-y-4">
@@ -402,14 +462,11 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
               </form>
             ) : (
               <>
-                <div className="space-y-2">
+                <div className="min-h-16 text-lg [overflow-wrap:anywhere]" aria-hidden={Boolean(card.meaning && card.phrase) && !revealed}>
                   {card.meaning && card.phrase ? (
-                    <>
-                      <Button variant="ghost" aria-expanded={revealed} aria-controls="practice-definition" disabled={blocked} onClick={() => setRevealed(!revealed)}>
-                        {revealed ? 'Hide definition' : 'Reveal definition'}
-                      </Button>
-                      <div id="practice-definition" hidden={!revealed} className="text-lg [overflow-wrap:anywhere]">{card.meaning}</div>
-                    </>
+                    <div id="practice-definition" className={`${revealed ? 'visible opacity-100' : 'invisible opacity-0'} transition-opacity duration-150`}>
+                      {card.meaning}
+                    </div>
                   ) : !card.meaning && (
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm text-slate-600 dark:text-slate-300">No definition yet.</span>
@@ -422,18 +479,51 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
                     </div>
                   )}
                 </div>
-                <div className="space-y-2">
-                  <p id={answerHintId} className="text-sm text-slate-700 dark:text-slate-300">
-                    One correct meaning is enough to choose Remember.
-                  </p>
-                  <div className="grid grid-cols-2 gap-3">
-                    <Button aria-describedby={answerHintId} variant="outline" disabled={blocked} onClick={() => answer('forgot')} className="max-sm:px-3">Forgot</Button>
-                    <Button aria-describedby={answerHintId} disabled={blocked} onClick={() => answer('remember')} className="max-sm:px-3">Remember</Button>
-                  </div>
+                <div className={`grid gap-3 ${card.meaning && card.phrase ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                  {card.meaning && card.phrase && (
+                    <Button variant="ghost" aria-expanded={revealed} aria-controls="practice-definition" disabled={blocked} onClick={() => setRevealed(!revealed)} className="max-sm:px-2">
+                      {revealed ? 'Hide definition' : 'Reveal definition'}
+                    </Button>
+                  )}
+                  <Button variant="outline" disabled={blocked} onClick={() => answer('forgot')} className="max-sm:px-3">Forgot</Button>
+                  <Button disabled={blocked} onClick={() => answer('remember')} className="max-sm:px-3">Remember</Button>
                 </div>
               </>
             )}
           </Card>
+          {workingSet.length > 1 && (
+            <div className="flex items-center justify-center gap-2 pt-2" role="group" aria-label="Practice cards">
+              <span className="mr-1 text-sm tabular-nums text-slate-600 dark:text-slate-300">{activeIndex + 1} / {workingSet.length}</span>
+              {workingSet.map((item, index) => {
+                const score = item.card.successCount ?? 0
+                const threshold = item.card.learningThreshold ?? 3
+                const color = score * 3 >= threshold * 2
+                  ? 'bg-emerald-500 border-emerald-600'
+                  : score * 3 >= threshold
+                    ? 'bg-amber-400 border-amber-500'
+                    : 'bg-white border-slate-400 dark:border-white/60'
+                return (
+                  <button
+                    key={item.card.id}
+                    type="button"
+                    aria-label={`Word ${index + 1}: ${item.card.phrase || item.card.meaning}`}
+                    aria-current={index === activeIndex ? 'step' : undefined}
+                    title={`${item.card.phrase || item.card.meaning}: ${score} / ${threshold}`}
+                    onClick={() => showWorkingCard(index)}
+                    className={`size-3 rounded-full border ${color} ${index === activeIndex ? 'ring-2 ring-primary-500 ring-offset-2 dark:ring-offset-slate-900' : ''}`}
+                  />
+                )
+              })}
+            </div>
+          )}
+          <div className="mx-auto w-fit space-y-1 text-left text-sm text-slate-600 dark:text-slate-300">
+            <p><kbd className="rounded border px-1">←</kbd> Previous word; from the first, go to the last.</p>
+            <p><kbd className="rounded border px-1">→</kbd> Next word; from the last, go to the first.</p>
+            <p><kbd className="rounded border px-1">Space</kbd> Show or hide the definition.</p>
+            <p><kbd className="rounded border px-1">Enter</kbd> Remember.</p>
+            <p><kbd className="rounded border px-1">Esc</kbd> Forgot.</p>
+          </div>
+          </>
         )}
       </div>
     </BaseLayout>
