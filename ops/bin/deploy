@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-HEALTH_HOST="infumable-english-gc7g.go.altare.global"
+HEALTH_HOST="api.infumable-english.pp.ua"
 HEALTH_PORT="28907"
 BACKEND_ROOT="$APP_ROOT/backend"
 

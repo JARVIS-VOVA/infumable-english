@@ -5,7 +5,7 @@
 
 Infumable English helps you collect vocabulary, organise it into sources, and practise with flashcards. It reminds you to review words regularly so they stay fresh in your memory.
 
-🖥️ Live Demo - [https://infumable-english.vercel.app](https://infumable-english.vercel.app)
+🖥️ Live Demo - [https://infumable-english.pp.ua](https://infumable-english.pp.ua)
 
 ## Backend
 
