@@ -51,6 +51,12 @@ export const PushDevicesSettings = ({ settings }: { settings: ReturnType<typeof 
 
       <InstallAppSettings />
 
+      {notificationPermission === 'denied' && (
+        <p role="status" className="rounded-2xl border border-amber-300/70 bg-amber-50/70 px-4 py-3 text-sm leading-relaxed text-amber-900 dark:border-amber-400/20 dark:bg-amber-500/10 dark:text-amber-100">
+          Notifications are blocked. To receive word notifications, allow notifications for Infumable in your device or browser settings, then return to the app and reload it.
+        </p>
+      )}
+
       <div className="space-y-3">
         {!!devicesError && <RequestState isError title="Could not load your devices" action="Try again" onAction={() => { void refetchDevices() }} />}
         {shouldShowCurrentBrowserPlaceholder && (

@@ -161,6 +161,7 @@ it.each([
   fireEvent.click(enable)
   expect(notification.requestPermission).toHaveBeenCalledTimes(1)
   await screen.findByText('Blocked in browser settings')
+  expect(screen.getByRole('status').textContent).toMatch(/On iPhone or iPad, open Settings > Notifications > Infumable.*Allow Notifications/)
 })
 
 it('leaves push disabled in a Home Screen app without the required APIs', async () => {
