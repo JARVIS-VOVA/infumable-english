@@ -10,6 +10,9 @@ import {
 const manualInstallInstructions = () => {
   const { userAgent } = navigator
 
+  if (getAppleMobileDevice()) {
+    return 'Open this page in Safari, tap Share from the toolbar or Page Menu, then tap More if needed. Choose Add to Home Screen, turn on Open as Web App if shown, and tap Add.'
+  }
   if (/Android/.test(userAgent)) {
     return 'In Chrome, open More, choose Install and create shortcut, and tap Install. Your browser menu may also offer Install app or Add to Home screen.'
   }
@@ -28,11 +31,24 @@ export const InstallAppSettings = () => {
 
   if (getAppleMobileDevice() && !installation) {
     return (
-      <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-        In Safari, tap Share from the toolbar or Page Menu, then tap More if needed.
-        {' Choose '}<strong>Add to Home Screen</strong>{', turn on '}<strong>Open as Web App</strong>{' if shown, and tap '}
-        <strong>Add</strong>. Open the app from your Home Screen and return to Settings.
-      </p>
+      <div>
+        <Button
+          size="sm"
+          variant="glass"
+          onClick={() => setShowInstructions((shown) => !shown)}
+          aria-expanded={showInstructions}
+          aria-controls={instructionsId}
+        >
+          Install as PWA
+        </Button>
+        <p
+          id={instructionsId}
+          hidden={!showInstructions}
+          className="mt-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300"
+        >
+          {manualInstallInstructions()} Open the app from your Home Screen and return to Settings.
+        </p>
+      </div>
     )
   }
 

@@ -131,14 +131,16 @@ it.each([
   renderSettings()
 
   expect(screen.getByText('Home Screen app required for notifications')).toBeTruthy()
-  expect(screen.getByText(/share from the toolbar or page menu, then tap more if needed/i)).toBeTruthy()
-  expect(screen.getByText('Add to Home Screen')).toBeTruthy()
-  expect(screen.getByText('Open as Web App')).toBeTruthy()
+  const install = screen.getByRole('button', { name: 'Install as PWA', expanded: false })
+  expect(screen.getByText(/open this page in Safari/i).hidden).toBe(true)
   expect(screen.queryByRole('button', { name: /grant access|install app/i })).toBeNull()
   await expect(subscribeToPushNotifications()).rejects.toThrow('not supported')
   expect(serviceWorker.getRegistration).not.toHaveBeenCalled()
   expect(notification.requestPermission).not.toHaveBeenCalled()
 
+  await userEvent.click(install)
+  expect(screen.getByRole('button', { name: 'Install as PWA', expanded: true })).toBe(install)
+  expect(screen.getByText(/open this page in Safari/i).hidden).toBe(false)
   await registerAppServiceWorker()
   expect(serviceWorker.register).toHaveBeenCalledTimes(1)
 })
@@ -161,7 +163,7 @@ it.each([
   fireEvent.click(enable)
   expect(notification.requestPermission).toHaveBeenCalledTimes(1)
   await screen.findByText('Blocked in browser settings')
-  expect(screen.getByRole('status').textContent).toMatch(/On iPhone or iPad, open Settings > Notifications > Infumable.*Allow Notifications/)
+  expect(screen.getByRole('status').textContent).toMatch(/To receive word notifications, allow notifications for Infumable in your device or browser settings/)
 })
 
 it('leaves push disabled in a Home Screen app without the required APIs', async () => {
