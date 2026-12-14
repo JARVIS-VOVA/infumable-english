@@ -4,6 +4,7 @@ class User < ApplicationRecord
   SETTINGS_ATTRIBUTES = %i[
     notifications_enabled notification_interval_minutes
     notification_allowed_start_hour notification_allowed_end_hour time_zone learning_threshold translation_language
+    notification_translation_enabled
   ].freeze
 
   has_secure_password reset_token: false
@@ -18,7 +19,7 @@ class User < ApplicationRecord
 
   after_initialize :ensure_user_settings, if: :new_record?
 
-  delegate(*SETTINGS_ATTRIBUTES, :notifications_enabled?, :notifications_allowed_now?,
+  delegate(*SETTINGS_ATTRIBUTES, :notifications_enabled?, :notification_translation_enabled?, :notifications_allowed_now?,
            to: :user_settings)
   delegate(*SETTINGS_ATTRIBUTES.map { |attribute| "#{attribute}=" }, to: :ensure_user_settings)
 

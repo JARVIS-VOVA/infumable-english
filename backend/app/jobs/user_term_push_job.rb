@@ -10,7 +10,7 @@ class UserTermPushJob < ApplicationJob
       next unless slot_at == now.utc.beginning_of_minute.to_i
       next unless user.notifications_allowed_now?(now) && interval_elapsed?(user, slot_at)
 
-      term = PracticeQueue.new(user.terms).next_card
+      term = NotificationTermQueue.new(user).next_card
       next unless term
 
       source = term.source.lock!

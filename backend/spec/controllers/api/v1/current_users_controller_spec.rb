@@ -26,7 +26,10 @@ RSpec.describe Api::V1::CurrentUsersController, type: :controller do
     end
 
     it 'returns the default notification interval and enabled state' do
-      expect(json_response).to include(notification_interval_minutes: 60, notifications_enabled: true, translation_language: nil)
+      expect(json_response).to include(
+        notification_interval_minutes: 60, notifications_enabled: true,
+        notification_translation_enabled: false, translation_language: nil
+      )
     end
   end
 
@@ -58,6 +61,14 @@ RSpec.describe Api::V1::CurrentUsersController, type: :controller do
       patch :update, params: { user: { translation_language: nil } }, as: :json
       expect(response).to have_http_status(:ok)
       expect(user.reload.translation_language).to be_nil
+    end
+
+    it 'saves the notification translation preference', :aggregate_failures do
+      patch :update, params: { user: { notification_translation_enabled: true } }, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(json_response[:notification_translation_enabled]).to be(true)
+      expect(user.reload.notification_translation_enabled).to be(true)
     end
 
     [12, true, ['pl'], { code: 'pl' }, 'Polish'].each do |value|

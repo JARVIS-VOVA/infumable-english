@@ -7,6 +7,7 @@ export type AuthUser = {
   notificationAllowedStartHour: number;
   notificationAllowedEndHour: number;
   timeZone: string;
+  notificationTranslationEnabled: boolean;
   learningThreshold?: number;
   translationLanguage?: string | null;
 };

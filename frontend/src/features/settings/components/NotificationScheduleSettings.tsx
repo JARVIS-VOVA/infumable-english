@@ -6,7 +6,8 @@ import { useUpdateCurrentUser } from 'src/features/auth/api/updateCurrentUser'
 
 type ScheduleDraft = Partial<Pick<AuthUser,
   'notificationsEnabled' | 'notificationIntervalMinutes' |
-  'notificationAllowedStartHour' | 'notificationAllowedEndHour' | 'timeZone'
+  'notificationAllowedStartHour' | 'notificationAllowedEndHour' | 'timeZone' |
+  'notificationTranslationEnabled'
 >>
 
 export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
@@ -15,6 +16,7 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
   const {
     notificationsEnabled, notificationIntervalMinutes, timeZone,
     notificationAllowedStartHour, notificationAllowedEndHour,
+    notificationTranslationEnabled,
   } = { ...user, ...draft }
   const canSave = !updateCurrentUserMutation.isPending && Object.keys(draft).length > 0 &&
     Number.isInteger(notificationIntervalMinutes) && notificationIntervalMinutes >= 15
@@ -58,6 +60,17 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
                 className="h-4 w-4 rounded border-slate-300 text-primary-500 focus:ring-primary-500"
               />
               Scheduled reminders enabled
+            </label>
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-bold text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={notificationTranslationEnabled}
+                onChange={(event) => setDraft((draft) => ({
+                  ...draft, notificationTranslationEnabled: event.target.checked,
+                }))}
+                className="h-4 w-4 rounded border-slate-300 text-primary-500 focus:ring-primary-500"
+              />
+              Include translations in notifications
             </label>
           </div>
 

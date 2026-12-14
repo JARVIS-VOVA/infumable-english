@@ -20,7 +20,7 @@ RSpec.describe 'Source learning workflow', type: :request do
     ActiveJob::Base.queue_adapter = original_adapter
   end
 
-  it 'learns an imported card, makes room for a new word, and answers its replacement reminder',
+  it 'learns an imported card, makes room for a new word, and answers a priority reminder',
      :aggregate_failures do
     sign_in_account
     allow(Net::HTTP).to receive(:new).and_return(http)
@@ -53,9 +53,9 @@ RSpec.describe 'Source learning workflow', type: :request do
     replacement = present_card(answered_snapshot: full.fetch(:snapshot))
     expect(replacement.fetch(:card)).to include(phrase: other_words[8].capitalize, success_count: 0)
     subscription = enable_reminders
-    review = remind(replacement.fetch(:card))
+    review = remind(bank)
     expect(answer_reminder(review, subscription)).to include(
-      newly_learnt: false, card: a_hash_including(id: replacement.dig(:card, :id), success_count: 1)
+      newly_learnt: true, card: a_hash_including(id: bank.fetch(:id), success_count: 2)
     )
     expect(legacy.reload.attributes).to eq(legacy_state)
     expect(http).to have_received(:request).with(instance_of(Net::HTTP::Post)).twice

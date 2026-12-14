@@ -12,6 +12,7 @@ type UpdateCurrentUserDTO = {
     notificationAllowedStartHour?: number;
     notificationAllowedEndHour?: number;
     timeZone?: string;
+    notificationTranslationEnabled?: boolean;
     learningThreshold?: number;
     translationLanguage?: string | null;
   };

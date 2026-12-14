@@ -114,17 +114,56 @@ RSpec.describe UserTermPushJob, type: :job do
     end
   end
 
-  it 'uses the review date for due words and priority for unseen words', :aggregate_failures do
+  it 'prioritizes the ten highest-priority words and rotates through them', :aggregate_failures do
     term.update!(priority: 1)
     preferred = source.terms.create!(phrase: 'Queen', priority: 9)
-    source.terms.create!(phrase: 'Ship', last_reviewed_at: 1.hour.ago)
+    second = source.terms.create!(phrase: 'Ship', priority: 8)
 
     freeze_time do
       perform_delivery
       expect(device.push_notification_deliveries.sole.notifiable).to eq(preferred)
       travel 1.hour
       perform_delivery
+      expect(device.push_notification_deliveries.order(:id).last.notifiable).to eq(second)
+      travel 1.hour
+      perform_delivery
+      expect(device.push_notification_deliveries.order(:id).last.notifiable).to eq(term)
+      travel 1.hour
+      perform_delivery
       expect(device.push_notification_deliveries.order(:id).last.notifiable).to eq(preferred)
+    end
+  end
+
+  it 'replaces a learned word in the notification working set with the next priority word' do
+    term.update!(learnt_at: Time.current)
+    terms = 11.times.map { |index| source.terms.create!(phrase: "Word #{index}", priority: 11 - index) }
+
+    freeze_time do
+      10.times do |index|
+        perform_delivery
+        expect(device.push_notification_deliveries.order(:id).last.notifiable).to eq(terms[index])
+        travel 1.hour
+      end
+
+      terms.first.update!(learnt_at: Time.current)
+      perform_delivery
+      expect(device.push_notification_deliveries.order(:id).last.notifiable).to eq(terms.last)
+    end
+  end
+
+  it 'starts a new notification cycle with the highest-priority word after ten sends' do
+    term.update!(learnt_at: Time.current)
+    terms = 10.times.map { |index| source.terms.create!(phrase: "Word #{index}", priority: 10 - index) }
+
+    freeze_time do
+      terms.each do |expected|
+        perform_delivery
+        expect(device.push_notification_deliveries.order(:id).last.notifiable).to eq(expected)
+        travel 1.hour
+      end
+
+      perform_delivery
+      expect(device.push_notification_deliveries.order(:id).last.notifiable).to eq(terms.first)
     end
   end
 

@@ -48,6 +48,16 @@ RSpec.describe TermNotificationPayload do
     expect(described_class.for(term, snapshot: snapshot, subscription: create(:push_subscription))).not_to have_key(:actions)
   end
 
+  it 'includes the translation in review notifications when enabled' do
+    subscription = create(:push_subscription, user: create(:user, notification_translation_enabled: true))
+    source = subscription.user.sources.create!(title: 'Words')
+    term = source.terms.create!(phrase: 'hello', meaning: 'привіт')
+    snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'push')
+
+    expect(described_class.for(term, snapshot: snapshot, subscription: subscription))
+      .to include(body: 'Hello - привіт')
+  end
+
   it 'includes the existing translation in read-only feedback' do
     term = Term.new(id: 7, phrase: 'hello', meaning: 'привіт')
 

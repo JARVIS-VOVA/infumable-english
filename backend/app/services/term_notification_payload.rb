@@ -10,7 +10,10 @@ class TermNotificationPayload
       review = RecallSnapshot.read(snapshot)
       if subscription&.enabled? && review&.channel == 'push' &&
          review.matches?(subscription.user, term.source, term.id)
-        return review_payload(term, review.presentation_id, snapshot)
+        return review_payload(
+          term, review.presentation_id, snapshot,
+          include_translation: subscription.user.notification_translation_enabled?
+        )
       end
 
       card_payload(term)
@@ -33,9 +36,9 @@ class TermNotificationPayload
       }
     end
 
-    def review_payload(term, presentation_id, snapshot)
+    def review_payload(term, presentation_id, snapshot, include_translation:)
       card_payload(term).merge(
-        body: (term.phrase.presence || term.meaning).truncate(MAX_BODY_LENGTH),
+        body: review_body(term, include_translation),
         url: "/terms?term_id=#{term.id}&push_review=#{presentation_id}",
         tag: "review-#{presentation_id}",
         notification_type: 'term_review',
@@ -45,6 +48,16 @@ class TermNotificationPayload
           { action: 'forgot', title: 'Forgot' }
         ]
       )
+    end
+
+    def review_body(term, include_translation)
+      text =
+        if include_translation
+          [term.phrase.presence, term.meaning.presence].compact.join(' - ')
+        else
+          term.phrase.presence || term.meaning
+        end
+      text.truncate(MAX_BODY_LENGTH)
     end
   end
 end

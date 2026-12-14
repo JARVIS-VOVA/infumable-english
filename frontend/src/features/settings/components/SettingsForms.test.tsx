@@ -18,6 +18,7 @@ const user: AuthUser = {
   id: 1, email: 'user@example.com', username: 'original', notificationsEnabled: true,
   notificationIntervalMinutes: 60,
   notificationAllowedStartHour: 9, notificationAllowedEndHour: 21, timeZone: 'UTC',
+  notificationTranslationEnabled: false,
 }
 
 const otherUser: AuthUser = {
@@ -108,6 +109,7 @@ describe('settings drafts', () => {
 
     expect((screen.getByLabelText('Reminder interval (minutes)') as HTMLInputElement).value).toBe('60')
     await actions.click(screen.getByLabelText('Scheduled reminders enabled'))
+    await actions.click(screen.getByLabelText('Include translations in notifications'))
     await actions.clear(screen.getByLabelText('Reminder interval (minutes)'))
     await actions.type(screen.getByLabelText('Reminder interval (minutes)'), '20')
     await actions.selectOptions(screen.getByLabelText('From'), '22')
@@ -120,6 +122,7 @@ describe('settings drafts', () => {
       expectedUserId: user.id,
       user: {
         notificationsEnabled: false, notificationIntervalMinutes: 20,
+        notificationTranslationEnabled: true,
         notificationAllowedStartHour: 22,
         notificationAllowedEndHour: 6, timeZone: 'Europe/Kyiv',
       },
@@ -175,7 +178,10 @@ describe('settings drafts', () => {
     await actions.type(interval, '120')
     await actions.click(screen.getByRole('button', { name: 'Save Notifications' }))
     expect((await screen.findByRole('button', { name: 'Saving...' })).matches(':disabled')).toBe(true)
-    for (const label of ['Reminder interval (minutes)', 'Scheduled reminders enabled', 'From', 'To', 'Timezone']) {
+    for (const label of [
+      'Reminder interval (minutes)', 'Scheduled reminders enabled',
+      'Include translations in notifications', 'From', 'To', 'Timezone',
+    ]) {
       expect(screen.getByLabelText(label).matches(':disabled')).toBe(true)
     }
     expect(screen.getByRole('button', { name: 'Use browser timezone' }).matches(':disabled')).toBe(true)
