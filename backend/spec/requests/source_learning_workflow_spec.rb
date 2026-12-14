@@ -12,6 +12,8 @@ RSpec.describe 'Source learning workflow', type: :request do
     %w[acorn apple beach bird book bread cloud coast door field flower forest garden hill lake leaf moon road rock sky]
   end
 
+  before { allow(TermPushCadence).to receive(:daily_focus_sent_today?).and_return(true) }
+
   around do |example|
     original_adapter = ActiveJob::Base.queue_adapter
     ActiveJob::Base.queue_adapter = :test

@@ -23,6 +23,16 @@ class TermNotificationPayload
       card_payload(term).merge(tag: "feedback-#{term.id}", notification_type: 'recall_feedback')
     end
 
+    def daily_focus
+      {
+        title: 'Your next 10 words',
+        body: 'Tap to preview the next 10 words in your queue.',
+        url: '/terms?scope=upcoming',
+        tag: 'daily-focus',
+        notification_type: 'daily_focus'
+      }
+    end
+
     private
 
     def card_payload(term)

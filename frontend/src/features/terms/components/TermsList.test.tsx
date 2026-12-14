@@ -116,6 +116,22 @@ it('loads twenty words on each dictionary page', async () => {
   }))
 })
 
+it('explains how to fill an empty upcoming queue', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: {
+    data: [],
+    meta: { currentPage: 1, totalPages: 1, totalCount: 0 },
+  } })
+  renderTerms('/terms?scope=upcoming')
+
+  expect(await screen.findByRole('heading', { name: 'No words to learn right now' })).toBeTruthy()
+  expect(screen.getByText('Add words from your sources to fill your learning queue.')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Go to my sources' })).toBeTruthy()
+  expect(screen.queryByText('Your dictionary is ready for its first words')).toBeNull()
+  expect(api.get).toHaveBeenCalledWith('/api/v1/terms', expect.objectContaining({
+    params: expect.objectContaining({ scope: 'upcoming' }),
+  }))
+})
+
 it('opens the selected push card and reveals its definition before an explicit answer', async () => {
   const selectedTerm = { ...term, successCount: 1 }
   vi.mocked(api.get).mockResolvedValue({ data: selectedTerm })

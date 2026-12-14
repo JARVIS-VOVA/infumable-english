@@ -5,6 +5,14 @@ class Api::V1::TermsController < ApplicationController
 
   def index
     no_store
+    if params[:scope] == 'upcoming'
+      terms = NotificationTermQueue.new(current_user).working_set.to_a
+      return render json: {
+        data: TermBlueprint.render_as_hash(terms),
+        meta: { currentPage: 1, totalPages: 1, totalCount: terms.size }
+      }, status: :ok
+    end
+
     terms_scope = TermsQuery.new(current_user: current_user, options: query_options).call
     terms, pagination_meta = paginate(terms_scope)
 

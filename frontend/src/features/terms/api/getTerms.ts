@@ -10,6 +10,7 @@ type GetTermsParams = {
   perPage?: number
   sourceId?: number
   learnt?: boolean
+  scope?: string
 }
 
 export const isTermRead = (value: unknown): value is Term => {
@@ -19,9 +20,9 @@ export const isTermRead = (value: unknown): value is Term => {
     (phrase == null || typeof phrase === 'string') && (meaning == null || typeof meaning === 'string')
 }
 
-export const getTerms = async ({ page, perPage, sourceId, learnt }: GetTermsParams, signal?: AbortSignal): Promise<PaginatedResponse<Term>> => {
+export const getTerms = async ({ page, perPage, sourceId, learnt, scope }: GetTermsParams, signal?: AbortSignal): Promise<PaginatedResponse<Term>> => {
   const { data } = await readWithDeadline(signal, (requestSignal) =>
-    api.get<PaginatedResponse<Term>>('/api/v1/terms', { params: { page, perPage, sourceId, learnt }, signal: requestSignal }),
+    api.get<PaginatedResponse<Term>>('/api/v1/terms', { params: { page, perPage, sourceId, learnt, scope }, signal: requestSignal }),
   )
   if (!Array.isArray(data?.data) || !data.data.every(isTermRead)) throw new Error('Invalid terms response')
   return data
@@ -35,10 +36,10 @@ export const getTerm = async (id: number, signal?: AbortSignal): Promise<Term> =
   return data
 }
 
-export const useTerms = ({ page, perPage, sourceId, learnt }: GetTermsParams, options: { enabled?: boolean } = {}) => {
+export const useTerms = ({ page, perPage, sourceId, learnt, scope }: GetTermsParams, options: { enabled?: boolean } = {}) => {
   return useQuery({
-    queryKey: ['terms', page, perPage, sourceId, learnt],
-    queryFn: ({ signal }) => getTerms({ page, perPage, sourceId, learnt }, signal),
+    queryKey: ['terms', page, perPage, sourceId, learnt, scope],
+    queryFn: ({ signal }) => getTerms({ page, perPage, sourceId, learnt, scope }, signal),
     enabled: options.enabled,
   })
 }

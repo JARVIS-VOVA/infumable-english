@@ -12,6 +12,7 @@ RSpec.describe UserTermPushJob, type: :job do
   before do
     allow(WebPushConfig).to receive(:vapid).and_return({ public_key: 'public', private_key: 'private' })
     allow(WebPush).to receive(:payload_send)
+    allow(TermPushCadence).to receive(:daily_focus_sent_today?).and_return(true)
   end
 
   it 'sends the same selected word to active devices and logs a failure without retrying', :aggregate_failures do
@@ -182,6 +183,29 @@ RSpec.describe UserTermPushJob, type: :job do
     expect { described_class.perform_now(user.id, past_slot) }.not_to change(PushNotificationDelivery, :count)
     term.update!(learnt_at: Time.current)
     expect { perform_delivery }.not_to change(PushNotificationDelivery, :count)
+  end
+
+  describe 'daily focus' do
+    before { allow(TermPushCadence).to receive(:daily_focus_sent_today?).and_call_original }
+
+    it 'sends daily_focus as the first notification of the day and term_review after the interval', :aggregate_failures do
+      travel_to(Time.utc(2026, 7, 22, 12)) do
+        perform_delivery
+        first = device.push_notification_deliveries.sole
+        expect(first).to have_attributes(
+          status: 'sent',
+          notification_type: 'daily_focus',
+          title: 'Your next 10 words',
+          body: 'Tap to preview the next 10 words in your queue.',
+          url: '/terms?scope=upcoming'
+        )
+
+        travel 1.hour
+        perform_delivery
+        second = device.push_notification_deliveries.order(:id).last
+        expect(second).to have_attributes(status: 'sent', notification_type: 'term_review', notifiable: term)
+      end
+    end
   end
 
   def perform_delivery(user_id = user.id)

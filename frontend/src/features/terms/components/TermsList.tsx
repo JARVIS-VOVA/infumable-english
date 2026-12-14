@@ -24,6 +24,8 @@ export const TermsList: React.FC = () => {
   const termId = Number(searchParams.get('term_id') || 0)
   const markLearntTermId = Number(searchParams.get('mark_learnt_term_id') || 0)
   const singleTermId = termId || markLearntTermId || null
+  const scope = searchParams.get('scope') === 'upcoming' ? 'upcoming' : undefined
+  const isUpcomingScope = !singleTermId && scope === 'upcoming'
   const pushReview = searchParams.get('push_review') ?? ''
   const pushAnswer = searchParams.get('push_answer')
   const hasPushReview = Number.isSafeInteger(termId) && termId > 0 && PRESENTATION_ID_FORMAT.test(pushReview)
@@ -31,7 +33,7 @@ export const TermsList: React.FC = () => {
   const reviewRoute = hasPushReview ? `${location.key}:${termId}:${pushReview}` : undefined
   const [reviewAnswer, setReviewAnswer] = useState({ location: reviewLocation, unconfirmed: hasPushReview && pushAnswer === 'unconfirmed' })
   const answerUnconfirmed = reviewAnswer.unconfirmed
-  const termsQuery = useTerms({ page, perPage: PAGE_SIZE }, { enabled: !singleTermId })
+  const termsQuery = useTerms({ page, perPage: PAGE_SIZE, scope }, { enabled: !singleTermId })
   const singleTermQuery = useTerm(singleTermId, reviewRoute)
   const deleteMutation = useDeleteTerm()
   const [editingTerm, setEditingTerm] = useState<Term | null>(null)
@@ -104,9 +106,9 @@ export const TermsList: React.FC = () => {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="space-y-4">
             <h3 className="text-xl font-bold text-slate-900 dark:text-white">
-              {singleTermId ? 'Word details' : 'All words'}
+              {singleTermId ? 'Word details' : isUpcomingScope ? 'Your next 10 words' : 'All words'}
             </h3>
-            {singleTermId && (
+            {(singleTermId || isUpcomingScope) && (
               <Button variant="secondary" size="sm" onClick={() => {
                 setEditingTerm(null)
                 setSearchParams({}, { replace: true })
@@ -117,7 +119,7 @@ export const TermsList: React.FC = () => {
           </div>
           <div className="flex flex-col items-start sm:items-end shrink-0">
             <span className="text-xs text-slate-600 dark:text-slate-400 mb-1">
-              {singleTermId ? 'Selected word' : 'Words in your dictionary'}
+              {singleTermId ? 'Selected word' : isUpcomingScope ? 'Words in queue' : 'Words in your dictionary'}
             </span>
             <span className="text-xl font-semibold tabular-nums text-slate-900 dark:text-white">
               {totalTermsCount}
@@ -126,7 +128,11 @@ export const TermsList: React.FC = () => {
         </div>
 
         {displayedTerms.length === 0 ? (
-          <RequestState title="Your dictionary is ready for its first words" message="Create a source or open an existing one to add words and their definitions." action="Go to my sources" onAction={() => navigate('/sources/my')} />
+          isUpcomingScope ? (
+            <RequestState title="No words to learn right now" message="Add words from your sources to fill your learning queue." action="Go to my sources" onAction={() => navigate('/sources/my')} />
+          ) : (
+            <RequestState title="Your dictionary is ready for its first words" message="Create a source or open an existing one to add words and their definitions." action="Go to my sources" onAction={() => navigate('/sources/my')} />
+          )
         ) : (
           <div className="space-y-6">
             <div className="grid gap-5 lg:grid-cols-2">

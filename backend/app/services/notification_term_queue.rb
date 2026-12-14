@@ -7,11 +7,14 @@ class NotificationTermQueue
     @user = user
   end
 
+  def working_set
+    @user.terms.with_learnt_status(false)
+         .in_priority_added_order
+         .limit(WORKING_SET_SIZE)
+  end
+
   def next_card
-    candidates = @user.terms.with_learnt_status(false)
-                      .in_priority_added_order
-                      .limit(WORKING_SET_SIZE)
-                      .to_a
+    candidates = working_set.to_a
     return if candidates.empty?
 
     sent_at_by_term = PushNotificationDelivery

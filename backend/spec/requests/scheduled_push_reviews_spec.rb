@@ -8,6 +8,8 @@ RSpec.describe 'Scheduled push reviews', type: :request do
   let(:source) { owner.sources.create!(title: 'Vocabulary') }
   let(:subscription) { create(:push_subscription, user: owner) }
 
+  before { allow(TermPushCadence).to receive(:daily_focus_sent_today?).and_return(true) }
+
   around do |example|
     original_adapter = ActiveJob::Base.queue_adapter
     ActiveJob::Base.queue_adapter = :test
