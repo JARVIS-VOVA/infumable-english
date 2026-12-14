@@ -95,6 +95,27 @@ it('opens an existing definition in the editor', async () => {
   expect(screen.getByLabelText<HTMLInputElement>('Definition').value).toBe(term.meaning)
 })
 
+it('loads twenty words on each dictionary page', async () => {
+  const words = Array.from({ length: 20 }, (_, index) => ({
+    id: index + 1,
+    phrase: `word ${index + 1}`,
+    meaning: `definition ${index + 1}`,
+    learnt: false,
+    successCount: 0,
+    learningThreshold: 3,
+  }))
+  vi.mocked(api.get).mockResolvedValue({ data: {
+    data: words,
+    meta: { currentPage: 1, totalPages: 2, totalCount: 21, perPage: 20 },
+  } })
+  renderTerms('/terms')
+
+  expect(await screen.findByRole('heading', { name: 'word 20' })).toBeTruthy()
+  expect(api.get).toHaveBeenCalledWith('/api/v1/terms', expect.objectContaining({
+    params: { page: 1, perPage: 20, sourceId: undefined, learnt: undefined },
+  }))
+})
+
 it('opens the selected push card and reveals its definition before an explicit answer', async () => {
   const selectedTerm = { ...term, successCount: 1 }
   vi.mocked(api.get).mockResolvedValue({ data: selectedTerm })

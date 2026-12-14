@@ -12,7 +12,7 @@ import { RequestState } from 'src/features/shared/components/RequestState'
 import { getApiErrorStatus, isApiAccessError } from 'src/lib/apiError'
 import type { Term } from '../types'
 
-const PAGE_SIZE = 10
+const PAGE_SIZE = 20
 const PRESENTATION_ID_FORMAT = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const UNCONFIRMED_ANSWER_TITLE = 'Could not confirm your answer.'
 

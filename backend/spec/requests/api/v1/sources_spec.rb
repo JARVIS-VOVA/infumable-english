@@ -177,7 +177,7 @@ RSpec.describe 'api/v1/sources', type: :request do
         run_test! do
           expect(json_response).to eq(
             data: [],
-            meta: { current_page: 1, next_page: nil, prev_page: nil, total_pages: 1, total_count: 0, per_page: 10 }
+            meta: { current_page: 1, next_page: nil, prev_page: nil, total_pages: 1, total_count: 0, per_page: 20 }
           )
         end
       end

@@ -60,7 +60,7 @@ beforeEach(() => {
         return { data: [{ id: 1, provider: 'groq', name: 'Key 1', defaultModel: 'openai/gpt-oss-20b', connected: true }, { id: 2, provider: 'openrouter', name: 'Key 2', defaultModel: 'openai/gpt-oss-20b', connected: true }] }
       case `/api/v1${sourcePath}`: return { data: source }
       case `/api/v1${sourcePath}/terms`:
-        return { data: { data: terms, meta: { currentPage: 1, totalPages: 1, totalCount: 2, perPage: 10 } } }
+        return { data: { data: terms, meta: { currentPage: 1, totalPages: 1, totalCount: 2, perPage: 20 } } }
       default: throw new Error(`Unexpected request to ${url}`)
     }
   })

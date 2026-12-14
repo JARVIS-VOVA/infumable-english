@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Api::V1::SourcesController < ApplicationController
-  TERMS_PAGE_SIZE = 10
+  TERMS_PAGE_SIZE = 20
 
   before_action :read_source, only: %i[show terms]
 

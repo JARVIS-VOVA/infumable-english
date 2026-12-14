@@ -16,7 +16,7 @@ RSpec.describe 'Source terms pagination', type: :request do
   it 'limits each page and preserves source order across a priority and phrase tie', :aggregate_failures do
     first = create_term(phrase: 'zebra', priority: 8)
     second = create_term(phrase: 'ant', priority: 7)
-    same_phrase = Array.new(9) { create_term(phrase: 'bank', priority: 7) }
+    same_phrase = Array.new(19) { create_term(phrase: 'bank', priority: 7) }
     last = create_term(phrase: 'apple', priority: 6)
     create_term(phrase: 'known', priority: 9, learnt_at: 1.day.ago)
     other_source = owner.sources.create!(title: 'Another dictionary')
@@ -25,16 +25,16 @@ RSpec.describe 'Source terms pagination', type: :request do
     get "#{source_path}/terms", params: { page: 1, per_page: 100, limit: 100, learnt: false }
 
     expect(response).to have_http_status(:ok)
-    expect(json_response[:data].pluck(:id)).to eq([first.id, second.id, *same_phrase.first(8).map(&:id)])
+    expect(json_response[:data].pluck(:id)).to eq([first.id, second.id, *same_phrase.first(18).map(&:id)])
     expect(json_response[:meta]).to eq(
-      current_page: 1, next_page: 2, prev_page: nil, total_pages: 2, total_count: 12, per_page: 10
+      current_page: 1, next_page: 2, prev_page: nil, total_pages: 2, total_count: 22, per_page: 20
     )
 
     get "#{source_path}/terms", params: { page: 2, per_page: 1, limit: 1, learnt: false }
 
     expect(json_response[:data].pluck(:id)).to eq([same_phrase.last.id, last.id])
     expect(json_response[:meta]).to eq(
-      current_page: 2, next_page: nil, prev_page: 1, total_pages: 2, total_count: 12, per_page: 10
+      current_page: 2, next_page: nil, prev_page: 1, total_pages: 2, total_count: 22, per_page: 20
     )
   end
 
@@ -241,7 +241,7 @@ RSpec.describe 'Source terms pagination', type: :request do
     get "#{source_path}/terms", params: { page: ['invalid'], per_page: -1, limit: -1 }
 
     expect(response).to have_http_status(:ok)
-    expect(json_response[:meta]).to include(current_page: 1, per_page: 10)
+    expect(json_response[:meta]).to include(current_page: 1, per_page: 20)
   end
 
   def create_term(**attributes)
