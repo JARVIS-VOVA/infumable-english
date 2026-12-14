@@ -27,6 +27,12 @@ const terms: SourceTerm[] = [
 const sourcePath = `/sources/${source.id}`
 const estimatePath = `/api/v1${sourcePath}/translation_cost_estimate`
 const unavailable = 'Translation cost estimate unavailable.'
+type EstimateParams = {
+  expectedUserId: number
+  model: string
+  providerKeyId: number
+  termIds: number[]
+}
 
 const quote = (
   cards: TranslationSelectionCard[], textOnlyUsd: number, route: string | null = null, validForMs = 300_000,
@@ -74,7 +80,7 @@ it('updates with the selected cards and provider while Translate remains availab
   vi.mocked(api.get).mockImplementation(async (url, config) => {
     if (url !== estimatePath) return otherReads(url, config)
 
-    const { providerKeyId, termIds } = config?.params ?? {}
+    const { providerKeyId, termIds } = config?.params as EstimateParams
     const cards = terms.filter(({ id }) => termIds.includes(id))
     if (providerKeyId === 2) {
       await openRouter
@@ -144,7 +150,8 @@ it('retries the current estimate when its shared rate refresh is busy and sends 
     .mockImplementationOnce(async () => { await retry; return quote([terms[0]], 0.000052, 'groq') })
   vi.mocked(api.get).mockImplementation((url, config) => {
     if (url !== estimatePath) return otherReads(url, config)
-    return config?.params?.providerKeyId === 2 ? estimates(config.params) : Promise.resolve(quote([terms[0]], 0.000021))
+    const params = config?.params as EstimateParams | undefined
+    return params?.providerKeyId === 2 ? estimates(params) : Promise.resolve(quote([terms[0]], 0.000021))
   })
 
   renderSource()
