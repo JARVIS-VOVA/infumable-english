@@ -9,7 +9,7 @@ class NotificationTermQueue
 
   def next_card
     candidates = @user.terms.with_learnt_status(false)
-                      .order(priority: :desc, id: :asc)
+                      .in_priority_added_order
                       .limit(WORKING_SET_SIZE)
                       .to_a
     return if candidates.empty?

@@ -13,10 +13,13 @@ RSpec.describe 'Source terms pagination', type: :request do
     post '/api/v1/sessions', params: { session: { email: owner.email, password: owner.password } }, as: :json
   end
 
-  it 'limits each page and preserves source order across a priority and phrase tie', :aggregate_failures do
+  it 'limits each page and orders by priority followed by creation time', :aggregate_failures do
     first = create_term(phrase: 'zebra', priority: 8)
-    second = create_term(phrase: 'ant', priority: 7)
-    same_phrase = Array.new(19) { create_term(phrase: 'bank', priority: 7) }
+    created_at = Time.utc(2026, 12, 1)
+    second = create_term(phrase: 'ant', priority: 7, created_at:)
+    same_phrase = Array.new(19) do |index|
+      create_term(phrase: 'bank', priority: 7, created_at: created_at + (index / 2).seconds)
+    end
     last = create_term(phrase: 'apple', priority: 6)
     create_term(phrase: 'known', priority: 9, learnt_at: 1.day.ago)
     other_source = owner.sources.create!(title: 'Another dictionary')
@@ -25,14 +28,15 @@ RSpec.describe 'Source terms pagination', type: :request do
     get "#{source_path}/terms", params: { page: 1, per_page: 100, limit: 100, learnt: false }
 
     expect(response).to have_http_status(:ok)
-    expect(json_response[:data].pluck(:id)).to eq([first.id, second.id, *same_phrase.first(18).map(&:id)])
+    ordered_same_phrase = same_phrase.sort_by { |term| [term.created_at, term.id] }.reverse
+    expect(json_response[:data].pluck(:id)).to eq([first.id, *ordered_same_phrase.map(&:id)])
     expect(json_response[:meta]).to eq(
       current_page: 1, next_page: 2, prev_page: nil, total_pages: 2, total_count: 22, per_page: 20
     )
 
     get "#{source_path}/terms", params: { page: 2, per_page: 1, limit: 1, learnt: false }
 
-    expect(json_response[:data].pluck(:id)).to eq([same_phrase.last.id, last.id])
+    expect(json_response[:data].pluck(:id)).to eq([second.id, last.id])
     expect(json_response[:meta]).to eq(
       current_page: 2, next_page: nil, prev_page: 1, total_pages: 2, total_count: 22, per_page: 20
     )
@@ -162,7 +166,7 @@ RSpec.describe 'Source terms pagination', type: :request do
     get "#{source_path}/terms", params: { page: 2, learnt: false }
 
     expect(json_response[:meta]).to include(current_page: 1, total_pages: 1, total_count: 10)
-    expect(json_response[:data].pluck(:id)).to eq(remaining.map(&:id))
+    expect(json_response[:data].pluck(:id)).to eq(remaining.map(&:id).reverse)
 
     get "#{source_path}/terms", params: { page: 99_999, learnt: true }
 

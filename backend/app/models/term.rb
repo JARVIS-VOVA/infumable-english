@@ -14,9 +14,9 @@ class Term < ApplicationRecord
   before_update :reset_phrase_priority, if: :will_save_change_to_phrase?
 
   scope :by_frequency, -> { order(priority: :desc) }
-  scope :in_source_order, -> { by_frequency.order(phrase: :asc, id: :asc) }
-  scope :in_review_order, -> { by_frequency.order(created_at: :desc, id: :desc) }
-  scope :in_observed_frequency_order, -> { by_frequency.order(:phrase, :id) }
+  scope :in_priority_added_order, -> { by_frequency.order(created_at: :desc, id: :desc) }
+  scope :in_source_order, -> { in_priority_added_order }
+  scope :in_review_order, -> { in_priority_added_order }
   scope :matching_phrase_keys, ->(keys) { where(phrase: (keys.is_a?(Array) ? keys : [keys]).map { |key| canonical_phrase(key) }) }
   scope :with_learnt_status, ->(learnt) { learnt ? where.not(learnt_at: nil) : where(learnt_at: nil) }
 

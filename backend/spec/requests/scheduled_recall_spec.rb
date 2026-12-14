@@ -15,8 +15,8 @@ RSpec.describe 'Scheduled recall', type: :request do
 
   it 'presents and scores each meaning of the same prompt independently', :aggregate_failures do
     freeze_time do
-      financial = source.terms.create!(phrase: 'bank', meaning: 'банк')
-      riverside = source.terms.create!(phrase: 'bank', meaning: 'берег')
+      financial = source.terms.create!(phrase: 'bank', meaning: 'банк', priority: 2)
+      riverside = source.terms.create!(phrase: 'bank', meaning: 'берег', priority: 1)
 
       first = present_card
       expect(first[:card]).to include(id: financial.id, phrase: 'Bank', meaning: 'банк',

@@ -51,7 +51,7 @@ RSpec.describe 'Source learning workflow', type: :request do
     expect(remember(full)).to include(newly_learnt: true, card: a_hash_including(success_count: 2))
 
     replacement = present_card(answered_snapshot: full.fetch(:snapshot))
-    expect(replacement.fetch(:card)).to include(phrase: other_words[8].capitalize, success_count: 0)
+    expect(replacement.fetch(:card)).to include(phrase: other_words[11].capitalize, success_count: 0)
     subscription = enable_reminders
     review = remind(bank)
     expect(answer_reminder(review, subscription)).to include(
@@ -152,7 +152,7 @@ RSpec.describe 'Source learning workflow', type: :request do
   end
 
   def fill_working_set(previous, bank)
-    expected = ['Bank', *other_words.first(8).map(&:capitalize)]
+    expected = ['Bank', *other_words.last(8).reverse.map(&:capitalize)]
     shown = expected.map do
       travel 1.second
       presentation = present_card(answered_snapshot: previous.fetch(:snapshot))

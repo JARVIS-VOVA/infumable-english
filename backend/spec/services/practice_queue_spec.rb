@@ -27,6 +27,13 @@ RSpec.describe PracticeQueue do
     expect(described_class.new(source.user.terms).next_card).to eq(old)
   end
 
+  it 'orders unseen words by priority and then by newest creation time' do
+    source.terms.create!(phrase: 'Oldest', priority: 5, created_at: 2.days.ago)
+    newest = source.terms.create!(phrase: 'Newest', priority: 5, created_at: 1.day.ago)
+
+    expect(described_class.new(source.terms).next_card).to eq(newest)
+  end
+
   it 'rotates only the ten most recently answered words when more than ten have started', :aggregate_failures do
     earlier = source.terms.create!(phrase: 'Earlier', last_reviewed_at: 1.hour.ago)
     other_source = source.user.sources.create!(title: 'Other')

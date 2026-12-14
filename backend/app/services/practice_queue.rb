@@ -15,7 +15,7 @@ class PracticeQueue
   def working_set
     active = @started.order(last_reviewed_at: :desc, id: :asc).limit(WORKING_SET_SIZE).to_a
     slots = WORKING_SET_SIZE - active.length
-    new_cards = @cards.where(last_reviewed_at: nil).in_observed_frequency_order.limit(slots).to_a
+    new_cards = @cards.where(last_reviewed_at: nil).in_priority_added_order.limit(slots).to_a
     new_cards + active
   end
 
@@ -30,7 +30,7 @@ class PracticeQueue
   def new_card
     return unless working_set_available?
 
-    @cards.where(last_reviewed_at: nil).in_observed_frequency_order.first
+    @cards.where(last_reviewed_at: nil).in_priority_added_order.first
   end
 
   def working_set_available?

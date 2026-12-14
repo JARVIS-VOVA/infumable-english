@@ -134,6 +134,16 @@ RSpec.describe UserTermPushJob, type: :job do
     end
   end
 
+  it 'uses the newest added word when notification candidates have equal priority' do
+    term.update!(learnt_at: Time.current)
+    source.terms.create!(phrase: 'Oldest', priority: 7, created_at: 2.days.ago)
+    newest = source.terms.create!(phrase: 'Newest', priority: 7, created_at: 1.day.ago)
+
+    perform_delivery
+
+    expect(device.push_notification_deliveries.sole.notifiable).to eq(newest)
+  end
+
   it 'replaces a learned word in the notification working set with the next priority word' do
     term.update!(learnt_at: Time.current)
     terms = 11.times.map { |index| source.terms.create!(phrase: "Word #{index}", priority: 11 - index) }

@@ -58,8 +58,8 @@ RSpec.describe 'Published dictionaries', type: :request do
     author_session.get "#{source_path}/terms"
     expect(author_session.response.headers['Cache-Control']).to include('no-store')
     expect(json_response(author_session.response)[:data]).to match([
-      a_hash_including(id: learnt.id, learnt: true, learnt_at: learnt_at.as_json, observed_frequency: 9),
-      a_hash_including(id: unlearnt.id, learnt: false, learnt_at: nil, observed_frequency: 9)
+      a_hash_including(id: unlearnt.id, learnt: false, learnt_at: nil, observed_frequency: 9),
+      a_hash_including(id: learnt.id, learnt: true, learnt_at: learnt_at.as_json, observed_frequency: 9)
     ])
 
     reader_session = signed_in_session(reader)
@@ -88,8 +88,8 @@ RSpec.describe 'Published dictionaries', type: :request do
     expect(reader_session.response.headers['Cache-Control']).to include('no-store')
     expect(json_response(reader_session.response)).to include(
       data: [
-        { id: learnt.id, phrase: 'Bank', meaning: 'банк', priority: 9, source_id: source.id, observed_frequency: 9 },
-        { id: unlearnt.id, phrase: 'Bank', meaning: 'берег', priority: 9, source_id: source.id, observed_frequency: 9 }
+        { id: unlearnt.id, phrase: 'Bank', meaning: 'берег', priority: 9, source_id: source.id, observed_frequency: 9 },
+        { id: learnt.id, phrase: 'Bank', meaning: 'банк', priority: 9, source_id: source.id, observed_frequency: 9 }
       ],
       meta: { current_page: 1, next_page: nil, prev_page: nil, total_pages: 1, total_count: 2, per_page: 20 }
     )
@@ -162,7 +162,7 @@ RSpec.describe 'Published dictionaries', type: :request do
     end
     reader_session = signed_in_session(reader)
 
-    cards.each_slice(20).with_index(1) do |page_cards, page|
+    cards.sort_by { |card| [card.priority, card.created_at, card.id] }.reverse.each_slice(20).with_index(1) do |page_cards, page|
       params = { page:, per_page: 100, limit: 100 }
       reader_session.get "#{source_path}/terms", params: params
 
