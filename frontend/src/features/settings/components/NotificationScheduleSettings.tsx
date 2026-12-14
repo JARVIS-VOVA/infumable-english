@@ -13,13 +13,16 @@ type ScheduleDraft = Partial<Pick<AuthUser,
 export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
   const updateCurrentUserMutation = useUpdateCurrentUser()
   const [draft, setDraft] = React.useState<ScheduleDraft>({})
+  const [intervalInput, setIntervalInput] = React.useState<string>()
   const {
     notificationsEnabled, notificationIntervalMinutes, timeZone,
     notificationAllowedStartHour, notificationAllowedEndHour,
     notificationTranslationEnabled,
   } = { ...user, ...draft }
+  const intervalValue = intervalInput ?? String(notificationIntervalMinutes)
+  const parsedInterval = Number(intervalValue)
   const canSave = !updateCurrentUserMutation.isPending && Object.keys(draft).length > 0 &&
-    Number.isInteger(notificationIntervalMinutes) && notificationIntervalMinutes >= 15
+    Number.isInteger(parsedInterval) && parsedInterval >= 15
 
   const handleNotificationSettingsSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -30,6 +33,7 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
       {
         onSuccess: (updatedUser) => {
           setDraft({})
+          setIntervalInput(undefined)
           if (draft.timeZone?.trim() && draft.timeZone.trim() !== 'UTC' && updatedUser.timeZone === 'UTC') {
             toast.error('Timezone was not recognized; UTC is being used. You can choose another timezone in settings.')
             return
@@ -81,8 +85,14 @@ export const NotificationScheduleSettings = ({ user }: { user: AuthUser }) => {
             <input
               id="notification-interval-minutes"
               type="number" min={15} step={1} required
-              value={notificationIntervalMinutes}
-              onChange={(event) => setDraft((draft) => ({ ...draft, notificationIntervalMinutes: Number(event.target.value) }))}
+              value={intervalValue}
+              onChange={(event) => {
+                const value = event.target.value
+                setIntervalInput(value)
+                if (value !== '') {
+                  setDraft((draft) => ({ ...draft, notificationIntervalMinutes: Number(value) }))
+                }
+              }}
               className="w-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all text-slate-900 dark:text-white"
             />
           </div>

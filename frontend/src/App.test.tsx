@@ -58,7 +58,10 @@ it('opens an editable copy from Public Sources and leaves the original readable'
       case originalPath: return { data: original }
       case `${originalPath}/terms`: return { data: page(originalCards) }
       case copyPath: return { data: { ...copy, learntCount: 1, unlearntCount: 1 } }
-      case `${copyPath}/terms`: return { data: page([config?.params?.learnt ? learnt : unlearned]) }
+      case `${copyPath}/terms`: {
+        const params = config?.params as { learnt?: boolean } | undefined
+        return { data: page([params?.learnt ? learnt : unlearned]) }
+      }
       default: throw new Error(`Unexpected request to ${url}`)
     }
   })

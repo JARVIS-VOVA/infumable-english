@@ -33,6 +33,9 @@ const duplicatesPath = `/api/v1${sourcePath}/duplicates`
 const textImportsPath = '/api/v1/text_imports'
 const uploadTextLabel = 'Upload TXT, SRT, VTT, or EPUB files'
 const otherSourcePath = '/sources/20'
+const sourceRequestParams = (params: unknown) => (
+  (params ?? {}) as { page?: number; learnt?: boolean }
+)
 const otherSource: Source = {
   id: 20, title: 'Another source', userId: author.id,
 }
@@ -231,10 +234,10 @@ beforeEach(() => {
         } }
       }
       case sourceTermsPath: {
-        const { page, learnt } = config?.params ?? {}
+        const { page, learnt } = sourceRequestParams(config?.params)
         const filtered = isOwner ? terms.filter((term) => !!term.learnt === learnt) : terms
         const totalPages = Math.max(1, Math.ceil(filtered.length / 20))
-        const currentPage = Math.min(page, totalPages)
+        const currentPage = Math.min(Number(page), totalPages)
         return {
           data: {
             data: filtered.slice((currentPage - 1) * 20, currentPage * 20).map((term) => isOwner
@@ -247,7 +250,7 @@ beforeEach(() => {
       case duplicatesPath: {
         if (!isOwner) throw new Error('Unexpected duplicates request from a reader')
         const totalPages = Math.max(1, Math.ceil(duplicateGroups.length / 10))
-        const currentPage = Math.min(Number(config?.params?.page), totalPages)
+        const currentPage = Math.min(Number(sourceRequestParams(config?.params).page), totalPages)
         return { data: {
           data: duplicateGroups.slice((currentPage - 1) * 10, currentPage * 10),
           meta: { currentPage, totalPages, totalCount: duplicateGroups.length, perPage: 10 },
@@ -754,7 +757,7 @@ describe('published dictionary', () => {
     vi.mocked(api.get).mockImplementation(async (url, config) => {
       if (url !== publicSourcesPath) return respond(url, config)
 
-      const page = config?.params?.page
+      const page = sourceRequestParams(config?.params).page
       if (page === 2 && ++secondPageReads === 2) {
         await refresh.promise
         throw new Error('Connection lost')
@@ -1647,8 +1650,8 @@ describe('published dictionary', () => {
     let phase = 'initial'
     let staleSignal: { aborted: boolean } | undefined
     vi.mocked(api.get).mockImplementation(async (url, config) => {
-      if (phase === 'stale' && url === sourceTermsPath && config?.params?.learnt === true) {
-        staleSignal = config.signal
+      if (phase === 'stale' && url === sourceTermsPath && sourceRequestParams(config?.params).learnt === true) {
+        staleSignal = config?.signal
         const stale = await respond(url, config)
         await late.promise
         return stale
@@ -1657,10 +1660,10 @@ describe('published dictionary', () => {
         if (url === `/api/v1${sourcePath}`) {
           refreshed.details = true
           await details.promise
-        } else if (url === sourceTermsPath && config?.params?.learnt === true) {
+        } else if (url === sourceTermsPath && sourceRequestParams(config?.params).learnt === true) {
           refreshed.learnt = true
           await learnt.promise
-        } else if (url === sourceTermsPath && config?.params?.learnt === false) {
+        } else if (url === sourceTermsPath && sourceRequestParams(config?.params).learnt === false) {
           refreshed.unlearned = true
           await unlearned.promise
         }
@@ -1974,7 +1977,7 @@ describe('published dictionary', () => {
     let releasePageTwo!: () => void
     const pendingPageTwo = new Promise<void>((resolve) => { releasePageTwo = resolve })
     vi.mocked(api.get).mockImplementation(async (url, config) => {
-      if (deferPageTwo && url === sourceTermsPath && config?.params?.page === 2) {
+      if (deferPageTwo && url === sourceTermsPath && sourceRequestParams(config?.params).page === 2) {
         await pendingPageTwo
       }
       return respond(url, config)
@@ -2053,7 +2056,7 @@ describe('published dictionary', () => {
     const respond = vi.mocked(api.get).getMockImplementation()!
     let pendingPageSignal: { aborted: boolean } | undefined
     vi.mocked(api.get).mockImplementation((url, config) => {
-      if (url === sourceTermsPath && config?.params?.page === 2 && !pendingPageSignal) {
+      if (url === sourceTermsPath && sourceRequestParams(config?.params).page === 2 && !pendingPageSignal) {
         pendingPageSignal = config?.signal
         return new Promise(() => {})
       }
