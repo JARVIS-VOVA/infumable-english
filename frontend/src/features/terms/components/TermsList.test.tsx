@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import api from 'src/lib/axios'
 import { TermsList } from './TermsList'
@@ -36,6 +36,11 @@ beforeEach(() => {
   })
 })
 
+const LocationDisplay = () => {
+  const location = useLocation()
+  return <output data-testid="location">{location.pathname + location.search}</output>
+}
+
 function renderTerms(path: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -45,6 +50,7 @@ function renderTerms(path: string) {
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={[path]}>
           <TermsList />
+          <LocationDisplay />
         </MemoryRouter>
       </QueryClientProvider>
     </StrictMode>,
@@ -58,7 +64,44 @@ it('opens a specific term as an ordinary dictionary card', async () => {
   expect(screen.getByText('привіт')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Remember once' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Already know' })).toBeTruthy()
+  expect(screen.queryByText('Selected word')).toBeNull()
   expect(api.get).toHaveBeenCalledWith('/api/v1/terms/7', expect.anything())
+})
+
+it('keeps the score unshrunk and opens a dictionary card from its card link or Open button', async () => {
+  const otherReads = vi.mocked(api.get).getMockImplementation()!
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url === '/api/v1/terms') {
+      return { data: { data: [term], meta: { currentPage: 1, totalPages: 1, totalCount: 1 } } }
+    }
+    return otherReads(url, config)
+  })
+  renderTerms('/terms')
+  const user = userEvent.setup()
+
+  expect(await screen.findByRole('heading', { name: 'hello' })).toBeTruthy()
+  const score = screen.getByText('Score 0 / 3')
+  expect(score.className).toContain('shrink-0')
+  expect(score.className).toContain('whitespace-nowrap')
+  const openLink = screen.getByRole('link', { name: 'Open hello' })
+  expect(openLink.getAttribute('href')).toBe('/terms?term_id=7')
+  expect(screen.getByRole('button', { name: 'Open hello' }).getAttribute('title')).toBe('Open hello')
+  expect(screen.getByRole('button', { name: 'Pronounce hello' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Remember once' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Already know' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Translate hello' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Edit term' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Delete term' })).toBeTruthy()
+
+  await user.click(openLink)
+  expect(await screen.findByTestId('location')).toHaveProperty('textContent', '/terms?term_id=7')
+  await screen.findByRole('heading', { name: 'Word details' })
+  expect(screen.queryByRole('button', { name: 'Open hello' })).toBeNull()
+
+  await user.click(screen.getByRole('button', { name: 'Back to all words' }))
+  await screen.findByRole('heading', { name: 'All words' })
+  await user.click(screen.getByRole('button', { name: 'Open hello' }))
+  expect(await screen.findByTestId('location')).toHaveProperty('textContent', '/terms?term_id=7')
 })
 
 it('loads twenty words on each dictionary page', async () => {

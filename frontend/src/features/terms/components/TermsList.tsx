@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { useSearchParams, useNavigate } from 'react-router-dom'
+import { Link, useSearchParams, useNavigate } from 'react-router-dom'
 import { useTerm, useTerms } from '../api/getTerms'
 import { useDeleteTerm } from '../api/deleteTerm'
 import { useTermRecall, type TermRecallAnswer } from '../api/updateTerm'
@@ -7,7 +7,7 @@ import { TermForm } from './TermForm'
 import { TermProgress } from './TermProgress'
 import { Card, Button } from 'src/features/shared/components/ui'
 import { TermRecallButtons } from 'src/features/shared/components/TermRecallButtons'
-import { DeleteButton, EditButton } from 'src/features/shared/components/ActionIconButtons'
+import { DeleteButton, EditButton, OpenButton } from 'src/features/shared/components/ActionIconButtons'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
 import toast from 'react-hot-toast'
 import { RequestState } from 'src/features/shared/components/RequestState'
@@ -43,7 +43,7 @@ export const TermsList: React.FC = () => {
   const displayedTerms = editingTerm && !terms.some((term) => term.id === editingTerm.id) ? [editingTerm, ...terms] : terms
   const totalPages = termsResponse?.meta?.totalPages || 1
   const currentPage = termsResponse?.meta?.currentPage || page
-  const totalTermsCount = singleTermId ? terms.length : (termsResponse?.meta?.totalCount || 0)
+  const totalTermsCount = termsResponse?.meta?.totalCount || 0
 
   if (accessLost && editingTerm) setEditingTerm(null)
 
@@ -85,6 +85,8 @@ export const TermsList: React.FC = () => {
       onLearnAgain={() => handleRecall(term, 'learn_again', 'Returned to learning')}
       onEdit={() => setEditingTerm(term)}
       onDelete={() => handleDelete(term.id)}
+      onOpen={() => navigate(`/terms?term_id=${term.id}`)}
+      showOpen={!singleTermId}
     />
   )
 
@@ -146,14 +148,16 @@ export const TermsList: React.FC = () => {
               </div>
             )}
           </div>
-          <div className="flex flex-col items-start sm:items-end shrink-0">
-            <span className="text-xs text-slate-600 dark:text-slate-400 mb-1">
-              {singleTermId ? 'Selected word' : isUpcomingScope ? 'Words in queue' : 'Words in your dictionary'}
-            </span>
-            <span className="text-xl font-semibold tabular-nums text-slate-900 dark:text-white">
-              {totalTermsCount}
-            </span>
-          </div>
+          {!singleTermId && (
+            <div className="flex flex-col items-start sm:items-end shrink-0">
+              <span className="text-xs text-slate-600 dark:text-slate-400 mb-1">
+                {isUpcomingScope ? 'Words in queue' : 'Words in your dictionary'}
+              </span>
+              <span className="text-xl font-semibold tabular-nums text-slate-900 dark:text-white">
+                {totalTermsCount}
+              </span>
+            </div>
+          )}
         </div>
 
         {displayedTerms.length === 0 ? (
@@ -167,42 +171,54 @@ export const TermsList: React.FC = () => {
         ) : (
           <div className="space-y-6">
             <div className="grid gap-5 lg:grid-cols-2">
-              {displayedTerms.map((term) => (
-                <Card
-                  key={term.id}
-                  className={`group transition-colors hover:border-primary-400 ${
-                    highlightedTermId === term.id ? 'ring-2 ring-primary-500 border-primary-500/40' : ''
-                  }`}
-                  padding="none"
-                >
-                  {editingTerm?.id === term.id ? (
-                    <div className="p-5 sm:p-8 md:p-10">
-                      <TermForm
-                        initialValues={editingTerm}
-                        onSuccess={() => {
-                          setEditingTerm(null)
-                          toast.success('System recalibrated')
-                        }}
-                        onCancel={() => setEditingTerm(null)}
-                      />
-                    </div>
-                  ) : (
-                    <div className="p-4 flex flex-col h-full">
-                      <div className="mb-3">
-                        <div className="min-w-0 flex-1 basis-48">
-                          <h4 className="text-xl font-bold leading-tight text-white group-hover:text-primary-400 transition-colors [overflow-wrap:anywhere]">
-                            {term.phrase || 'Definition only'}
-                          </h4>
-                        </div>
+              {displayedTerms.map((term) => {
+                const isEditing = editingTerm?.id === term.id
+                return (
+                  <Card
+                    key={term.id}
+                    className={`group relative transition-colors hover:border-primary-400 ${
+                      highlightedTermId === term.id ? 'ring-2 ring-primary-500 border-primary-500/40' : ''
+                    } ${isEditing || singleTermId ? '' : 'cursor-pointer'}`}
+                    padding="none"
+                  >
+                    {isEditing ? (
+                      <div className="p-5 sm:p-8 md:p-10">
+                        <TermForm
+                          initialValues={editingTerm}
+                          onSuccess={() => {
+                            setEditingTerm(null)
+                            toast.success('System recalibrated')
+                          }}
+                          onCancel={() => setEditingTerm(null)}
+                        />
                       </div>
+                    ) : (
+                      <>
+                        {!singleTermId && (
+                          <Link
+                            to={`/terms?term_id=${term.id}`}
+                            aria-label={`Open ${term.phrase || 'term'}`}
+                            className="absolute inset-0 z-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950"
+                          />
+                        )}
+                        <div className="pointer-events-none relative z-10 p-4 flex flex-col h-full">
+                          <div className="mb-3">
+                            <div className="min-w-0 flex-1 basis-48">
+                              <h4 className="text-xl font-bold leading-tight text-white group-hover:text-primary-400 transition-colors [overflow-wrap:anywhere]">
+                                {term.phrase || 'Definition only'}
+                              </h4>
+                            </div>
+                          </div>
 
-                      <div className="mt-auto space-y-3">
-                        <TermDetails term={term} actions={renderTermActions(term)} />
-                      </div>
-                    </div>
-                  )}
-                </Card>
-              ))}
+                          <div className="mt-auto space-y-3">
+                            <TermDetails term={term} actions={renderTermActions(term)} />
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </Card>
+                )
+              })}
             </div>
             {!singleTermId && <PaginationControls currentPage={currentPage} totalPages={totalPages} onPageChange={setPage} />}
           </div>
@@ -213,7 +229,7 @@ export const TermsList: React.FC = () => {
 }
 
 const TermActions = ({
-  term, disabled, onRemember, onAlreadyKnow, onLearnAgain, onEdit, onDelete,
+  term, disabled, onRemember, onAlreadyKnow, onLearnAgain, onEdit, onDelete, onOpen, showOpen,
 }: {
   term: Term
   disabled: boolean
@@ -222,19 +238,26 @@ const TermActions = ({
   onLearnAgain: () => void
   onEdit: () => void
   onDelete: () => void
+  onOpen: () => void
+  showOpen: boolean
 }) => (
-  <div className="flex shrink-0 gap-1">
-    <SpeakButton text={term.phrase} />
-    {term.phrase && <TranslateTermButton term={term} />}
-    <TermRecallButtons
-      learnt={!!term.learnt}
-      disabled={disabled}
-      onRemember={onRemember}
-      onAlreadyKnow={onAlreadyKnow}
-      onLearnAgain={onLearnAgain}
-    />
-    <EditButton label="Edit term" onClick={onEdit} />
-    <DeleteButton label="Delete term" onClick={onDelete} />
+  <div className="pointer-events-auto ml-auto flex flex-col items-end gap-1">
+    <div className="flex flex-wrap justify-end gap-1">
+      <SpeakButton text={term.phrase} />
+      <TermRecallButtons
+        learnt={!!term.learnt}
+        disabled={disabled}
+        onRemember={onRemember}
+        onAlreadyKnow={onAlreadyKnow}
+        onLearnAgain={onLearnAgain}
+      />
+    </div>
+    <div className="flex flex-wrap justify-end gap-1">
+      {term.phrase && <TranslateTermButton term={term} />}
+      <EditButton label="Edit term" onClick={onEdit} />
+      <DeleteButton label="Delete term" onClick={onDelete} />
+      {showOpen && <OpenButton label={`Open ${term.phrase || 'term'}`} onClick={onOpen} />}
+    </div>
   </div>
 )
 
@@ -251,7 +274,7 @@ const TermDetails = ({ term, actions }: { term: Term; actions: React.ReactNode }
         </p>
       </div>
     )}
-    <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-2 text-sm text-slate-500 dark:border-white/10 dark:text-slate-400">
+    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 border-t border-slate-200 pt-2 text-sm text-slate-500 dark:border-white/10 dark:text-slate-400">
       <TermProgress term={term} />
       {actions}
     </div>

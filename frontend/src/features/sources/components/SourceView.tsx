@@ -608,38 +608,40 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                   )}
                 </div>
                 {isOwner && !cardUnavailable && (displayedTerms.length > 0 || translation.selected.length > 0) && (
-                  <div className="mb-4 space-y-2 border-b border-slate-200 pb-4 text-sm dark:border-white/10">
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                      <label className="flex items-center gap-2">
-                        <input
-                          ref={selectAllRef}
-                          type="checkbox"
-                          className="size-4"
-                          aria-label="Select all words"
-                          checked={allDisplayedSelected}
-                          disabled={!selectableDisplayedTerms.length || (!allDisplayedSelected && translation.selected.length >= MAX_TRANSLATION_CARDS)}
-                          onChange={() => translation.toggleMany(selectableDisplayedTerms, !allDisplayedSelected)}
-                        />
-                        <span className="tabular-nums text-slate-600 dark:text-slate-300">
-                          {translation.selected.length} / {MAX_TRANSLATION_CARDS} selected
-                        </span>
-                      </label>
-                      {translation.selected.length > 0 && (
-                        <>
-                          <IconButton
-                            size="sm"
-                            variant="glass"
-                            title={!translation.online ? 'Reconnect to translate.' : !translation.key ? 'Connect or verify a translation key in Settings.' : !translationLanguage ? 'Choose a translation language in Settings.' : 'Translate'}
-                            aria-label={!translation.online ? 'Translate (reconnect to translate)' : !translation.key ? 'Translate (connect or verify a translation key in Settings)' : !translationLanguage ? 'Translate (choose a translation language in Settings)' : 'Translate'}
-                            disabled={!translation.online || !translation.key || !translationLanguage}
-                            onClick={() => { void translation.submit() }}
-                          >
-                            <Languages className="h-5 w-5" aria-hidden />
-                          </IconButton>
-                          <Button size="sm" variant="outline" onClick={translation.clear}>Clear selection</Button>
-                        </>
-                      )}
-                    </div>
+                  <div className={`space-y-2 text-sm ${showFocusedTerm ? '' : 'mb-4 border-b border-slate-200 pb-4 dark:border-white/10'}`}>
+                    {!showFocusedTerm && (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <label className="flex items-center gap-2">
+                          <input
+                            ref={selectAllRef}
+                            type="checkbox"
+                            className="size-4"
+                            aria-label="Select all words"
+                            checked={allDisplayedSelected}
+                            disabled={!selectableDisplayedTerms.length || (!allDisplayedSelected && translation.selected.length >= MAX_TRANSLATION_CARDS)}
+                            onChange={() => translation.toggleMany(selectableDisplayedTerms, !allDisplayedSelected)}
+                          />
+                          <span className="tabular-nums text-slate-600 dark:text-slate-300">
+                            {translation.selected.length} / {MAX_TRANSLATION_CARDS} selected
+                          </span>
+                        </label>
+                        {translation.selected.length > 0 && (
+                          <>
+                            <IconButton
+                              size="sm"
+                              variant="glass"
+                              title={!translation.online ? 'Reconnect to translate.' : !translation.key ? 'Connect or verify a translation key in Settings.' : !translationLanguage ? 'Choose a translation language in Settings.' : 'Translate'}
+                              aria-label={!translation.online ? 'Translate (reconnect to translate)' : !translation.key ? 'Translate (connect or verify a translation key in Settings)' : !translationLanguage ? 'Translate (choose a translation language in Settings)' : 'Translate'}
+                              disabled={!translation.online || !translation.key || !translationLanguage}
+                              onClick={() => { void translation.submit() }}
+                            >
+                              <Languages className="h-5 w-5" aria-hidden />
+                            </IconButton>
+                            <Button size="sm" variant="outline" onClick={translation.clear}>Clear selection</Button>
+                          </>
+                        )}
+                      </div>
+                    )}
                     <div className="space-y-1 text-slate-600 dark:text-slate-300">
                       {!translation.online && <p role="status">Reconnect to translate.</p>}
                       {translation.online && !translationLanguage && <p>Choose a translation language in <Link className="underline" to={ROUTES.settings}>Settings</Link>.</p>}
@@ -699,7 +701,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                           <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
                             <div className="min-w-0 flex-1">
                               <div className="flex items-start gap-2">
-                                {isOwner && term.phrase && (
+                                {isOwner && !showFocusedTerm && term.phrase && (
                                   <label className="-my-1 -ml-1 grid size-8 shrink-0 cursor-pointer place-items-center pointer-coarse:-my-2 pointer-coarse:-ml-2 pointer-coarse:size-11">
                                     <input
                                       type="checkbox"

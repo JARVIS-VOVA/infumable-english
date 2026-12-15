@@ -332,18 +332,20 @@ describe('opening a practice card in its source dictionary', () => {
     ])
 
     await user.click(await screen.findByRole('link', { name: 'Open in dictionary' }))
-    const selectCard = await screen.findByRole<HTMLInputElement>('checkbox', { name: `Select for translation: ${card.phrase}` })
+    const translateCard = await screen.findByRole<HTMLButtonElement>('button', { name: `Translate ${card.phrase}` })
     expect(api.get).toHaveBeenCalledWith(cardPath, { signal: expect.any(AbortSignal) })
     expect(screen.queryByText('definition 1')).toBeNull()
-    expect(selectCard.checked).toBe(false)
+    expect(screen.queryByRole('checkbox', { name: 'Select all words' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: `Select for translation: ${card.phrase}` })).toBeNull()
+    expect(screen.queryByText(/selected/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Translate' })).toBeNull()
     expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([
       practicePath, recallPath(card.id), practicePath, recallPath(card.id), practicePath,
     ])
 
-    await user.click(selectCard)
     expect(vi.mocked(api.post).mock.calls.some(([url]) => url === sourceTranslatePath)).toBe(false)
-    await user.click(screen.getByRole('button', { name: 'Translate' }))
+    await waitFor(() => expect(translateCard.disabled).toBe(false))
+    await user.click(translateCard)
 
     expect(await screen.findByText('банки')).toBeTruthy()
     await waitFor(() => expect(cardReads).toBeGreaterThan(1))
@@ -385,8 +387,9 @@ describe('opening a practice card in its source dictionary', () => {
     const actions = userEvent.setup()
     renderSources(`${sourcePath}?term_id=${translated.id}`)
 
-    await actions.click(await screen.findByRole('checkbox', { name: `Select for translation: ${translated.phrase}` }))
-    await actions.click(screen.getByRole('button', { name: 'Translate' }))
+    const translateCard = await screen.findByRole<HTMLButtonElement>('button', { name: `Translate ${translated.phrase}` })
+    await waitFor(() => expect(translateCard.disabled).toBe(false))
+    await actions.click(translateCard)
     await actions.click(screen.getByRole('button', { name: 'Practice' }))
     await screen.findByRole('heading', { name: currentCard.phrase })
     expect(screen.getByText('Score 2 / 3')).toBeTruthy()
@@ -442,8 +445,9 @@ describe('opening a practice card in its source dictionary', () => {
     renderSources(`${sourcePath}/practice`)
 
     await actions.click(await screen.findByRole('link', { name: 'Open in dictionary' }))
-    await actions.click(await screen.findByRole('checkbox', { name: `Select for translation: ${blank.phrase}` }))
-    await actions.click(screen.getByRole('button', { name: 'Translate' }))
+    const translateCard = await screen.findByRole<HTMLButtonElement>('button', { name: `Translate ${blank.phrase}` })
+    await waitFor(() => expect(translateCard.disabled).toBe(false))
+    await actions.click(translateCard)
     expect(await screen.findByText('1 translated.')).toBeTruthy()
     expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([practicePath, sourceTranslatePath])
 
