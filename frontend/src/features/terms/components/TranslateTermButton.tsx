@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
-import { Languages } from 'lucide-react'
+import { Languages, Loader2 } from 'lucide-react'
 import { useUser } from 'src/features/auth/api/getUser'
 import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
 import { translateSourceSelection } from 'src/features/sources/api/translateSourceSelection'
 import { publishTranslationUpdate } from 'src/features/sources/components/translationUpdates'
 import { termQueryKey } from 'src/features/terms/api/getTerms'
-import { Button } from 'src/features/shared/components/ui'
+import { IconButton } from 'src/features/shared/components/ui'
 import { PROVIDER_NAMES, useAiProviderKeys } from 'src/features/translation/api/aiProviderKeys'
 import { getApiErrorMessage } from 'src/lib/apiError'
 import { useOnline } from 'src/lib/connection'
@@ -72,17 +72,16 @@ export const TranslateTermButton = ({ term }: { term: Term }) => {
   if (!term.phrase) return null
 
   return (
-    <Button
-      size="sm"
-      variant="outline"
-      className="px-3"
+    <IconButton
+      variant="glass"
       title={title}
       aria-label={`Translate ${term.phrase}`}
-      disabled={!ready}
-      isLoading={pending}
+      disabled={!ready || pending}
       onClick={() => { void translate() }}
     >
-      <Languages size={18} aria-hidden />
-    </Button>
+      {pending
+        ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
+        : <Languages className="h-5 w-5" aria-hidden />}
+    </IconButton>
   )
 }

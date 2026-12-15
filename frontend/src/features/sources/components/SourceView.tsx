@@ -6,7 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { useDropzone } from 'react-dropzone'
 import { BaseLayout } from 'src/features/shared/components/BaseLayout'
-import { Button, Card, Input } from 'src/features/shared/components/ui'
+import { Button, Card, IconButton, Input } from 'src/features/shared/components/ui'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
 import ROUTES from 'src/constants/routes'
 import api from 'src/lib/axios'
@@ -31,10 +31,8 @@ import { TermRecallButtons } from 'src/features/shared/components/TermRecallButt
 import { DeleteButton, EditButton } from 'src/features/shared/components/ActionIconButtons'
 import { useDictionaryLearning } from './useDictionaryLearning'
 import { useSourceTranslation } from './useSourceTranslation'
-import { PROVIDER_NAMES, providerKeyLabel, TRANSLATION_MODELS } from 'src/features/translation/api/aiProviderKeys'
-import { Languages, Network, RotateCcw, Zap } from 'lucide-react'
+import { Languages, RotateCcw } from 'lucide-react'
 import { MAX_TRANSLATION_CARDS } from '../api/translateSourceSelection'
-import { formatTranslationCost, useTranslationCostEstimate } from '../api/translationCostEstimate'
 import { SourceProgressSummary } from './SourceProgressSummary'
 
 type TermsTab = 'unlearned' | 'learnt' | 'duplicates'
@@ -101,15 +99,6 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
   const focusedTerm = focusedRead.isFetchedAfterMount && !cardUnavailable ? focusedRead.data?.card : undefined
   const isRefreshingTerms = showFocusedTerm ? focusedRead.isFetching && !!focusedTerm : isFetchingTerms && !!termsResponse
   const translation = useSourceTranslation(sourceId, viewerId, isOwner && canReadSource && (!showFocusedTerm || !!focusedTerm))
-  const translationCost = useTranslationCostEstimate({
-    sourceId,
-    viewerId,
-    providerKeyId: translation.key?.id,
-    model: translation.model,
-    targetLanguage: translationLanguage,
-    cards: translation.selected,
-    enabled: isOwner && canReadSource && !showDuplicates && !cardUnavailable && translation.online,
-  })
   const translationResults = translation.feedback && 'results' in translation.feedback ? translation.feedback.results : []
   const translatedCount = translationResults.filter(({ outcome }) => outcome === 'applied').length
   const skippedCount = translationResults.filter(({ outcome }) => outcome === 'skipped').length
@@ -119,6 +108,16 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
   const displayedTerms = activeEditor && !listedTerms.some((term) => term.id === activeEditor.id)
     ? [activeEditor, ...listedTerms]
     : listedTerms
+  const selectableDisplayedTerms = displayedTerms.flatMap((term) => term.phrase ? [{ id: term.id, phrase: term.phrase }] : [])
+  const selectedDisplayedCount = selectableDisplayedTerms.filter((card) =>
+    translation.selected.some(({ id, phrase }) => id === card.id && phrase === card.phrase)).length
+  const allDisplayedSelected = selectableDisplayedTerms.length > 0 && selectedDisplayedCount === selectableDisplayedTerms.length
+  const someDisplayedSelected = selectedDisplayedCount > 0 && !allDisplayedSelected
+  const selectAllRef = React.useRef<HTMLInputElement>(null)
+
+  React.useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = someDisplayedSelected
+  }, [someDisplayedSelected])
 
   if (termsAccessDenied && !termsAccessBlocked) setTermsAccessBlocked(true)
   if (termsReadSucceeded && termsAccessBlocked) setTermsAccessBlocked(false)
@@ -611,73 +610,36 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                 {isOwner && !cardUnavailable && (displayedTerms.length > 0 || translation.selected.length > 0) && (
                   <div className="mb-4 space-y-2 border-b border-slate-200 pb-4 text-sm dark:border-white/10">
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                      <span className="tabular-nums text-slate-600 dark:text-slate-300">
-                        {translation.selected.length} / {MAX_TRANSLATION_CARDS} selected
-                      </span>
-                      {translation.keys.length > 0 && (
-                        <>
-                          <label className="flex items-center gap-2">
-                            {translation.key?.provider === 'groq' ? <Zap size={16} aria-hidden /> : translation.key && <Network size={16} aria-hidden />}
-                            Translation key
-                            <select
-                              className="min-h-11 rounded-lg border border-slate-300 bg-transparent px-2 text-base dark:border-white/20"
-                              value={translation.key?.id ?? ''}
-                              onChange={(event) => translation.chooseKey(event.target.value ? Number(event.target.value) : undefined)}
-                            >
-                              {translation.keys.map((key) => (
-                                <option key={key.id} value={key.id}>
-                                  {key.provider === 'groq' ? '⚡' : '↗'} {providerKeyLabel(key)} · {PROVIDER_NAMES[key.provider]}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          {translation.key && (
-                            <label className="flex items-center gap-2">
-                              Model
-                              <select
-                                className="min-h-11 rounded-lg border border-slate-300 bg-transparent px-2 text-base dark:border-white/20"
-                                value={translation.model}
-                                onChange={(event) => translation.setModel(event.target.value)}
-                              >
-                                {TRANSLATION_MODELS[translation.key.provider].map((model) => <option key={model} value={model}>{model}</option>)}
-                              </select>
-                            </label>
-                          )}
-                        </>
-                      )}
+                      <label className="flex items-center gap-2">
+                        <input
+                          ref={selectAllRef}
+                          type="checkbox"
+                          className="size-4"
+                          aria-label="Select all words"
+                          checked={allDisplayedSelected}
+                          disabled={!selectableDisplayedTerms.length || (!allDisplayedSelected && translation.selected.length >= MAX_TRANSLATION_CARDS)}
+                          onChange={() => translation.toggleMany(selectableDisplayedTerms, !allDisplayedSelected)}
+                        />
+                        <span className="tabular-nums text-slate-600 dark:text-slate-300">
+                          {translation.selected.length} / {MAX_TRANSLATION_CARDS} selected
+                        </span>
+                      </label>
                       {translation.selected.length > 0 && (
                         <>
-                          {translationCost.route && (
-                            <span className="text-slate-600 dark:text-slate-300">Route {translationCost.route}</span>
-                          )}
-                          <Button
+                          <IconButton
                             size="sm"
-                            className="px-3"
+                            variant="glass"
                             title={!translation.online ? 'Reconnect to translate.' : !translation.key ? 'Connect or verify a translation key in Settings.' : !translationLanguage ? 'Choose a translation language in Settings.' : 'Translate'}
                             aria-label={!translation.online ? 'Translate (reconnect to translate)' : !translation.key ? 'Translate (connect or verify a translation key in Settings)' : !translationLanguage ? 'Translate (choose a translation language in Settings)' : 'Translate'}
                             disabled={!translation.online || !translation.key || !translationLanguage}
                             onClick={() => { void translation.submit() }}
                           >
-                            <Languages size={18} aria-hidden />
-                          </Button>
+                            <Languages className="h-5 w-5" aria-hidden />
+                          </IconButton>
                           <Button size="sm" variant="outline" onClick={translation.clear}>Clear selection</Button>
                         </>
                       )}
                     </div>
-                    {!!translation.selected.length && (
-                      <div className="space-y-1 text-slate-600 dark:text-slate-300">
-                        <p role="status">
-                          {translationCost.estimate ? (
-                            <>
-                              <strong>Estimated cost {formatTranslationCost(translationCost.estimate)}</strong>
-                              <span className="block text-xs">
-                                Based on published rates, from estimated translation text to the output limit including reasoning.
-                              </span>
-                            </>
-                          ) : translationCost.pending ? 'Estimating translation cost…' : 'Translation cost estimate unavailable.'}
-                        </p>
-                      </div>
-                    )}
                     <div className="space-y-1 text-slate-600 dark:text-slate-300">
                       {!translation.online && <p role="status">Reconnect to translate.</p>}
                       {translation.online && !translationLanguage && <p>Choose a translation language in <Link className="underline" to={ROUTES.settings}>Settings</Link>.</p>}
@@ -763,13 +725,14 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                               <div className="flex flex-wrap gap-2 shrink-0">
                                 <SpeakButton text={term.phrase} />
                                 {term.phrase && (
-                                  <Button size="sm" variant="outline" className="px-3"
+                                  <IconButton
+                                    variant="glass"
                                     aria-label={`Translate ${term.phrase}`}
                                     title={!translation.online ? 'Reconnect to translate.' : !translation.key ? 'Connect or verify a translation key in Settings.' : !translationLanguage ? 'Choose a translation language in Settings.' : 'Translate'}
                                     disabled={!translation.online || !translation.key || !translationLanguage}
                                     onClick={() => { void translation.submit([{ id: term.id, phrase: term.phrase }]) }}>
-                                    <Languages size={18} aria-hidden />
-                                  </Button>
+                                    <Languages className="h-5 w-5" aria-hidden />
+                                  </IconButton>
                                 )}
                                 <EditButton label="Edit" onClick={() => setEditingTerm(term)} />
                                 <DeleteButton

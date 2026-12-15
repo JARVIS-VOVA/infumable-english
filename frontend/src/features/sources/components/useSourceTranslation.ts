@@ -29,20 +29,14 @@ export const useSourceTranslation = (sourceId: number, viewerId: number, canTran
   const client = useQueryClient()
   const online = useOnline()
   const [selected, setSelected] = useState<TranslationSelectionCard[]>([])
-  const [selectedKeyId, setSelectedKeyId] = useState<number>()
-  const [modelOverride, setModelOverride] = useState<string>()
   const [pending, setPending] = useState(0)
   const [feedback, setFeedback] = useState<{ error: string } | { results: TranslationResult[] }>()
   const mounted = useRef(false)
   const latestRequest = useRef(0)
   const connections = useAiProviderKeys(viewerId, canTranslate)
-  const keys = connections.data?.filter(({ connected }) => connected) ?? []
-  const key = keys.find(({ id }) => id === selectedKeyId) ?? keys[0]
-  const model = key && (modelOverride ?? key.defaultModel)
-  const chooseKey = (id?: number) => {
-    setSelectedKeyId(id)
-    setModelOverride(undefined)
-  }
+  const keys = Array.isArray(connections.data) ? connections.data.filter(({ connected }) => connected) : []
+  const key = keys[0]
+  const model = key?.defaultModel
 
   useEffect(() => {
     mounted.current = true
@@ -58,6 +52,24 @@ export const useSourceTranslation = (sourceId: number, viewerId: number, canTran
       if (match?.phrase === card.phrase) return previous.filter(({ id }) => id !== card.id)
       if (match) return previous.map((selectedCard) => selectedCard.id === card.id ? card : selectedCard)
       return previous.length < MAX_TRANSLATION_CARDS ? [...previous, card] : previous
+    })
+  }
+
+  const toggleMany = (cards: TranslationSelectionCard[], checked: boolean) => {
+    setSelected((previous) => {
+      if (!checked) return previous.filter((card) => !cards.some(({ id }) => id === card.id))
+      const next = [...previous]
+      for (const card of cards) {
+        const index = next.findIndex(({ id }) => id === card.id)
+        if (index >= 0) {
+          if (next[index].phrase !== card.phrase) next[index] = card
+        } else if (next.length < MAX_TRANSLATION_CARDS) {
+          next.push(card)
+        } else {
+          break
+        }
+      }
+      return next
     })
   }
 
@@ -101,8 +113,7 @@ export const useSourceTranslation = (sourceId: number, viewerId: number, canTran
   }
 
   return {
-    online, pending, feedback, selected, key, keys, model, connections, submit, toggle,
-    chooseKey, setModel: setModelOverride,
+    online, pending, feedback, selected, key, keys, model, connections, submit, toggle, toggleMany,
     clear: () => setSelected([]),
   }
 }

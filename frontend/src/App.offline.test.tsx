@@ -154,7 +154,6 @@ it('reads the fresh server result on the new page without replaying an in-flight
       case sourcePath: return response(config, source())
       case sourceTermsPath: return response(config, sourceTerms(serverMeaning))
       case '/api/v1/ai_provider_keys': return response(config, [{ id: 1, provider: 'groq', name: 'Key 1', defaultModel: 'openai/gpt-oss-20b', connected: true }])
-      case `${sourcePath}/translation_cost_estimate`: return response(config, { estimate: null })
       case translatePath:
         await pending
         return response(config, { results: [] })
@@ -165,7 +164,6 @@ it('reads the fresh server result on the new page without replaying an in-flight
   const original = renderApp('/sources/17')
   const user = userEvent.setup()
   await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: shore' }))
-  await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
   await user.click(screen.getByRole('button', { name: 'Translate' }))
   await screen.findByText('Translating…')
   const writes = () => adapter.mock.calls.filter(([config]) => config.method !== 'get')
@@ -345,7 +343,6 @@ it.each([
       case sourcePath: return response(config, source())
       case sourceTermsPath: return response(config, sourceTerms(null))
       case '/api/v1/ai_provider_keys': return response(config, [{ id: 1, provider, name: 'Key 1', defaultModel: 'openai/gpt-oss-20b', connected: true }])
-      case `${sourcePath}/translation_cost_estimate`: return response(config, { estimate: null })
       case translatePath: {
         if (status === 200) return response(config, payload)
         if (status !== undefined) {
@@ -361,7 +358,6 @@ it.each([
   const user = userEvent.setup()
   const selection = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Select for translation: shore' })
   await user.click(selection)
-  await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
   await user.click(screen.getByRole('button', { name: 'Translate' }))
   expect((await screen.findByRole('alert')).textContent).toBe(
     expected ?? message ?? 'Could not confirm the translation with the app server. Use Translate to try again.',
@@ -393,7 +389,6 @@ it.each([
         if (posts) await refresh
         return response(config, page([first, second]))
       case '/api/v1/ai_provider_keys': return response(config, [{ id: 1, provider: 'groq', name: 'Key 1', defaultModel: 'openai/gpt-oss-20b', connected: true }])
-      case `${sourcePath}/translation_cost_estimate`: return response(config, { estimate: null })
       case translatePath:
         posts += 1
         if (posts === 3) return response(config, { results: [] })
@@ -413,7 +408,6 @@ it.each([
     const user = userEvent.setup()
     await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: shore' }))
     await user.click(screen.getByRole('checkbox', { name: 'Select for translation: river' }))
-    await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
     const translate = screen.getByRole('button', { name: 'Translate' })
     await user.click(translate)
 

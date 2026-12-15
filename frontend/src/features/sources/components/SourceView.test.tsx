@@ -337,20 +337,18 @@ describe('opening a practice card in its source dictionary', () => {
     expect(screen.queryByText('definition 1')).toBeNull()
     expect(selectCard.checked).toBe(false)
     expect(screen.queryByRole('button', { name: 'Translate' })).toBeNull()
-    expect((await screen.findByLabelText('Translation key') as HTMLSelectElement).value).toBe('1')
     expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([
       practicePath, recallPath(card.id), practicePath, recallPath(card.id), practicePath,
     ])
 
     await user.click(selectCard)
-    await user.selectOptions(await screen.findByLabelText('Translation key'), '2')
     expect(vi.mocked(api.post).mock.calls.some(([url]) => url === sourceTranslatePath)).toBe(false)
     await user.click(screen.getByRole('button', { name: 'Translate' }))
 
     expect(await screen.findByText('банки')).toBeTruthy()
     await waitFor(() => expect(cardReads).toBeGreaterThan(1))
     expect(api.post).toHaveBeenLastCalledWith(sourceTranslatePath, {
-      expectedUserId: author.id, providerKeyId: 2, model: 'openai/gpt-oss-20b', cards: [{ id: card.id, phrase: card.phrase }],
+      expectedUserId: author.id, providerKeyId: 1, model: 'openai/gpt-oss-20b', cards: [{ id: card.id, phrase: card.phrase }],
     })
     await act(async () => { dictionaryReload.release() })
   })
@@ -388,7 +386,6 @@ describe('opening a practice card in its source dictionary', () => {
     renderSources(`${sourcePath}?term_id=${translated.id}`)
 
     await actions.click(await screen.findByRole('checkbox', { name: `Select for translation: ${translated.phrase}` }))
-    await actions.selectOptions(await screen.findByLabelText('Translation key'), '1')
     await actions.click(screen.getByRole('button', { name: 'Translate' }))
     await actions.click(screen.getByRole('button', { name: 'Practice' }))
     await screen.findByRole('heading', { name: currentCard.phrase })
@@ -446,7 +443,6 @@ describe('opening a practice card in its source dictionary', () => {
 
     await actions.click(await screen.findByRole('link', { name: 'Open in dictionary' }))
     await actions.click(await screen.findByRole('checkbox', { name: `Select for translation: ${blank.phrase}` }))
-    await actions.selectOptions(await screen.findByLabelText('Translation key'), '1')
     await actions.click(screen.getByRole('button', { name: 'Translate' }))
     expect(await screen.findByText('1 translated.')).toBeTruthy()
     expect(vi.mocked(api.post).mock.calls.map(([url]) => url)).toEqual([practicePath, sourceTranslatePath])
@@ -528,6 +524,26 @@ describe('explicit source translation', () => {
     expect(api.post).not.toHaveBeenCalled()
   })
 
+  it('selects and clears all visible words with the header checkbox', async () => {
+    renderSources()
+    const user = userEvent.setup()
+    const selectAll = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Select all words' })
+    expect(selectAll.checked).toBe(false)
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select for translation: word 1' }))
+    expect(selectAll.indeterminate).toBe(true)
+    expect(screen.getByText('1 / 20 selected')).toBeTruthy()
+
+    await user.click(selectAll)
+    expect(selectAll.checked).toBe(true)
+    expect(screen.getByText('3 / 20 selected')).toBeTruthy()
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select for translation: word 3' }).checked).toBe(true)
+
+    await user.click(selectAll)
+    expect(selectAll.checked).toBe(false)
+    expect(screen.getByText('0 / 20 selected')).toBeTruthy()
+  })
+
   it('sends only the selected cards on Translate and shows the paid results before the dictionary reload completes', async () => {
     const refetch = deferredRead()
     const originalGet = vi.mocked(api.get).getMockImplementation()!
@@ -550,8 +566,8 @@ describe('explicit source translation', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: word 1' }))
     await user.click(screen.getByRole('checkbox', { name: 'Select for translation: word 2' }))
-    await user.selectOptions(await screen.findByLabelText('Translation key'), '2')
-    expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('openai/gpt-oss-20b')
+    expect(screen.queryByLabelText('Translation key')).toBeNull()
+    expect(screen.queryByLabelText('Model')).toBeNull()
     expect(api.post).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: 'Translate' }))
@@ -559,31 +575,28 @@ describe('explicit source translation', () => {
     expect(await screen.findByText('переклад')).toBeTruthy()
     expect(screen.getByText('1 translated, 1 without a usable result.')).toBeTruthy()
     expect(api.post).toHaveBeenCalledExactlyOnceWith(sourceTranslatePath, {
-      expectedUserId: author.id, providerKeyId: 2, model: 'openai/gpt-oss-20b',
+      expectedUserId: author.id, providerKeyId: 1, model: 'openai/gpt-oss-20b',
       cards: [{ id: 1, phrase: 'word 1' }, { id: 2, phrase: 'word 2' }],
     })
     await act(async () => { refetch.release() })
   })
 
-  it('requires choosing a named key and sends its overridden model from a single-word button', async () => {
+  it('uses the first connected key and its default model from settings from a single-word button', async () => {
     const originalGet = vi.mocked(api.get).getMockImplementation()!
-    const key = { provider: 'groq', name: 'Personal', defaultModel: 'openai/gpt-oss-20b', connected: true }
+    const key = { provider: 'groq', name: 'Personal', defaultModel: 'openai/gpt-oss-120b', connected: true }
     vi.mocked(api.get).mockImplementation((url, config) => url === '/api/v1/ai_provider_keys'
-      ? Promise.resolve({ data: [{ ...key, id: 1 }, { ...key, id: 2 }] })
+      ? Promise.resolve({ data: [{ ...key, id: 1 }, { ...key, id: 2, defaultModel: 'openai/gpt-oss-20b' }] })
       : originalGet(url, config))
     vi.mocked(api.post).mockResolvedValue({ data: { results: [] } })
     renderSources()
     const user = userEvent.setup()
     const translate = await screen.findByRole<HTMLButtonElement>('button', { name: 'Translate word 1' })
-    await screen.findByRole('option', { name: /Personal #1/ })
-    expect(translate.disabled).toBe(false)
-    await user.selectOptions(await screen.findByLabelText('Translation key'), screen.getByRole('option', { name: /Personal #2/ }))
-    const model = screen.getByLabelText<HTMLSelectElement>('Model')
-    expect(model.value).toBe('openai/gpt-oss-20b')
-    await user.selectOptions(model, 'openai/gpt-oss-120b')
+    await waitFor(() => expect(translate.disabled).toBe(false))
+    expect(screen.queryByLabelText('Translation key')).toBeNull()
+    expect(screen.queryByLabelText('Model')).toBeNull()
     await user.click(translate)
     expect(api.post).toHaveBeenCalledExactlyOnceWith(sourceTranslatePath, {
-      expectedUserId: author.id, providerKeyId: 2, model: 'openai/gpt-oss-120b',
+      expectedUserId: author.id, providerKeyId: 1, model: 'openai/gpt-oss-120b',
       cards: [{ id: 1, phrase: 'word 1' }],
     })
   })
@@ -600,7 +613,6 @@ describe('explicit source translation', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await screen.findByText('word 21')
     terms[0] = { ...terms[0], phrase: 'River'}
-    await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
     await user.click(screen.getByRole('button', { name: 'Translate' }))
 
     expect((await screen.findByRole('alert')).textContent).toBe(
@@ -642,7 +654,6 @@ describe('explicit source translation', () => {
     renderSources()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: word 1' }))
-    await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
     const translate = screen.getByRole('button', { name: 'Translate' })
     await user.click(translate)
     await user.click(translate)
@@ -670,7 +681,6 @@ describe('explicit source translation', () => {
     const user = userEvent.setup()
     const selected = await screen.findByRole('checkbox', { name: 'Select for translation: word 1' }) as HTMLInputElement
     await user.click(selected)
-    await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
     const translate = screen.getByRole('button', { name: 'Translate' }) as HTMLButtonElement
     await user.click(translate)
     expect(await screen.findByText('Groq rate limit reached.')).toBeTruthy()
@@ -699,7 +709,6 @@ describe('explicit source translation', () => {
     const client = renderSources()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('checkbox', { name: 'Select for translation: word 1' }))
-    await user.selectOptions(await screen.findByLabelText('Translation key'), '1')
     await user.click(screen.getByRole('button', { name: 'Translate' }))
     currentUser = reader
     await act(async () => { client.setQueryData(['user'], reader) })
