@@ -12,7 +12,7 @@ class PushNotificationSender
     @subscription = subscription
   end
 
-  def call(title:, body:, url:, tag: nil, notifiable: nil, actions: nil, notification_type: 'test', metadata: {})
+  def call(title:, body:, url:, tag: nil, notifiable: nil, notification_type: 'test', metadata: {})
     term = notifiable if notifiable.is_a?(Term)
     details = { title:, body:, url:, notifiable:, notification_type:, metadata: }
     error = nil
@@ -21,7 +21,7 @@ class PushNotificationSender
       return if term && term.source&.user_id != subscription.user_id
 
       begin
-        deliver(details, tag: tag, term: term, actions: actions)
+        deliver(details, tag: tag, term: term)
       rescue *DELIVERY_ERRORS => e
         record_failure(details, error: e)
         error = e
@@ -37,10 +37,10 @@ class PushNotificationSender
 
   attr_reader :subscription
 
-  def deliver(details, tag:, term:, actions:)
+  def deliver(details, tag:, term:)
     WebPushEndpoint.validate!(subscription.endpoint)
     response = WebPush.payload_send(
-      message: payload(**details.slice(:title, :body, :url), tag: tag, term: term, actions: actions),
+      message: payload(**details.slice(:title, :body, :url), tag: tag, term: term),
       endpoint: subscription.endpoint,
       p256dh: subscription.p256dh,
       auth: subscription.auth,
@@ -55,14 +55,13 @@ class PushNotificationSender
     record_delivery(details, status: 'sent', response_code: response_code)
   end
 
-  def payload(title:, body:, url:, tag:, term:, actions:)
+  def payload(title:, body:, url:, tag:, term:)
     {
       title: title,
       body: body,
       url: url,
       term_id: term&.id,
       tag: tag,
-      actions: actions,
       icon: '/logo192.png',
       badge: '/logo192.png'
     }.compact.to_json

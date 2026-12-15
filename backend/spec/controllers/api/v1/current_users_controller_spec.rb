@@ -28,7 +28,7 @@ RSpec.describe Api::V1::CurrentUsersController, type: :controller do
     it 'returns the default notification interval and enabled state' do
       expect(json_response).to include(
         notification_interval_minutes: 60, notifications_enabled: true,
-        notification_translation_enabled: false, translation_language: nil
+        notification_translation_enabled: true, translation_language: nil
       )
     end
   end

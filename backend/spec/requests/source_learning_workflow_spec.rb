@@ -55,9 +55,9 @@ RSpec.describe 'Source learning workflow', type: :request do
     replacement = present_card(answered_snapshot: full.fetch(:snapshot))
     expect(replacement.fetch(:card)).to include(phrase: other_words[11].capitalize, success_count: 0)
     subscription = enable_reminders
-    review = remind(bank)
-    expect(answer_reminder(review, subscription)).to include(
-      newly_learnt: true, card: a_hash_including(id: bank.fetch(:id), success_count: 2)
+    notification = remind(bank)
+    expect(recall_from_notification(notification)).to include(
+      id: bank.fetch(:id), learnt: true, success_count: 2
     )
     expect(legacy.reload.attributes).to eq(legacy_state)
     expect(http).to have_received(:request).with(instance_of(Net::HTTP::Post)).twice
@@ -182,14 +182,15 @@ RSpec.describe 'Source learning workflow', type: :request do
       2.times { perform_enqueued_jobs { MinuteTermPushJob.perform_now } }
     end.not_to change { source.terms.sum(:success_count) }
     payload = messages.sole
-    expect(payload).to include(term_id: card.fetch(:id), body: card.fetch(:phrase))
-    expect(payload.fetch(:actions).pluck(:action)).to eq(%w[remember forgot])
-    Rack::Utils.parse_query(URI.parse(payload.fetch(:url)).query)
+    expect(payload).to include(term_id: card.fetch(:id), body: "#{card.fetch(:phrase)} - #{card.fetch(:meaning)}")
+    expect(payload).not_to have_key(:actions)
+    expect(Rack::Utils.parse_query(URI.parse(payload.fetch(:url)).query)).to include('term_id' => card.fetch(:id).to_s)
+    payload
   end
 
-  def answer_reminder(review, subscription)
-    post "/api/v1/push_reviews/#{review.fetch('push_review')}/answer",
-         params: { term_id: review.fetch('term_id'), answer: 'remember', subscription: }, as: :json
+  def recall_from_notification(notification)
+    post "/api/v1/terms/#{notification.fetch(:term_id)}/mark_learnt",
+         params: { answer: 'remember' }, as: :json
     expect(response).to have_http_status(:ok)
     json_response
   end

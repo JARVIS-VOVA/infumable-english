@@ -32,14 +32,11 @@ class UserTermPushJob < ApplicationJob
   end
 
   def deliver_term_review(user, term, slot_at)
-    source = term.source.lock!
-    term.lock!
-    snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'push')
     user.push_subscriptions.enabled.order(:id).ids.each do |subscription_id|
       subscription = user.push_subscriptions.enabled.lock.find_by(id: subscription_id)
       next unless subscription
 
-      payload = TermNotificationPayload.for(term, snapshot: snapshot, subscription: subscription)
+      payload = TermNotificationPayload.for(term).merge(notification_type: 'term_review')
       send_payload(subscription, payload, slot_at)
     end
   end

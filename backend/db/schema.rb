@@ -245,7 +245,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_14_094352) do
     t.integer "notification_allowed_end_hour", default: 21, null: false
     t.integer "notification_allowed_start_hour", default: 9, null: false
     t.integer "notification_interval_minutes", default: 60, null: false
-    t.boolean "notification_translation_enabled", default: false, null: false
+    t.boolean "notification_translation_enabled", default: true, null: false
     t.boolean "notifications_enabled", default: true, null: false
     t.string "time_zone", default: "UTC", null: false
     t.string "translation_language"

@@ -258,8 +258,6 @@ RSpec.describe 'User sessions', type: :request do
     expect(remote.reload.revoked_at).to be_nil
     expect(current_push.reload).not_to be_enabled
     expect(other_push.reload).to be_enabled
-    expect(current_delivery.reload.metadata).to include('revoked' => true)
-    expect(other_delivery.reload.metadata).not_to have_key('revoked')
     refresh_browser(another)
     expect(another.response).to have_http_status(:no_content)
   end
@@ -306,9 +304,7 @@ RSpec.describe 'User sessions', type: :request do
     expect(response.headers['Set-Cookie']).to be_nil
     expect(idle.reload.revoked_at).to be_nil
     expect(push.reload).not_to be_enabled
-    expect(delivery.reload.metadata).to include('revoked' => true)
     expect(another_endpoint.reload).to be_enabled
-    expect(other_delivery.reload.metadata).not_to have_key('revoked')
     other_browser.get '/api/v1/current_user'
     expect(other_browser.response).to have_http_status(:ok)
   end

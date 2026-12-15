@@ -6,7 +6,7 @@ import { useLogin } from '../api/login'
 import { composeValidators, required, email, minLengthPassword } from 'src/helpers/validations/fieldLevelValidation'
 import { Button, Card, Input } from 'src/features/shared/components/ui'
 import { getApiErrorMessage } from 'src/lib/apiError'
-import { getPushReviewReturnPath, getReturnPath } from 'src/lib/returnPath'
+import { getReturnPath } from 'src/lib/returnPath'
 
 type SignInFormValues = { email: string; password: string }
 
@@ -14,8 +14,6 @@ const SignInForm = () => {
   const navigate = useNavigate()
   const location = useLocation()
   const loginMutation = useLogin()
-  const pushReview = getPushReviewReturnPath(location.search)
-
   const onSubmit = async (values: SignInFormValues) => {
     try {
       await loginMutation.mutateAsync({ session: { ...values, email: values.email.trim() } })
@@ -30,7 +28,7 @@ const SignInForm = () => {
     <div className="max-w-md mx-auto">
       <Card padding="lg">
         <p className="mb-6 text-slate-600 dark:text-slate-300">
-          {pushReview ? 'Sign in to answer this review.' : 'Continue building your vocabulary.'}
+          Continue building your vocabulary.
         </p>
         <Form<SignInFormValues>
           onSubmit={onSubmit}
@@ -45,7 +43,7 @@ const SignInForm = () => {
               {submitError && !dirtySinceLastSubmit && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{submitError}</p>}
               <Button type="submit" disabled={hasValidationErrors} isLoading={submitting} fullWidth>{submitting ? 'Signing in…' : 'Sign in'}</Button>
               <p className="text-sm text-center text-slate-600 dark:text-slate-400">
-                New here? <Link to="/signup" state={pushReview ? { from: pushReview } : location.state} className="font-semibold text-primary-700 dark:text-primary-300 hover:underline">Create an account</Link>
+                New here? <Link to="/signup" state={location.state} className="font-semibold text-primary-700 dark:text-primary-300 hover:underline">Create an account</Link>
               </p>
             </form>
           )}

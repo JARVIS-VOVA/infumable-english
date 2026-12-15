@@ -24,9 +24,6 @@ Rails.application.routes.draw do
         end
       end
       resources :push_notification_deliveries, only: %w[index]
-      post 'push_reviews/answered', to: 'push_reviews#answered'
-      post 'push_reviews/dismissed', to: 'push_reviews#dismissed'
-      post 'push_reviews/:presentation_id/answer', to: 'push_reviews#create'
       delete :push_subscriptions, to: 'push_subscriptions#destroy'
       resources :terms, only: %w[index create show update destroy] do
         post :mark_learnt, on: :member

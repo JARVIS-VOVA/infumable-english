@@ -24,24 +24,20 @@ RSpec.describe PushNotificationSender do
     expect(WebPush).to have_received(:payload_send).with(hash_including(open_timeout: 5, read_timeout: 10, ttl: 3600))
   end
 
-  it 'sends review actions and a public locator in an actionable notification', :aggregate_failures do
-    snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'push')
-    sender.call(**TermNotificationPayload.for(term, snapshot: snapshot, subscription: subscription))
+  it 'sends a public locator for the ordinary term page', :aggregate_failures do
+    sender.call(**TermNotificationPayload.for(term))
 
     expect(WebPush).to have_received(:payload_send) do |**args|
       message = JSON.parse(args[:message])
-      presentation_id = RecallSnapshot.read(snapshot).presentation_id
-      expect(message).to include('term_id' => term.id, 'url' => "/terms?term_id=#{term.id}&push_review=#{presentation_id}")
-      expect(message['actions'].pluck('action')).to eq(%w[remember forgot])
-      expect(args[:message]).not_to include(snapshot, subscription.auth, subscription.endpoint)
+      expect(message).to include('term_id' => term.id, 'url' => "/terms?term_id=#{term.id}")
+      expect(message).not_to have_key('actions')
+      expect(args[:message]).not_to include(subscription.auth, subscription.endpoint)
     end
   end
 
   it 'sends and records a nonempty prompt for a legacy card with only a definition', :aggregate_failures do
     term.update!(phrase: nil)
-    snapshot = RecallSnapshot.issue(source: source, term: term, channel: 'push')
-
-    expect(sender.call(**TermNotificationPayload.for(term, snapshot: snapshot, subscription: subscription))).to be(true)
+    expect(sender.call(**TermNotificationPayload.for(term))).to be(true)
     expect(WebPush).to have_received(:payload_send) do |**args|
       expect(JSON.parse(args[:message])).to include('body' => term.meaning)
     end

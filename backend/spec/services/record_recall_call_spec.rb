@@ -8,10 +8,10 @@ RSpec.describe RecordRecall, '#call', type: :model do
     source = owner.sources.create!(title: 'Media')
     term = source.terms.create!(phrase: 'work', meaning: 'праця')
     web = RecallSnapshot.issue(source: source, term: term, channel: 'web')
-    push = RecallSnapshot.issue(source: source, term: term, channel: 'push')
     ready = Queue.new
     start = Queue.new
-    workers = [web, push].map do |snapshot|
+    snapshots = 2.times.map { RecallSnapshot.issue(source: source, term: term, channel: 'web') }
+    workers = snapshots.map do |snapshot|
       Thread.new do
         ready << true
         start.pop

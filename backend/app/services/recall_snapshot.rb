@@ -3,10 +3,10 @@
 class RecallSnapshot
   PURPOSE = :recall_action
   UUID_FORMAT = /\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/
-  CHANNELS = %w[web push dictionary source_reset].freeze
+  CHANNELS = %w[web dictionary source_reset].freeze
 
   def self.issue(source:, channel:, term: nil)
-    presentation_id = SecureRandom.uuid if %w[web push].include?(channel)
+    presentation_id = SecureRandom.uuid if channel == 'web'
     snapshot = [channel, source.user_id, source.id, term&.id, presentation_id]
     verifier.generate(snapshot, purpose: PURPOSE)
   end

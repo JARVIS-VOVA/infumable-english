@@ -24,12 +24,7 @@ class PushSubscription < ApplicationRecord
   end
 
   def disable_for_sign_out!
-    with_lock do
-      update_columns(enabled: false) if enabled?
-      push_notification_deliveries.where(notification_type: 'term_review', status: 'sent')
-                                  .where.not('metadata @> ?', { revoked: true }.to_json)
-                                  .update_all(%q(metadata = metadata || '{"revoked": true}'::jsonb))
-    end
+    with_lock { update_columns(enabled: false) if enabled? }
   end
 
   def matches_browser_keys?(keys)

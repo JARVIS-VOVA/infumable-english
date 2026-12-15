@@ -78,7 +78,7 @@ const renderApp = (path: string) => {
 
 it('keeps an offline launch idle and reloads its full address once when retry finds a connection', async () => {
   online = false
-  const deepLink = '/terms?term_id=7&push_review=review#definition'
+  const deepLink = '/terms?term_id=7#definition'
   window.history.replaceState(null, '', deepLink)
   const adapter = vi.fn<AxiosAdapter>(async (config) => response(config, account))
   api.defaults.adapter = adapter

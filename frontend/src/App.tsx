@@ -2,7 +2,6 @@ import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import React, { Suspense } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { SESSION_READ_TIMEOUT_MS, useUser } from 'src/features/auth/api/getUser'
-import { usePushReviewNotificationSync } from 'src/features/notifications/hooks/usePushReviewNotificationSync'
 import { useReconcilePushBrowserOwner } from 'src/features/notifications/hooks/useReconcilePushBrowserOwner'
 import { Loader } from 'src/features/shared/components/Loader'
 import { ScrollToTop } from 'src/features/shared/components/ScrollToTop'
@@ -51,7 +50,6 @@ const AppRoutes = () => {
   const location = useLocation()
   const isAuthenticated = !!user
   useReconcilePushBrowserOwner(user?.id)
-  usePushReviewNotificationSync(user?.id)
 
   if (isPending) {
     return <div className="min-h-screen grid place-items-center p-6"><RequestState title="Loading your account…" /></div>

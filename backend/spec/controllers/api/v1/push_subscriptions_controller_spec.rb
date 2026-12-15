@@ -120,6 +120,48 @@ RSpec.describe Api::V1::PushSubscriptionsController, type: :controller do
     end
   end
 
+  describe '#reconcile_browser_owner' do
+    let(:subscription_params) do
+      {
+        endpoint: 'https://fcm.googleapis.com/fcm/send/subscription',
+        keys: {
+          p256dh: attributes_for(:push_subscription)[:p256dh],
+          auth: attributes_for(:push_subscription)[:auth]
+        }
+      }
+    end
+
+    it 'rejects a mismatched expected user' do
+      post :reconcile_browser_owner, params: { expected_user_id: user.id + 1, subscription: subscription_params }
+
+      expect(response).to have_http_status(:conflict)
+    end
+
+    it 'returns unauthorized for an inactive session' do
+      session = user.user_sessions.sole
+      session.update!(expires_at: 1.day.ago)
+
+      post :reconcile_browser_owner, params: { expected_user_id: user.id, subscription: subscription_params }
+
+      expect(response).to have_http_status(:unauthorized)
+      expect(session).to be_present
+    end
+
+    it 'disables a browser subscription owned by another account' do
+      other = create(:user)
+      subscription = create(:push_subscription, user: other)
+      proof = {
+        endpoint: subscription.endpoint,
+        keys: { p256dh: subscription.p256dh, auth: subscription.auth }
+      }
+
+      post :reconcile_browser_owner, params: { expected_user_id: user.id, subscription: proof }
+
+      expect(response).to have_http_status(:no_content)
+      expect(subscription.reload).not_to be_enabled
+    end
+  end
+
   describe '#update' do
     it 'renames the device' do
       subscription = create(:push_subscription, user: user)

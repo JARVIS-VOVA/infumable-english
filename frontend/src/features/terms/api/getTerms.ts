@@ -1,5 +1,4 @@
-import { useEffect } from 'react'
-import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import api from 'src/lib/axios'
 import { readWithDeadline } from 'src/lib/readWithDeadline'
 import type { PaginatedResponse } from 'src/types/pagination'
@@ -44,34 +43,13 @@ export const useTerms = ({ page, perPage, sourceId, learnt, scope }: GetTermsPar
   })
 }
 
-export const termQueryKey = (id: number | null, pushReviewRoute?: string) =>
-  pushReviewRoute ? ['term', id, 'push-review', pushReviewRoute] as const : ['term', id] as const
+export const termQueryKey = (id: number | null) => ['term', id] as const
 
-export const useTerm = (id: number | null, pushReviewRoute?: string) => {
-  const queryClient = useQueryClient()
-
-  useEffect(() => {
-    if (!pushReviewRoute) return
-
-    const cancelOnDisconnect = (online: boolean) => {
-      if (online) return
-
-      // NOTE: Reconnection must start a new read instead of reusing the pre-disconnect request.
-      void queryClient.cancelQueries({ queryKey: termQueryKey(id, pushReviewRoute), exact: true, fetchStatus: 'fetching' })
-    }
-    cancelOnDisconnect(onlineManager.isOnline())
-    return onlineManager.subscribe(cancelOnDisconnect)
-  }, [id, pushReviewRoute, queryClient])
-
+export const useTerm = (id: number | null) => {
   return useQuery({
-    queryKey: termQueryKey(id, pushReviewRoute),
+    queryKey: termQueryKey(id),
     queryFn: ({ signal }) => getTerm(id as number, signal),
     enabled: Boolean(id),
-    refetchOnMount: pushReviewRoute ? 'always' : (query) => query.state.isInvalidated,
-    ...(pushReviewRoute && {
-      staleTime: 0,
-      refetchOnReconnect: 'always',
-      refetchOnWindowFocus: 'always',
-    }),
+    refetchOnMount: (query) => query.state.isInvalidated,
   })
 }

@@ -25,7 +25,6 @@ RSpec.describe UserTermPushJob, type: :job do
     failed = failing.push_notification_deliveries.sole
     expect(sent).to have_attributes(status: 'sent', notifiable: term, notification_type: 'term_review')
     expect(failed).to have_attributes(status: 'failed', notifiable: term, notification_type: 'term_review')
-    expect(sent.metadata.fetch('presentation_id')).to eq(failed.metadata.fetch('presentation_id'))
   end
 
   it 'only records a failed attempt until a future scheduled run', :aggregate_failures do

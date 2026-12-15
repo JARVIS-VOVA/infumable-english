@@ -5,7 +5,6 @@ class RecordRecall
 
   ANSWERS = {
     'web' => %w[remember forgot].freeze,
-    'push' => %w[remember forgot].freeze,
     'dictionary' => %w[remember learn_again already_know].freeze,
     'source_reset' => %w[reset].freeze
   }.freeze
