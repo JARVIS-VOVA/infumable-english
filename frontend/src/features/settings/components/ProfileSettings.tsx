@@ -3,6 +3,7 @@ import toast from 'react-hot-toast'
 import { getApiErrorMessage } from 'src/lib/apiError'
 import type { AuthUser } from 'src/features/auth/types'
 import { useUpdateCurrentUser } from 'src/features/auth/api/updateCurrentUser'
+import { EditButton } from 'src/features/shared/components/ActionIconButtons'
 
 export const ProfileSettings = ({ user }: { user: AuthUser }) => {
   const updateCurrentUserMutation = useUpdateCurrentUser()
@@ -50,10 +51,7 @@ export const ProfileSettings = ({ user }: { user: AuthUser }) => {
             <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">Username</p>
             <p className="mt-1 font-semibold text-slate-900 dark:text-white">{user.username}</p>
           </div>
-          <button type="button" onClick={() => { setDraftUsername(user.username); setIsEditing(true) }}
-            className="h-11 px-6 rounded-2xl text-[10px] font-black uppercase tracking-[0.15em] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-white/5 transition-all">
-            Edit
-          </button>
+          <EditButton label="Edit" onClick={() => { setDraftUsername(user.username); setIsEditing(true) }} />
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-5">

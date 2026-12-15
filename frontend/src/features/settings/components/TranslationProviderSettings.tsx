@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Button } from 'src/features/shared/components/ui'
+import { EditButton } from 'src/features/shared/components/ActionIconButtons'
 import {
   deleteAiProviderKey, saveAiProviderKey, aiProviderKeysQuery, useAiProviderKeys,
 } from 'src/features/translation/api/aiProviderKeys'
@@ -174,7 +175,7 @@ export const TranslationProviderSettings = ({ userId }: { userId: number }) => {
                     <p className="font-semibold">{providerKeyLabel(connection)} · {providerNames[connection.provider]}</p>
                     <p className="text-sm text-slate-600 dark:text-slate-300">{connection.connected ? 'Connected' : 'Not connected'} · {connection.defaultModel}</p>
                   </div>
-                  <Button size="sm" variant="outline" onClick={() => setEditingId(connection.id)}>Edit</Button>
+                  <EditButton onClick={() => setEditingId(connection.id)} />
                 </div>
               )}
             </div>

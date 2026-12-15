@@ -10,6 +10,7 @@ import { useCreateSource } from '../api/createSource'
 import { useUpdateSource } from '../api/updateSource'
 import type { Source } from '../types'
 import { RequestState } from 'src/features/shared/components/RequestState'
+import { EditButton, OpenButton } from 'src/features/shared/components/ActionIconButtons'
 import { SourceProgressSummary } from './SourceProgressSummary'
 
 const PAGE_SIZE = 8
@@ -142,12 +143,8 @@ const MySourcesPage: React.FC = () => {
                         <p className="font-bold text-slate-900 dark:text-white [overflow-wrap:anywhere]">{source.title}</p>
                       </div>
                       <div className="flex gap-2">
-                        <Button size="sm" variant="outline" onClick={() => startEditing(source)}>
-                          Edit
-                        </Button>
-                        <Button size="sm" variant="secondary" onClick={() => navigate(`${ROUTES.sources}/${source.id}`)}>
-                          Open
-                        </Button>
+                        <EditButton onClick={() => startEditing(source)} />
+                        <OpenButton onClick={() => navigate(`${ROUTES.sources}/${source.id}`)} />
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-2">

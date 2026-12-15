@@ -28,10 +28,11 @@ import { TextImportForm } from './TextImportForm'
 import { TermProgress } from 'src/features/terms/components/TermProgress'
 import { SpeakButton } from 'src/features/shared/components/SpeakButton'
 import { TermRecallButtons } from 'src/features/shared/components/TermRecallButtons'
+import { DeleteButton, EditButton } from 'src/features/shared/components/ActionIconButtons'
 import { useDictionaryLearning } from './useDictionaryLearning'
 import { useSourceTranslation } from './useSourceTranslation'
 import { PROVIDER_NAMES, providerKeyLabel, TRANSLATION_MODELS } from 'src/features/translation/api/aiProviderKeys'
-import { Network, Zap } from 'lucide-react'
+import { Network, RotateCcw, Zap } from 'lucide-react'
 import { MAX_TRANSLATION_CARDS } from '../api/translateSourceSelection'
 import { formatTranslationCost, useTranslationCostEstimate } from '../api/translationCostEstimate'
 import { SourceProgressSummary } from './SourceProgressSummary'
@@ -427,22 +428,13 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                     </Button>
                   </>
                 ) : (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={openSourceEditor}
-                  >
-                    Edit source
-                  </Button>
+                  <EditButton label="Edit source" onClick={openSourceEditor} />
                 )}
-                <Button
-                  size="sm"
-                  variant="danger"
+                <DeleteButton
+                  label="Delete source"
                   isLoading={deleteSourceMutation.isPending}
                   onClick={handleDeleteSource}
-                >
-                  Delete source
-                </Button>
+                />
                 {source.resetProgressSnapshot && (
                   <Button
                     size="sm"
@@ -450,6 +442,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                     disabled={learning.disabled}
                     onClick={() => learning.reset(source.title, source.resetProgressSnapshot!)}
                   >
+                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
                     Reset progress
                   </Button>
                 )}
@@ -777,17 +770,12 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                                     Translate
                                   </Button>
                                 )}
-                                <Button size="sm" variant="outline" onClick={() => setEditingTerm(term)}>
-                                  Edit
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="danger"
+                                <EditButton label="Edit" onClick={() => setEditingTerm(term)} />
+                                <DeleteButton
+                                  label="Delete"
                                   isLoading={deleteTermMutation.isPending}
                                   onClick={() => deleteTermMutation.mutate(term.id)}
-                                >
-                                  Delete
-                                </Button>
+                                />
                                 {!showFocusedTerm && term.learningSnapshot && (
                                   <TermRecallButtons
                                     learnt={!!term.learnt}

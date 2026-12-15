@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { UNSAFE_NavigationContext, useLocation, type Location } from 'react-router-dom'
 import { Button } from 'src/features/shared/components/ui'
+import { RemoveButton } from 'src/features/shared/components/ActionIconButtons'
 import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
 import { getApiErrorMessage } from 'src/lib/apiError'
 import { isOnline } from 'src/lib/connection'
@@ -219,15 +220,11 @@ const TextImportAttempt = ({ sourceId, onSaved }: Omit<TextImportFormProps, 'ope
                   <td className="px-2 py-2 sm:px-3">
                     <div className="flex flex-wrap items-center justify-between gap-x-2">
                       <span className="min-w-0">{word.key}</span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`Remove ${word.key} from preview`}
+                      <RemoveButton
+                        label={`Remove ${word.key} from preview`}
                         disabled={pending}
                         onClick={(event) => removeWord(word.key, event.currentTarget)}
-                      >
-                        Remove
-                      </Button>
+                      />
                     </div>
                   </td>
                   <td className="px-2 py-2 text-right tabular-nums sm:px-3">{word.occurrences}</td>

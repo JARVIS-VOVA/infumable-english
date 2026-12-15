@@ -4,6 +4,7 @@ import toast from 'react-hot-toast'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
 import { RequestState } from 'src/features/shared/components/RequestState'
 import { Button } from 'src/features/shared/components/ui'
+import { DeleteButton } from 'src/features/shared/components/ActionIconButtons'
 import { invalidateVocabulary } from 'src/features/terms/api/invalidateVocabulary'
 import { getApiErrorMessage, getApiErrorStatus } from 'src/lib/apiError'
 import { applyDuplicateAction, sourceDuplicatesKey, useSourceDuplicates, type DuplicateAction, type SourceDuplicateGroup } from '../api/sourceDuplicates'
@@ -120,19 +121,15 @@ const DuplicateGroup = ({ group, isOpen, onToggle, disabled, busy, onAction }: {
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{translationLabel(term.meaning)}</p>
               <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">{term.phrase} · {term.learnt ? 'Learnt' : 'Unlearned'} · #{term.id}</p>
             </div>
-            <Button
-              size="sm"
-              variant="outline"
-              aria-label={`Delete card ${term.id}`}
+            <DeleteButton
+              label={`Delete card ${term.id}`}
               disabled={disabled}
               onClick={() => {
                 if (window.confirm(`Delete card #${term.id} (${term.phrase} · ${translationLabel(term.meaning)})?`)) {
                   onAction({ kind: 'delete', term })
                 }
               }}
-            >
-              Delete
-            </Button>
+            />
           </li>
         ))}
       </ul>
