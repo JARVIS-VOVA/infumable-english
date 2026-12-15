@@ -99,6 +99,22 @@ it('edits the loaded term without offering or sending a source change', async ()
   }))
 })
 
+it('swaps the phrase and definition before saving', async () => {
+  renderForm({ initialValues: { id: 7, phrase: 'hello', meaning: 'привіт', sourceId: 2 } })
+  const actions = userEvent.setup()
+
+  await actions.click(screen.getByRole('button', { name: 'Swap phrase and definition' }))
+
+  expect(screen.getByLabelText<HTMLInputElement>('Phrase').value).toBe('привіт')
+  expect(screen.getByLabelText<HTMLInputElement>('Definition').value).toBe('hello')
+
+  await actions.click(screen.getByRole('button', { name: 'Save changes' }))
+
+  await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/api/v1/terms/7', {
+    term: { phrase: 'привіт', meaning: 'hello' },
+  }))
+})
+
 it.each([401, 403, 404])('hides editor inputs after a reload returns %s and requires a fresh card to reopen', async (status) => {
   vi.mocked(api.patch).mockRejectedValueOnce({ response: { status } })
   const onCancel = vi.fn()

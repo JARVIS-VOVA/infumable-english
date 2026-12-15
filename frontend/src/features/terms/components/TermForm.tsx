@@ -6,7 +6,8 @@ import { useCreateTerm } from '../api/createTerms'
 import { getTerm } from '../api/getTerms'
 import { invalidateVocabulary } from '../api/invalidateVocabulary'
 import { useUpdateTerm } from '../api/updateTerm'
-import { Input, Button } from 'src/features/shared/components/ui'
+import { Input, Button, IconButton } from 'src/features/shared/components/ui'
+import { ArrowLeftRight } from 'lucide-react'
 import { RequestState } from 'src/features/shared/components/RequestState'
 import type { Term } from '../types/index'
 import { useSources } from 'src/features/sources/api/getSources'
@@ -102,6 +103,12 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
     )
   }
 
+  const swapPhraseAndMeaning = (form: FormApi<TermFormValues>) => {
+    const { phrase, meaning } = form.getState().values
+    form.change('phrase', meaning ?? '')
+    form.change('meaning', phrase ?? '')
+  }
+
   const validate = (values: TermFormValues) => {
     const errors: Record<string, string> = {}
     if (!values.phrase?.trim() && !values.meaning?.trim()) errors.phrase = 'Enter a phrase or a definition'
@@ -116,9 +123,9 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
       onSubmit={onSubmit}
       validate={validate}
       initialValues={{ phrase: card?.phrase, meaning: card?.meaning, sourceId: defaultSourceId, priority: card?.priority ?? 1 }}
-      render={({ handleSubmit, submitting, hasValidationErrors, submitError, dirtySinceLastSubmit }) => (
+      render={({ handleSubmit, submitting, hasValidationErrors, submitError, dirtySinceLastSubmit, form }) => (
         <form onSubmit={handleSubmit} className="w-full space-y-6" autoComplete="off">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 items-end gap-4 md:grid-cols-[1fr_auto_1fr] md:gap-6">
             <Field name="phrase">
               {({ input, meta }) => (
                 <Input
@@ -133,6 +140,17 @@ export const TermForm: React.FC<TermFormProps> = ({ initialValues, onSuccess, on
                 />
               )}
             </Field>
+            <IconButton
+              type="button"
+              onClick={() => swapPhraseAndMeaning(form)}
+              variant="glass"
+              color="primary"
+              title="Swap phrase and definition"
+              aria-label="Swap phrase and definition"
+              className="justify-self-center md:justify-self-auto"
+            >
+              <ArrowLeftRight className="h-5 w-5" aria-hidden="true" />
+            </IconButton>
             <Field name="meaning">
               {({ input, meta }) => (
                 <Input
