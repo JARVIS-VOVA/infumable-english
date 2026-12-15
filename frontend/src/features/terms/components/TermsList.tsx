@@ -30,6 +30,8 @@ export const TermsList: React.FC = () => {
   const singleTermId = termId || markLearntTermId || null
   const scope = searchParams.get('scope') === 'upcoming' ? 'upcoming' : undefined
   const isUpcomingScope = !singleTermId && scope === 'upcoming'
+  const isDictionaryView = !singleTermId && !isUpcomingScope
+  const showLearntTab = isDictionaryView && searchParams.get('learnt') === 'true'
   const pushReview = searchParams.get('push_review') ?? ''
   const pushAnswer = searchParams.get('push_answer')
   const hasPushReview = Number.isSafeInteger(termId) && termId > 0 && PRESENTATION_ID_FORMAT.test(pushReview)
@@ -37,7 +39,7 @@ export const TermsList: React.FC = () => {
   const reviewRoute = hasPushReview ? `${location.key}:${termId}:${pushReview}` : undefined
   const [reviewAnswer, setReviewAnswer] = useState({ location: reviewLocation, unconfirmed: hasPushReview && pushAnswer === 'unconfirmed' })
   const answerUnconfirmed = reviewAnswer.unconfirmed
-  const termsQuery = useTerms({ page, perPage: PAGE_SIZE, scope }, { enabled: !singleTermId })
+  const termsQuery = useTerms({ page, perPage: PAGE_SIZE, scope, learnt: isDictionaryView ? showLearntTab : undefined }, { enabled: !singleTermId })
   const singleTermQuery = useTerm(singleTermId, reviewRoute)
   const deleteMutation = useDeleteTerm()
   const recallMutation = useTermRecall()
@@ -74,6 +76,16 @@ export const TermsList: React.FC = () => {
         onError: () => toast.error('System failure: could not delete term'),
       })
     }
+  }
+
+  const selectLearntTab = (learnt: boolean) => {
+    if (learnt === showLearntTab) return
+    setPage(1)
+    setEditingTerm(null)
+    const next = new URLSearchParams(searchParams)
+    if (learnt) next.set('learnt', 'true')
+    else next.delete('learnt')
+    setSearchParams(next, { replace: true })
   }
 
   const handleRecall = (term: Term, answer: TermRecallAnswer, message: string) => {
@@ -140,6 +152,26 @@ export const TermsList: React.FC = () => {
                 Back to all words
               </Button>
             )}
+            {isDictionaryView && (
+              <div className="flex flex-wrap gap-3" role="group" aria-label="Word views">
+                <Button
+                  size="sm"
+                  variant={showLearntTab ? 'outline' : 'primary'}
+                  aria-pressed={!showLearntTab}
+                  onClick={() => selectLearntTab(false)}
+                >
+                  Unlearnt
+                </Button>
+                <Button
+                  size="sm"
+                  variant={showLearntTab ? 'primary' : 'outline'}
+                  aria-pressed={showLearntTab}
+                  onClick={() => selectLearntTab(true)}
+                >
+                  Learnt
+                </Button>
+              </div>
+            )}
           </div>
           <div className="flex flex-col items-start sm:items-end shrink-0">
             <span className="text-xs text-slate-600 dark:text-slate-400 mb-1">
@@ -154,6 +186,8 @@ export const TermsList: React.FC = () => {
         {displayedTerms.length === 0 ? (
           isUpcomingScope ? (
             <RequestState title="No words to learn right now" message="Add words from your sources to fill your learning queue." action="Go to my sources" onAction={() => navigate('/sources/my')} />
+          ) : showLearntTab ? (
+            <RequestState title="No learnt words yet" message="Words you mark as learnt will appear here." />
           ) : (
             <RequestState title="Your dictionary is ready for its first words" message="Create a source or open an existing one to add words and their definitions." action="Go to my sources" onAction={() => navigate('/sources/my')} />
           )

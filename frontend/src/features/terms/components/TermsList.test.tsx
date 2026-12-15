@@ -112,8 +112,35 @@ it('loads twenty words on each dictionary page', async () => {
 
   expect(await screen.findByRole('heading', { name: 'word 20' })).toBeTruthy()
   expect(api.get).toHaveBeenCalledWith('/api/v1/terms', expect.objectContaining({
-    params: { page: 1, perPage: 20, sourceId: undefined, learnt: undefined },
+    params: { page: 1, perPage: 20, sourceId: undefined, learnt: false },
   }))
+})
+
+it('shows unlearnt words by default and switches to the learnt tab', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: {
+    data: [
+      { id: 1, phrase: 'pending word', meaning: 'очікує', learnt: false, successCount: 0, learningThreshold: 3 },
+      { id: 2, phrase: 'known word', meaning: 'вивчено', learnt: true, successCount: 3, learningThreshold: 3 },
+    ],
+    meta: { currentPage: 1, totalPages: 1, totalCount: 2 },
+  } })
+  const user = userEvent.setup()
+  renderTerms('/terms')
+
+  const unlearntTab = await screen.findByRole('button', { name: 'Unlearnt' })
+  const learntTab = screen.getByRole('button', { name: 'Learnt' })
+  expect(unlearntTab.getAttribute('aria-pressed')).toBe('true')
+  expect(learntTab.getAttribute('aria-pressed')).toBe('false')
+  expect(api.get).toHaveBeenCalledWith('/api/v1/terms', expect.objectContaining({
+    params: { page: 1, perPage: 20, sourceId: undefined, learnt: false },
+  }))
+
+  await user.click(learntTab)
+
+  await waitFor(() => expect(api.get).toHaveBeenLastCalledWith('/api/v1/terms', expect.objectContaining({
+    params: { page: 1, perPage: 20, sourceId: undefined, learnt: true },
+  })))
+  expect(screen.getByRole('button', { name: 'Learnt' }).getAttribute('aria-pressed')).toBe('true')
 })
 
 it('explains how to fill an empty upcoming queue', async () => {
