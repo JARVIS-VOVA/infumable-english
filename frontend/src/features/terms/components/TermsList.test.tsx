@@ -1,15 +1,21 @@
 import { StrictMode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import api from 'src/lib/axios'
 import { TermsList } from './TermsList'
+import type { Term } from '../types'
 
 vi.mock('src/lib/axios', () => ({
   default: { get: vi.fn(), patch: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }))
 
+const owner = { id: 1, email: 'owner@example.com', username: 'owner', translationLanguage: 'uk' }
+const providerKey = {
+  id: 2, provider: 'groq', name: 'Personal', defaultModel: 'openai/gpt-oss-20b', connected: true,
+}
 const term = {
   id: 7,
   phrase: 'hello',
@@ -17,11 +23,17 @@ const term = {
   learnt: false,
   successCount: 0,
   learningThreshold: 3,
+  sourceId: 3,
 }
 
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.mocked(api.get).mockResolvedValue({ data: term })
+  vi.mocked(api.get).mockImplementation(async (url) => {
+    if (url === '/api/v1/current_user') return { data: owner }
+    if (url === '/api/v1/ai_provider_keys') return { data: [providerKey] }
+    if (url === '/api/v1/terms/7') return { data: term }
+    throw new Error(`Unexpected request to ${url}`)
+  })
 })
 
 function renderTerms(path: string) {
@@ -50,14 +62,18 @@ it('opens a specific term as an ordinary dictionary card', async () => {
 })
 
 it('loads twenty words on each dictionary page', async () => {
-  vi.mocked(api.get).mockResolvedValue({ data: {
-    data: Array.from({ length: 20 }, (_, index) => ({
-      ...term,
-      id: index + 1,
-      phrase: `word ${index + 1}`,
-    })),
-    meta: { currentPage: 1, totalPages: 2, totalCount: 21 },
-  } })
+  const terms = Array.from({ length: 20 }, (_, index) => ({
+    ...term,
+    id: index + 1,
+    phrase: `word ${index + 1}`,
+  }))
+  const otherReads = vi.mocked(api.get).getMockImplementation()!
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url === '/api/v1/terms') {
+      return { data: { data: terms, meta: { currentPage: 1, totalPages: 2, totalCount: 21 } } }
+    }
+    return otherReads(url, config)
+  })
   renderTerms('/terms')
 
   expect(await screen.findByRole('heading', { name: 'word 20' })).toBeTruthy()
@@ -67,10 +83,13 @@ it('loads twenty words on each dictionary page', async () => {
 })
 
 it('shows the upcoming queue from the notification scope', async () => {
-  vi.mocked(api.get).mockResolvedValue({ data: {
-    data: [term],
-    meta: { currentPage: 1, totalPages: 1, totalCount: 1 },
-  } })
+  const otherReads = vi.mocked(api.get).getMockImplementation()!
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url === '/api/v1/terms') {
+      return { data: { data: [term], meta: { currentPage: 1, totalPages: 1, totalCount: 1 } } }
+    }
+    return otherReads(url, config)
+  })
   renderTerms('/terms?scope=upcoming')
 
   expect(await screen.findByRole('heading', { name: 'Your next 10 words' })).toBeTruthy()
@@ -81,12 +100,45 @@ it('shows the upcoming queue from the notification scope', async () => {
 })
 
 it('explains how to fill an empty upcoming queue', async () => {
-  vi.mocked(api.get).mockResolvedValue({ data: {
-    data: [],
-    meta: { currentPage: 1, totalPages: 1, totalCount: 0 },
-  } })
+  const otherReads = vi.mocked(api.get).getMockImplementation()!
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url === '/api/v1/terms') {
+      return { data: { data: [], meta: { currentPage: 1, totalPages: 1, totalCount: 0 } } }
+    }
+    return otherReads(url, config)
+  })
   renderTerms('/terms?scope=upcoming')
 
   expect(await screen.findByRole('heading', { name: 'No words to learn right now' })).toBeTruthy()
   expect(screen.getByText('Add words from your sources to fill your learning queue.')).toBeTruthy()
+})
+
+it('translates a dictionary word with the default connected provider and shows the updated meaning', async () => {
+  const original: Term = { ...term, meaning: null }
+  const translated: Term = { ...original, meaning: 'переклад' }
+  let current: Term = original
+  const otherReads = vi.mocked(api.get).getMockImplementation()!
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url === '/api/v1/terms/7') return { data: current }
+    return otherReads(url, config)
+  })
+  vi.mocked(api.post).mockImplementation(async () => {
+    current = translated
+    return { data: { results: [{ id: term.id, outcome: 'applied', card: translated }] } }
+  })
+  renderTerms('/terms?term_id=7')
+  const user = userEvent.setup()
+
+  const translate = await screen.findByRole<HTMLButtonElement>('button', { name: 'Translate hello' })
+  expect(translate.textContent).toBe('')
+  await waitFor(() => expect(translate.disabled).toBe(false))
+  await user.click(translate)
+
+  expect(api.post).toHaveBeenCalledExactlyOnceWith('/api/v1/sources/3/translate', {
+    expectedUserId: owner.id,
+    providerKeyId: providerKey.id,
+    model: providerKey.defaultModel,
+    cards: [{ id: term.id, phrase: term.phrase }],
+  })
+  expect(await screen.findByText('переклад')).toBeTruthy()
 })

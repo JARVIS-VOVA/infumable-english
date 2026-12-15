@@ -12,6 +12,7 @@ import { PaginationControls } from 'src/features/shared/components/PaginationCon
 import toast from 'react-hot-toast'
 import { RequestState } from 'src/features/shared/components/RequestState'
 import { SpeakButton } from 'src/features/shared/components/SpeakButton'
+import { TranslateTermButton } from './TranslateTermButton'
 import { getApiErrorStatus, isApiAccessError } from 'src/lib/apiError'
 import type { Term } from '../types'
 
@@ -224,6 +225,7 @@ const TermActions = ({
 }) => (
   <div className="flex shrink-0 gap-1">
     <SpeakButton text={term.phrase} />
+    {term.phrase && <TranslateTermButton term={term} />}
     <TermRecallButtons
       learnt={!!term.learnt}
       disabled={disabled}

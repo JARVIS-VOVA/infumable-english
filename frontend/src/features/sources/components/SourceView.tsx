@@ -32,7 +32,7 @@ import { DeleteButton, EditButton } from 'src/features/shared/components/ActionI
 import { useDictionaryLearning } from './useDictionaryLearning'
 import { useSourceTranslation } from './useSourceTranslation'
 import { PROVIDER_NAMES, providerKeyLabel, TRANSLATION_MODELS } from 'src/features/translation/api/aiProviderKeys'
-import { Network, RotateCcw, Zap } from 'lucide-react'
+import { Languages, Network, RotateCcw, Zap } from 'lucide-react'
 import { MAX_TRANSLATION_CARDS } from '../api/translateSourceSelection'
 import { formatTranslationCost, useTranslationCostEstimate } from '../api/translationCostEstimate'
 import { SourceProgressSummary } from './SourceProgressSummary'
@@ -652,12 +652,13 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                           )}
                           <Button
                             size="sm"
-                            title={!translation.online ? 'Reconnect to translate.' : !translation.key ? 'Connect or verify a translation key in Settings.' : !translationLanguage ? 'Choose a translation language in Settings.' : undefined}
+                            className="px-3"
+                            title={!translation.online ? 'Reconnect to translate.' : !translation.key ? 'Connect or verify a translation key in Settings.' : !translationLanguage ? 'Choose a translation language in Settings.' : 'Translate'}
                             aria-label={!translation.online ? 'Translate (reconnect to translate)' : !translation.key ? 'Translate (connect or verify a translation key in Settings)' : !translationLanguage ? 'Translate (choose a translation language in Settings)' : 'Translate'}
                             disabled={!translation.online || !translation.key || !translationLanguage}
                             onClick={() => { void translation.submit() }}
                           >
-                            Translate
+                            <Languages size={18} aria-hidden />
                           </Button>
                           <Button size="sm" variant="outline" onClick={translation.clear}>Clear selection</Button>
                         </>
@@ -762,12 +763,12 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                               <div className="flex flex-wrap gap-2 shrink-0">
                                 <SpeakButton text={term.phrase} />
                                 {term.phrase && (
-                                  <Button size="sm" variant="outline"
+                                  <Button size="sm" variant="outline" className="px-3"
                                     aria-label={`Translate ${term.phrase}`}
-                                    title={!translation.online ? 'Reconnect to translate.' : !translation.key ? 'Connect or verify a translation key in Settings.' : !translationLanguage ? 'Choose a translation language in Settings.' : undefined}
+                                    title={!translation.online ? 'Reconnect to translate.' : !translation.key ? 'Connect or verify a translation key in Settings.' : !translationLanguage ? 'Choose a translation language in Settings.' : 'Translate'}
                                     disabled={!translation.online || !translation.key || !translationLanguage}
                                     onClick={() => { void translation.submit([{ id: term.id, phrase: term.phrase }]) }}>
-                                    Translate
+                                    <Languages size={18} aria-hidden />
                                   </Button>
                                 )}
                                 <EditButton label="Edit" onClick={() => setEditingTerm(term)} />

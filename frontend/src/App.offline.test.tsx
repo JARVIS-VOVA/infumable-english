@@ -134,7 +134,9 @@ it('reloads on the browser event without resuming queued or newly dispatched wri
     expect(mutation.state.isPaused).toBe(true)
     expect(pausedWrite).not.toHaveBeenCalled()
     expect(attemptedWrite).toHaveBeenCalled()
-    expect(adapter.mock.calls.map(([config]) => [config.method, config.url])).toEqual([['get', authPath], ['get', termPath]])
+    expect(adapter.mock.calls.map(([config]) => [config.method, config.url])).toEqual([
+      ['get', authPath], ['get', termPath], ['get', '/api/v1/ai_provider_keys'],
+    ])
   } finally {
     window.removeEventListener('online', oldPageWrite)
     client.clear()
