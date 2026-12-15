@@ -68,7 +68,7 @@ it('opens a specific term as an ordinary dictionary card', async () => {
   expect(api.get).toHaveBeenCalledWith('/api/v1/terms/7', expect.anything())
 })
 
-it('keeps the score unshrunk and opens a dictionary card from its card link or Open button', async () => {
+it('keeps the score unshrunk and opens a dictionary card from its card link', async () => {
   const otherReads = vi.mocked(api.get).getMockImplementation()!
   vi.mocked(api.get).mockImplementation(async (url, config) => {
     if (url === '/api/v1/terms') {
@@ -85,7 +85,7 @@ it('keeps the score unshrunk and opens a dictionary card from its card link or O
   expect(score.className).toContain('whitespace-nowrap')
   const openLink = screen.getByRole('link', { name: 'Open hello' })
   expect(openLink.getAttribute('href')).toBe('/terms?term_id=7')
-  expect(screen.getByRole('button', { name: 'Open hello' }).getAttribute('title')).toBe('Open hello')
+  expect(screen.queryByRole('button', { name: 'Open hello' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Pronounce hello' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Remember once' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Already know' })).toBeTruthy()
@@ -96,12 +96,6 @@ it('keeps the score unshrunk and opens a dictionary card from its card link or O
   await user.click(openLink)
   expect(await screen.findByTestId('location')).toHaveProperty('textContent', '/terms?term_id=7')
   await screen.findByRole('heading', { name: 'Word details' })
-  expect(screen.queryByRole('button', { name: 'Open hello' })).toBeNull()
-
-  await user.click(screen.getByRole('button', { name: 'Back to all words' }))
-  await screen.findByRole('heading', { name: 'All words' })
-  await user.click(screen.getByRole('button', { name: 'Open hello' }))
-  expect(await screen.findByTestId('location')).toHaveProperty('textContent', '/terms?term_id=7')
 })
 
 it('loads twenty words on each dictionary page', async () => {

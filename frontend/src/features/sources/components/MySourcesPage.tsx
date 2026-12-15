@@ -142,10 +142,6 @@ const MySourcesPage: React.FC = () => {
                       <div className="min-w-0 flex-1 basis-44">
                         <p className="font-bold text-slate-900 dark:text-white [overflow-wrap:anywhere]">{source.title}</p>
                       </div>
-                      <div className="flex gap-2">
-                        <EditButton onClick={() => startEditing(source)} />
-                        <OpenButton onClick={() => navigate(`${ROUTES.sources}/${source.id}`)} />
-                      </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <span className="text-[10px] uppercase font-black tracking-widest px-2 py-1 rounded-full border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300">
@@ -153,6 +149,10 @@ const MySourcesPage: React.FC = () => {
                       </span>
                     </div>
                     <SourceProgressSummary progress={source} />
+                    <div className="flex justify-end gap-2">
+                      <EditButton onClick={() => startEditing(source)} />
+                      <OpenButton onClick={() => navigate(`${ROUTES.sources}/${source.id}`)} />
+                    </div>
                   </>
                 )}
               </div>

@@ -31,7 +31,7 @@ import { TermRecallButtons } from 'src/features/shared/components/TermRecallButt
 import { DeleteButton, EditButton } from 'src/features/shared/components/ActionIconButtons'
 import { useDictionaryLearning } from './useDictionaryLearning'
 import { useSourceTranslation } from './useSourceTranslation'
-import { Languages, RotateCcw } from 'lucide-react'
+import { ArrowLeft, Languages, RotateCcw } from 'lucide-react'
 import { MAX_TRANSLATION_CARDS } from '../api/translateSourceSelection'
 import { SourceProgressSummary } from './SourceProgressSummary'
 
@@ -602,7 +602,8 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                     {showFocusedTerm ? 'Card details' : 'Terms'}
                   </h4>
                   {showFocusedTerm && (
-                    <Link to={`/sources/${sourceId}`} replace className="inline-flex min-h-11 items-center text-sm font-semibold text-primary-700 hover:underline dark:text-primary-300">
+                    <Link to={`/sources/${sourceId}`} replace className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary-700 hover:underline dark:text-primary-300">
+                      <ArrowLeft aria-hidden="true" className="h-4 w-4" />
                       Back to all terms
                     </Link>
                   )}
@@ -686,7 +687,9 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                   {displayedTerms.map((term) => {
                     const selectedCard = translation.selected.find(({ id }) => id === term.id)
                     return (
-                      <div key={term.id} className="border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3">
+                      <div key={term.id} className={`border border-slate-200 dark:border-white/10 rounded-2xl px-4 py-3 ${
+                        activeEditor?.id === term.id ? '' : 'relative cursor-pointer'
+                      }`}>
                         {activeEditor?.id === term.id ? (
                           <TermForm
                             sourceId={source.id}
@@ -698,62 +701,71 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                             onCancel={() => setEditingTerm(null)}
                           />
                         ) : (
-                          <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-start gap-2">
-                                {isOwner && !showFocusedTerm && term.phrase && (
-                                  <label className="-my-1 -ml-1 grid size-8 shrink-0 cursor-pointer place-items-center pointer-coarse:-my-2 pointer-coarse:-ml-2 pointer-coarse:size-11">
-                                    <input
-                                      type="checkbox"
-                                      className="size-4"
-                                      aria-label={`Select for translation: ${term.phrase}`}
-                                      checked={selectedCard?.phrase === term.phrase}
-                                      disabled={!selectedCard && translation.selected.length >= MAX_TRANSLATION_CARDS}
-                                      onChange={() => translation.toggle({ id: term.id, phrase: term.phrase })}
-                                    />
-                                  </label>
-                                )}
-                                <p className="font-semibold text-base text-slate-900 dark:text-white [overflow-wrap:anywhere]">{term.phrase || term.meaning}</p>
-                              </div>
-                              {term.phrase && term.meaning && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 [overflow-wrap:anywhere]">{term.meaning}</p>}
-                              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                                {term.observedFrequency == null
-                                  ? 'Priority unknown'
-                                  : `Priority: ${term.observedFrequency}`}
-                              </p>
-                              {isOwner && <div className="mt-2"><TermProgress term={term} /></div>}
-                            </div>
-                            {isOwner && (
-                              <div className="flex flex-wrap gap-2 shrink-0">
-                                <SpeakButton text={term.phrase} />
-                                {term.phrase && (
-                                  <IconButton
-                                    variant="glass"
-                                    aria-label={`Translate ${term.phrase}`}
-                                    title={!translation.online ? 'Reconnect to translate.' : !translation.key ? 'Connect or verify a translation key in Settings.' : !translationLanguage ? 'Choose a translation language in Settings.' : 'Translate'}
-                                    disabled={!translation.online || !translation.key || !translationLanguage}
-                                    onClick={() => { void translation.submit([{ id: term.id, phrase: term.phrase }]) }}>
-                                    <Languages className="h-5 w-5" aria-hidden />
-                                  </IconButton>
-                                )}
-                                <EditButton label="Edit" onClick={() => setEditingTerm(term)} />
-                                <DeleteButton
-                                  label="Delete"
-                                  isLoading={deleteTermMutation.isPending}
-                                  onClick={() => deleteTermMutation.mutate(term.id)}
-                                />
-                                {!showFocusedTerm && term.learningSnapshot && (
-                                  <TermRecallButtons
-                                    learnt={!!term.learnt}
-                                    disabled={learning.disabled}
-                                    onRemember={() => learning.answer(term, 'remember')}
-                                    onAlreadyKnow={() => learning.answer(term, 'already_know')}
-                                    onLearnAgain={() => learning.answer(term, 'learn_again')}
-                                  />
-                                )}
-                              </div>
+                          <>
+                            {!showFocusedTerm && (
+                              <Link
+                                to={`/sources/${sourceId}?term_id=${term.id}`}
+                                aria-label={`Open ${term.phrase || term.meaning || 'term'}`}
+                                className="absolute inset-0 z-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950"
+                              />
                             )}
-                          </div>
+                            <div className="pointer-events-none relative z-10 flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-start gap-2">
+                                  {isOwner && !showFocusedTerm && term.phrase && (
+                                    <label className="pointer-events-auto -my-1 -ml-1 grid size-8 shrink-0 cursor-pointer place-items-center pointer-coarse:-my-2 pointer-coarse:-ml-2 pointer-coarse:size-11">
+                                      <input
+                                        type="checkbox"
+                                        className="size-4"
+                                        aria-label={`Select for translation: ${term.phrase}`}
+                                        checked={selectedCard?.phrase === term.phrase}
+                                        disabled={!selectedCard && translation.selected.length >= MAX_TRANSLATION_CARDS}
+                                        onChange={() => translation.toggle({ id: term.id, phrase: term.phrase })}
+                                      />
+                                    </label>
+                                  )}
+                                  <p className="font-semibold text-base text-slate-900 dark:text-white [overflow-wrap:anywhere]">{term.phrase || term.meaning}</p>
+                                </div>
+                                {term.phrase && term.meaning && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 [overflow-wrap:anywhere]">{term.meaning}</p>}
+                                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                                  {term.observedFrequency == null
+                                    ? 'Priority unknown'
+                                    : `Priority: ${term.observedFrequency}`}
+                                </p>
+                                {isOwner && <div className="mt-2"><TermProgress term={term} /></div>}
+                              </div>
+                              {isOwner && (
+                                <div className="pointer-events-auto flex flex-wrap gap-2 shrink-0">
+                                  <SpeakButton text={term.phrase} />
+                                  {!showFocusedTerm && term.learningSnapshot && (
+                                    <TermRecallButtons
+                                      learnt={!!term.learnt}
+                                      disabled={learning.disabled}
+                                      onRemember={() => learning.answer(term, 'remember')}
+                                      onAlreadyKnow={() => learning.answer(term, 'already_know')}
+                                      onLearnAgain={() => learning.answer(term, 'learn_again')}
+                                    />
+                                  )}
+                                  {term.phrase && (
+                                    <IconButton
+                                      variant="glass"
+                                      aria-label={`Translate ${term.phrase}`}
+                                      title={!translation.online ? 'Reconnect to translate.' : !translation.key ? 'Connect or verify a translation key in Settings.' : !translationLanguage ? 'Choose a translation language in Settings.' : 'Translate'}
+                                      disabled={!translation.online || !translation.key || !translationLanguage}
+                                      onClick={() => { void translation.submit([{ id: term.id, phrase: term.phrase }]) }}>
+                                      <Languages className="h-5 w-5" aria-hidden />
+                                    </IconButton>
+                                  )}
+                                  <EditButton label="Edit" onClick={() => setEditingTerm(term)} />
+                                  <DeleteButton
+                                    label="Delete"
+                                    isLoading={deleteTermMutation.isPending}
+                                    onClick={() => deleteTermMutation.mutate(term.id)}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          </>
                         )}
                       </div>
                     )

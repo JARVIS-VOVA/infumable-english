@@ -512,6 +512,20 @@ describe('opening a practice card in its source dictionary', () => {
     await userEvent.setup().click(screen.getByRole('link', { name: 'Back to all terms' }))
     expect(await screen.findByText('word 1')).toBeTruthy()
   })
+
+  it('opens a saved card by clicking its dictionary row', async () => {
+    currentUser = author
+    terms = numberedTerms(1)
+    renderSources()
+    const user = userEvent.setup()
+    const open = await screen.findByRole('link', { name: 'Open word 1' })
+    expect(open.getAttribute('href')).toBe(`${sourcePath}?term_id=1`)
+
+    await user.click(open)
+
+    expect(await screen.findByRole('heading', { name: 'Card details' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Translate word 1' })).toBeTruthy()
+  })
 })
 
 describe('explicit source translation', () => {

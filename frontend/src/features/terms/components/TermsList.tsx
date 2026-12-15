@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { Link, useSearchParams, useNavigate } from 'react-router-dom'
+import { ArrowLeft } from 'lucide-react'
 import { useTerm, useTerms } from '../api/getTerms'
 import { useDeleteTerm } from '../api/deleteTerm'
 import { useTermRecall, type TermRecallAnswer } from '../api/updateTerm'
@@ -7,7 +8,7 @@ import { TermForm } from './TermForm'
 import { TermProgress } from './TermProgress'
 import { Card, Button } from 'src/features/shared/components/ui'
 import { TermRecallButtons } from 'src/features/shared/components/TermRecallButtons'
-import { DeleteButton, EditButton, OpenButton } from 'src/features/shared/components/ActionIconButtons'
+import { DeleteButton, EditButton } from 'src/features/shared/components/ActionIconButtons'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
 import toast from 'react-hot-toast'
 import { RequestState } from 'src/features/shared/components/RequestState'
@@ -85,8 +86,6 @@ export const TermsList: React.FC = () => {
       onLearnAgain={() => handleRecall(term, 'learn_again', 'Returned to learning')}
       onEdit={() => setEditingTerm(term)}
       onDelete={() => handleDelete(term.id)}
-      onOpen={() => navigate(`/terms?term_id=${term.id}`)}
-      showOpen={!singleTermId}
     />
   )
 
@@ -124,6 +123,7 @@ export const TermsList: React.FC = () => {
                 setEditingTerm(null)
                 setSearchParams({}, { replace: true })
               }}>
+                <ArrowLeft aria-hidden="true" className="h-4 w-4" />
                 Back to all words
               </Button>
             )}
@@ -229,7 +229,7 @@ export const TermsList: React.FC = () => {
 }
 
 const TermActions = ({
-  term, disabled, onRemember, onAlreadyKnow, onLearnAgain, onEdit, onDelete, onOpen, showOpen,
+  term, disabled, onRemember, onAlreadyKnow, onLearnAgain, onEdit, onDelete,
 }: {
   term: Term
   disabled: boolean
@@ -238,8 +238,6 @@ const TermActions = ({
   onLearnAgain: () => void
   onEdit: () => void
   onDelete: () => void
-  onOpen: () => void
-  showOpen: boolean
 }) => (
   <div className="pointer-events-auto ml-auto flex flex-col items-end gap-1">
     <div className="flex flex-wrap justify-end gap-1">
@@ -256,7 +254,6 @@ const TermActions = ({
       {term.phrase && <TranslateTermButton term={term} />}
       <EditButton label="Edit term" onClick={onEdit} />
       <DeleteButton label="Delete term" onClick={onDelete} />
-      {showOpen && <OpenButton label={`Open ${term.phrase || 'term'}`} onClick={onOpen} />}
     </div>
   </div>
 )
