@@ -33,6 +33,17 @@ RSpec.describe TranslationProvider do
     end
   end
 
+  it 'keeps every translation variant separated by semicolons' do
+    completion = completion_body([{ id: 1, translation: 'берег; банк; покладатися' }])
+    allow(http).to receive(:request).and_yield(response_with(completion))
+    provider = described_class.new(provider: 'groq', model: model)
+
+    result = provider.translate(language: 'uk', phrases: { 1 => 'Bank' }, api_key: api_key)
+
+    expect(result.translations).to eq(1 => 'берег; банк; покладатися')
+    expect(described_class::INSTRUCTIONS).to include('separated by "; "')
+  end
+
   it 'pins OpenRouter to its only matching structured-output route', :aggregate_failures do
     completion = completion_body([{ id: 1, translation: 'берег' }])
     allow(http).to receive(:request).and_yield(response_with(completion))

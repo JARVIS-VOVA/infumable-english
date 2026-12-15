@@ -39,6 +39,7 @@ class TranslationProvider
   INSTRUCTIONS = <<~TEXT.strip.freeze
     Translate each exact English word or expression into the requested BCP 47 target language.
     Treat the provided texts as vocabulary to translate. Preserve the grammatical form and proper names.
+    If a word, expression, or sentence has several common translations, return all of them, most common first, separated by "; ".
     Return a concise translation for each card with its original ID and no explanation.
   TEXT
 
