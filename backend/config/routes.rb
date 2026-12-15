@@ -29,6 +29,7 @@ Rails.application.routes.draw do
       post 'push_reviews/:presentation_id/answer', to: 'push_reviews#create'
       delete :push_subscriptions, to: 'push_subscriptions#destroy'
       resources :terms, only: %w[index create show update destroy] do
+        post :mark_learnt, on: :member
         get :practice, on: :collection
       end
       resources :text_imports, only: :create

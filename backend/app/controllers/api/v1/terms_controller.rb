@@ -2,6 +2,7 @@
 
 class Api::V1::TermsController < ApplicationController
   PRACTICE_BATCH_SIZE = 20
+  DICTIONARY_ANSWERS = %w[remember already_know learn_again].freeze
 
   def index
     no_store
@@ -58,6 +59,18 @@ class Api::V1::TermsController < ApplicationController
     render json: TermBlueprint.render_as_hash(term), status: :ok
   end
 
+  def mark_learnt
+    term = current_user.terms.find(params[:id])
+    answer = params[:answer].presence || 'already_know'
+    return head :bad_request unless DICTIONARY_ANSWERS.include?(answer)
+
+    term.source.with_learning_lock do
+      term.reload(lock: true)
+      apply_dictionary_answer(term, answer)
+    end
+    render json: TermBlueprint.render_as_hash(term), status: :ok
+  end
+
   def update
     term = current_user.terms.find(params[:id])
     term_params = params.require(:term)
@@ -88,6 +101,19 @@ class Api::V1::TermsController < ApplicationController
   end
 
   private
+
+  def apply_dictionary_answer(term, answer)
+    at = Time.current
+    was_learnt = term.learnt?
+    rules = RecallRules.new(current_user)
+    case answer
+    when 'remember' then rules.answer(term, remembered: true, at: at)
+    when 'already_know' then rules.already_know(term, at: at)
+    when 'learn_again' then term.assign_attributes(RecallRules::RESET_ATTRIBUTES)
+    end
+    term.save!
+    RecallMatches.propagate(term, current_user, at: at) if !was_learnt && term.learnt?
+  end
 
   def render_card_errors(term)
     render json: { errors: term.errors.full_messages }, status: :unprocessable_content

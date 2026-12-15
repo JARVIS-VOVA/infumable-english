@@ -26,6 +26,8 @@ import { RequestState } from 'src/features/shared/components/RequestState'
 import { SourceDuplicates } from './SourceDuplicates'
 import { TextImportForm } from './TextImportForm'
 import { TermProgress } from 'src/features/terms/components/TermProgress'
+import { SpeakButton } from 'src/features/shared/components/SpeakButton'
+import { TermRecallButtons } from 'src/features/shared/components/TermRecallButtons'
 import { useDictionaryLearning } from './useDictionaryLearning'
 import { useSourceTranslation } from './useSourceTranslation'
 import { PROVIDER_NAMES, providerKeyLabel, TRANSLATION_MODELS } from 'src/features/translation/api/aiProviderKeys'
@@ -765,6 +767,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                             </div>
                             {isOwner && (
                               <div className="flex flex-wrap gap-2 shrink-0">
+                                <SpeakButton text={term.phrase} />
                                 {term.phrase && (
                                   <Button size="sm" variant="outline"
                                     aria-label={`Translate ${term.phrase}`}
@@ -786,9 +789,13 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                                   Delete
                                 </Button>
                                 {!showFocusedTerm && term.learningSnapshot && (
-                                  <Button size="sm" variant="glass" disabled={learning.disabled} onClick={() => learning.answer(term)}>
-                                    {term.learnt ? 'Learn again' : 'Already know'}
-                                  </Button>
+                                  <TermRecallButtons
+                                    learnt={!!term.learnt}
+                                    disabled={learning.disabled}
+                                    onRemember={() => learning.answer(term, 'remember')}
+                                    onAlreadyKnow={() => learning.answer(term, 'already_know')}
+                                    onLearnAgain={() => learning.answer(term, 'learn_again')}
+                                  />
                                 )}
                               </div>
                             )}

@@ -60,10 +60,10 @@ export const useDictionaryLearning = (sourceId: number, viewerId: number, hasCur
     }
   }
 
-  const answer = (term: Pick<SourceTerm, 'id' | 'learnt' | 'learningSnapshot'>) => {
+  const answer = (term: Pick<SourceTerm, 'id' | 'learningSnapshot'>, selected: 'remember' | 'already_know' | 'learn_again') => {
     if (pending || hasConflict || !term.learningSnapshot) return
     void submit({
-      kind: 'answer', termId: term.id, answer: term.learnt ? 'learn_again' : 'already_know',
+      kind: 'answer', termId: term.id, answer: selected,
       snapshot: term.learningSnapshot, actionId: crypto.randomUUID(),
     })
   }

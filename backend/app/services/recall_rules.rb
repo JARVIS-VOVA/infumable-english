@@ -21,4 +21,10 @@ class RecallRules
   def mark_learnt(term, at:)
     term.learnt_at = at
   end
+
+  def already_know(term, at:)
+    term.success_count = @threshold
+    term.last_reviewed_at = at
+    term.learnt_at ||= at
+  end
 end

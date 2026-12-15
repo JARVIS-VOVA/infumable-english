@@ -41,11 +41,9 @@ class RecordRecall
       term.update!(RecallRules::RESET_ATTRIBUTES)
       { card: TermBlueprint.render_as_hash(term) }
     when 'already_know'
-      term.success_count = @user.learning_threshold
       at = Time.current
       was_learnt = term.learnt?
-      term.last_reviewed_at = at
-      term.learnt_at ||= at
+      RecallRules.new(@user).already_know(term, at: at)
       term.save!
       newly_learnt = !was_learnt
       RecallMatches.propagate(term, @user, at: at) if newly_learnt

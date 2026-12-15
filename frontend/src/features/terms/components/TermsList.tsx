@@ -2,13 +2,16 @@ import React, { useState } from 'react'
 import { useLocation, useSearchParams, useNavigate } from 'react-router-dom'
 import { useTerm, useTerms } from '../api/getTerms'
 import { useDeleteTerm } from '../api/deleteTerm'
+import { useTermRecall, type TermRecallAnswer } from '../api/updateTerm'
 import { TermForm } from './TermForm'
 import { TermProgress } from './TermProgress'
 import { PushReviewActions } from './PushReviewActions'
 import { Card, IconButton, Button } from 'src/features/shared/components/ui'
+import { TermRecallButtons } from 'src/features/shared/components/TermRecallButtons'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
 import toast from 'react-hot-toast'
 import { RequestState } from 'src/features/shared/components/RequestState'
+import { SpeakButton } from 'src/features/shared/components/SpeakButton'
 import { getApiErrorStatus, isApiAccessError } from 'src/lib/apiError'
 import type { Term } from '../types'
 
@@ -36,6 +39,7 @@ export const TermsList: React.FC = () => {
   const termsQuery = useTerms({ page, perPage: PAGE_SIZE, scope }, { enabled: !singleTermId })
   const singleTermQuery = useTerm(singleTermId, reviewRoute)
   const deleteMutation = useDeleteTerm()
+  const recallMutation = useTermRecall()
   const [editingTerm, setEditingTerm] = useState<Term | null>(null)
   const highlightedTermId = singleTermId || 0
   const { data: termsResponse } = termsQuery
@@ -70,6 +74,25 @@ export const TermsList: React.FC = () => {
       })
     }
   }
+
+  const handleRecall = (term: Term, answer: TermRecallAnswer, message: string) => {
+    recallMutation.mutate({ id: term.id, answer }, {
+      onSuccess: () => toast.success(message),
+      onError: () => toast.error('Could not update this word'),
+    })
+  }
+
+  const renderTermActions = (term: Term) => (
+    <TermActions
+      term={term}
+      disabled={recallMutation.isPending}
+      onRemember={() => handleRecall(term, 'remember', 'Score updated')}
+      onAlreadyKnow={() => handleRecall(term, 'already_know', 'Marked as learnt')}
+      onLearnAgain={() => handleRecall(term, 'learn_again', 'Returned to learning')}
+      onEdit={() => setEditingTerm(term)}
+      onDelete={() => handleDelete(term.id)}
+    />
+  )
 
   if (hasPushReview && !singleTermQuery.isFetchedAfterMount) {
     const message = singleTermQuery.isFetching ? 'Loading the current card…' : 'Reconnect to load the current card.'
@@ -175,10 +198,10 @@ export const TermsList: React.FC = () => {
                             unconfirmed={answerUnconfirmed}
                             onUnconfirmedChange={setAnswerUnconfirmed}
                           >
-                            <TermDetails term={term} actions={<TermActions onEdit={() => setEditingTerm(term)} onDelete={() => handleDelete(term.id)} />} />
+                            <TermDetails term={term} actions={renderTermActions(term)} />
                           </PushReviewActions>
                         ) : (
-                          <TermDetails term={term} actions={<TermActions onEdit={() => setEditingTerm(term)} onDelete={() => handleDelete(term.id)} />} />
+                          <TermDetails term={term} actions={renderTermActions(term)} />
                         )}
                       </div>
                     </div>
@@ -194,8 +217,26 @@ export const TermsList: React.FC = () => {
   )
 }
 
-const TermActions = ({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) => (
+const TermActions = ({
+  term, disabled, onRemember, onAlreadyKnow, onLearnAgain, onEdit, onDelete,
+}: {
+  term: Term
+  disabled: boolean
+  onRemember: () => void
+  onAlreadyKnow: () => void
+  onLearnAgain: () => void
+  onEdit: () => void
+  onDelete: () => void
+}) => (
   <div className="flex shrink-0 gap-1">
+    <SpeakButton text={term.phrase} />
+    <TermRecallButtons
+      learnt={!!term.learnt}
+      disabled={disabled}
+      onRemember={onRemember}
+      onAlreadyKnow={onAlreadyKnow}
+      onLearnAgain={onLearnAgain}
+    />
     <IconButton onClick={onEdit} variant="glass" color="primary" title="Edit term" aria-label="Edit term">
       <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
         <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
