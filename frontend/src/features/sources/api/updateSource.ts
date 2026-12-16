@@ -9,6 +9,7 @@ type UpdateSourceDTO = {
   id: number;
   source: {
     title?: string;
+    description?: string | null;
   };
 };
 
@@ -43,8 +44,8 @@ export const useUpdateSource = () => {
 
       const read = queryClient.getQueryState<SourceDetails>(ownerKey)
       if (isOwnedSourceDetails(read?.data, ownerId) && !isApiAccessError(read?.error)) {
-        const { title, updatedAt } = updated
-        queryClient.setQueryData<SourceDetails>(ownerKey, { ...read.data, title, updatedAt })
+        const { title, description, updatedAt } = updated
+        queryClient.setQueryData<SourceDetails>(ownerKey, { ...read.data, title, description, updatedAt })
       }
       void queryClient.invalidateQueries(sourceDetails)
       void queryClient.invalidateQueries(sourceLists)

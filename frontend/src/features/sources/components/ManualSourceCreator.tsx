@@ -1,7 +1,7 @@
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import { Button, Card, Input } from 'src/features/shared/components/ui'
+import { Button, Card, Input, Textarea } from 'src/features/shared/components/ui'
 import ROUTES from 'src/constants/routes'
 import { useCreateSource } from '../api/createSource'
 
@@ -10,6 +10,7 @@ const ManualSourceCreator: React.FC = () => {
   const createMutation = useCreateSource()
 
   const [title, setTitle] = React.useState('')
+  const [description, setDescription] = React.useState('')
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -19,6 +20,7 @@ const ManualSourceCreator: React.FC = () => {
       const source = await createMutation.mutateAsync({
         source: {
           title: title.trim(),
+          description: description.trim() || null,
         },
       })
       toast.success('Source created. Add terms one by one.')
@@ -42,6 +44,13 @@ const ManualSourceCreator: React.FC = () => {
             fullWidth
           />
         </div>
+        <Textarea
+          label="Description (optional)"
+          placeholder="Short description or a link to the original material, for example a YouTube video URL"
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+          fullWidth
+        />
 
         <Button
           type="submit"

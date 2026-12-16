@@ -3,7 +3,7 @@
 class SourceBlueprint < Blueprinter::Base
   identifier :id
 
-  fields :title, :user_id, :created_at
+  fields :title, :description, :user_id, :created_at
 
   field :author_username do |source, _options|
     source.user.username

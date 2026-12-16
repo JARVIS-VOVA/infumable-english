@@ -15,6 +15,7 @@ export type SourceTerm = {
 export type PublicSource = {
   id: number;
   title: string;
+  description?: string | null;
   userId: number;
   authorUsername?: string;
   termsCount?: number;
@@ -42,5 +43,6 @@ export type SourceProgress = {
 export type CreateSourceDTO = {
   source: {
     title: string;
+    description?: string | null;
   };
 };

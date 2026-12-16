@@ -6,7 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { useDropzone } from 'react-dropzone'
 import { BaseLayout } from 'src/features/shared/components/BaseLayout'
-import { Button, Card, IconButton, Input } from 'src/features/shared/components/ui'
+import { Button, Card, IconButton, Input, Textarea } from 'src/features/shared/components/ui'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
 import ROUTES from 'src/constants/routes'
 import api from 'src/lib/axios'
@@ -36,7 +36,7 @@ import { MAX_TRANSLATION_CARDS } from '../api/translateSourceSelection'
 import { SourceProgressSummary } from './SourceProgressSummary'
 
 type TermsTab = 'unlearned' | 'learnt' | 'duplicates'
-type SourceSettings = { title: string }
+type SourceSettings = { title: string; description: string }
 
 const isCurrentRead = (queryClient: QueryClient, key: QueryKey, renderedData: unknown) => {
   const read = queryClient.getQueryState(key)
@@ -293,7 +293,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
     const latest = read?.data
     if (latest?.userId !== viewerId || latest.learntCount === undefined || isApiAccessError(read?.error)) return
 
-    const settings = { title: latest.title }
+    const settings = { title: latest.title, description: latest.description ?? '' }
     setEditSource({ original: settings, draft: settings })
   }
 
@@ -302,15 +302,19 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
 
     const { original, draft } = sourceEditor
     const title = draft.title.trim()
+    const description = draft.description.trim()
     if (!title) return
 
-    if (title === original.title.trim()) {
+    const changes: { title?: string; description?: string | null } = {}
+    if (title !== original.title.trim()) changes.title = title
+    if (description !== original.description.trim()) changes.description = description || null
+    if (Object.keys(changes).length === 0) {
       setEditSource(null)
       return
     }
 
     try {
-      await updateSourceMutation.mutateAsync({ id: source.id, source: { title } })
+      await updateSourceMutation.mutateAsync({ id: source.id, source: changes })
       toast.success('Source updated')
       setEditSource(null)
     } catch (err) {
@@ -383,9 +387,22 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                   autoFocus
                   fullWidth
                 />
+                <Textarea
+                  label="Description (optional)"
+                  placeholder="Short description or a link to the original material, for example a YouTube video URL"
+                  value={sourceEditor.draft.description}
+                  onChange={(event) => updateSourceDraft({ description: event.target.value })}
+                  disabled={isSavingSource}
+                  fullWidth
+                />
               </div>
             ) : (
-              <h2 className="text-2xl sm:text-3xl font-black italic uppercase tracking-tight [overflow-wrap:anywhere]">{source.title}</h2>
+              <>
+                <h2 className="text-2xl sm:text-3xl font-black italic uppercase tracking-tight [overflow-wrap:anywhere]">{source.title}</h2>
+                {source.description && (
+                  <p className="mt-2 text-slate-600 dark:text-slate-300 whitespace-pre-line [overflow-wrap:anywhere]">{source.description}</p>
+                )}
+              </>
             )}
             <div className="flex flex-wrap gap-2 mt-4">
               <span className="text-[10px] uppercase font-black tracking-widest px-2 py-1 rounded-full border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300">

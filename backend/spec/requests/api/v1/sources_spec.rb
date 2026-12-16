@@ -16,6 +16,23 @@ RSpec.describe 'api/v1/sources', type: :request do
     expect(current_user.sources).to be_empty
   end
 
+  it 'creates a source without a description' do
+    post '/api/v1/sources', params: { source: { title: 'No description' } }, as: :json
+
+    expect(response).to have_http_status(:created)
+    expect(current_user.sources.find_by(title: 'No description')).to have_attributes(description: nil)
+  end
+
+  it 'clears a source description when it is blank' do
+    source = current_user.sources.create!(title: 'Keep title', description: 'Remove me')
+
+    patch "/api/v1/sources/#{source.id}", params: { source: { description: '' } }, as: :json
+
+    expect(response).to have_http_status(:accepted)
+    expect(json_response).to include(title: 'Keep title', description: nil)
+    expect(source.reload).to have_attributes(title: 'Keep title', description: nil)
+  end
+
   path '/api/v1/sources' do
     get '#index' do
       tags 'Sources'
@@ -39,7 +56,8 @@ RSpec.describe 'api/v1/sources', type: :request do
           source: {
             type: :object,
             properties: {
-              title: { type: :string }
+              title: { type: :string },
+              description: { type: :string, nullable: true }
             },
             required: ['title']
           }
@@ -48,10 +66,10 @@ RSpec.describe 'api/v1/sources', type: :request do
       }
 
       response 201, 'source created' do
-        let(:source) { { source: { title: 'Spanish basics' } } }
+        let(:source) { { source: { title: 'Spanish basics', description: 'Spanish podcast episode 12' } } }
 
         run_test! do
-          expect(Source.where(user: current_user, title: 'Spanish basics')).to exist
+          expect(Source.where(user: current_user, title: 'Spanish basics', description: 'Spanish podcast episode 12')).to exist
         end
       end
 
@@ -101,14 +119,15 @@ RSpec.describe 'api/v1/sources', type: :request do
     patch '#update' do
       tags 'Sources'
       consumes 'application/json'
-      description 'Updates the source title.'
+      description 'Updates the source title and description.'
       parameter name: :source, in: :body, schema: {
         type: :object,
         properties: {
           source: {
             type: :object,
             properties: {
-              title: { type: :string }
+              title: { type: :string },
+              description: { type: :string, nullable: true }
             }
           }
         },
@@ -116,13 +135,13 @@ RSpec.describe 'api/v1/sources', type: :request do
       }
 
       response 202, 'source updated' do
-        let(:existing_source) { Source.create!(user: current_user, title: 'Old title') }
+        let(:existing_source) { Source.create!(user: current_user, title: 'Old title', description: 'Old description') }
         let(:id) { existing_source.id }
-        let(:source) { { source: { title: 'New title' } } }
+        let(:source) { { source: { title: 'New title', description: 'New description' } } }
 
         run_test! do
-          expect(json_response).to include(title: 'New title')
-          expect(existing_source.reload).to have_attributes(title: 'New title')
+          expect(json_response).to include(title: 'New title', description: 'New description')
+          expect(existing_source.reload).to have_attributes(title: 'New title', description: 'New description')
         end
       end
 

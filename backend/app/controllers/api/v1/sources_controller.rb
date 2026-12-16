@@ -19,7 +19,7 @@ class Api::V1::SourcesController < ApplicationController
 
   def create
     no_store
-    attributes = params.expect(source: [:title])
+    attributes = params.expect(source: [:title, :description])
     if params[:source].key?(:text) || params[:source].key?(:files)
       return render json: { errors: ['Preview and confirm text imports before saving.'] }, status: :unprocessable_content
     end
@@ -52,7 +52,7 @@ class Api::V1::SourcesController < ApplicationController
     attributes = params.require(:source)
     raise ActionController::ParameterMissing, :source unless attributes.is_a?(ActionController::Parameters)
 
-    if source.with_learning_lock { source.update(attributes.permit(:title)) }
+    if source.with_learning_lock { source.update(attributes.permit(:title, :description)) }
       return render json: SourceBlueprint.render_as_hash(source, view: :owner), status: :accepted
     end
 

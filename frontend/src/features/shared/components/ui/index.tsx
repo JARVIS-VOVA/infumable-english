@@ -143,6 +143,54 @@ export const Input = React.forwardRef<
   )
 })
 
+export const Textarea = React.forwardRef<
+  HTMLTextAreaElement,
+  React.TextareaHTMLAttributes<HTMLTextAreaElement> & {
+    label?: string;
+    error?: string | boolean;
+    helperText?: React.ReactNode;
+    fullWidth?: boolean;
+    containerClassName?: string;
+  }
+>(({ className = '', label, error, helperText, fullWidth = false, containerClassName = '', id, ...props }, ref) => {
+  const generatedId = React.useId()
+  const textareaId = id ?? generatedId
+  const hasError = !!error
+  const feedback = typeof error === 'string' ? error : helperText
+  const feedbackId = feedback ? `${textareaId}-feedback` : undefined
+
+  return (
+    <div className={`flex flex-col gap-2 ${fullWidth ? 'w-full' : ''} ${containerClassName}`}>
+      {label && (
+        <label htmlFor={textareaId} className="text-xs font-black uppercase italic tracking-widest text-slate-500 dark:text-slate-400 ml-1">
+          {label}
+        </label>
+      )}
+      <textarea
+        {...props}
+        ref={ref}
+        id={textareaId}
+        aria-invalid={hasError || undefined}
+        aria-describedby={[props['aria-describedby'], feedbackId].filter(Boolean).join(' ') || undefined}
+        className={`
+          flex min-h-24 w-full rounded-xl border bg-white dark:bg-slate-950 px-4 py-3 text-base
+          placeholder:text-slate-500 transition-colors resize-y
+          dark:text-slate-100
+          ${hasError
+            ? 'border-red-500 focus:ring-4 focus:ring-red-500/10'
+            : 'border-slate-200 dark:border-white/10 focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 dark:focus:border-primary-500/50'}
+          ${className}
+        `}
+      />
+      {feedback && (
+        <p id={feedbackId} role={hasError ? 'alert' : undefined} className={`text-sm ml-1 ${hasError ? 'text-red-600 dark:text-red-400' : 'text-slate-600 dark:text-slate-400'}`}>
+          {feedback}
+        </p>
+      )}
+    </div>
+  )
+})
+
 export const Card = ({ children, className = '', padding = 'md' }: { children: React.ReactNode; className?: string; padding?: 'none' | 'sm' | 'md' | 'lg' }) => {
   const paddings = {
     none: 'p-0',

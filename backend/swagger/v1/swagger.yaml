@@ -121,6 +121,9 @@ paths:
                   properties:
                     title:
                       type: string
+                    description:
+                      type: string
+                      nullable: true
                   required:
                   - title
               required:
@@ -152,7 +155,7 @@ paths:
       summary: "#update"
       tags:
       - Sources
-      description: Updates the source title.
+      description: Updates the source title and description.
       parameters: []
       responses:
         '202':
@@ -172,6 +175,9 @@ paths:
                   properties:
                     title:
                       type: string
+                    description:
+                      type: string
+                      nullable: true
               required:
               - source
     delete:

@@ -48,6 +48,7 @@ let importWorkers: TestTextImportWorker[]
 const sourceSummary = (): PublicSource => ({
   id: source.id,
   title: source.title,
+  description: source.description,
   userId: source.userId,
   authorUsername: source.authorUsername,
   termsCount: terms.length,
@@ -745,6 +746,83 @@ describe('published dictionary', () => {
     const actions = userEvent.setup()
     await actions.click(await screen.findByRole('group', { name: `Source: ${source.title}` }))
     expect(await screen.findByRole('heading', { name: source.title })).toBeTruthy()
+  })
+
+  it('creates a source with an optional description', async () => {
+    currentUser = author
+    vi.mocked(api.post).mockResolvedValueOnce({
+      data: { ...source, title: 'New source', description: 'https://www.youtube.com/watch?v=abc123' },
+    })
+    renderSources('/sources/my')
+    const actions = userEvent.setup()
+
+    await actions.type(await screen.findByRole('textbox', { name: 'Source Name' }), 'New source')
+    const description = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Description (optional)' })
+    expect(description.placeholder).toContain('YouTube')
+    expect(description.compareDocumentPosition(screen.getByRole('button', { name: 'Create' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await actions.type(description, 'https://www.youtube.com/watch?v=abc123')
+    await actions.click(screen.getByRole('button', { name: 'Create' }))
+
+    expect(api.post).toHaveBeenCalledWith('/api/v1/sources', {
+      source: { title: 'New source', description: 'https://www.youtube.com/watch?v=abc123' },
+    })
+  })
+
+  it('creates a source without a description', async () => {
+    currentUser = author
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { ...source, title: 'No description' } })
+    renderSources('/sources/my')
+    const actions = userEvent.setup()
+
+    await actions.type(await screen.findByRole('textbox', { name: 'Source Name' }), 'No description')
+    await actions.click(screen.getByRole('button', { name: 'Create' }))
+
+    expect(api.post).toHaveBeenCalledWith('/api/v1/sources', {
+      source: { title: 'No description', description: null },
+    })
+  })
+
+  it('edits a source description from My Sources', async () => {
+    currentUser = author
+    source = { ...source, description: 'Old description' }
+    vi.mocked(api.patch).mockImplementationOnce(async (_, data) => saveSourceSettings((data as { source: Partial<Source> }).source))
+    renderSources('/sources/my', author)
+    const actions = userEvent.setup()
+
+    expect(await screen.findByText('Old description')).toBeTruthy()
+    const card = screen.getByRole('group', { name: `Source: ${source.title}` })
+    await actions.click(within(card).getByRole('button', { name: 'Edit' }))
+    const description = within(card).getByRole<HTMLTextAreaElement>('textbox', { name: 'Description (optional)' })
+    expect(description.value).toBe('Old description')
+    await actions.clear(description)
+    await actions.type(description, 'New description')
+    await actions.click(within(card).getByRole('button', { name: 'Save' }))
+
+    expect(api.patch).toHaveBeenCalledWith(`/api/v1${sourcePath}`, { source: { description: 'New description' } })
+    expect(await screen.findByText('New description')).toBeTruthy()
+  })
+
+  it('edits and displays a source description', async () => {
+    currentUser = author
+    source = { ...source, description: 'Old description' }
+    vi.mocked(api.patch).mockImplementationOnce(async (_, data) => saveSourceSettings((data as { source: Partial<Source> }).source))
+    renderSources()
+    const actions = userEvent.setup()
+
+    expect(await screen.findByText('Old description')).toBeTruthy()
+    await actions.click(await screen.findByRole('button', { name: 'Edit source' }))
+    const description = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Description (optional)' })
+    expect(description.value).toBe('Old description')
+    expect(description.placeholder).toContain('Short description')
+    expect(description.placeholder).toContain('YouTube')
+    await actions.clear(description)
+    await actions.type(description, 'https://www.youtube.com/watch?v=abc123')
+    await actions.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(api.patch).toHaveBeenCalledWith(`/api/v1${sourcePath}`, {
+      source: { description: 'https://www.youtube.com/watch?v=abc123' },
+    })
+    expect(await screen.findByText('https://www.youtube.com/watch?v=abc123')).toBeTruthy()
   })
 
   it('refreshes the catalogue after the author renames a source', async () => {

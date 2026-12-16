@@ -69,7 +69,7 @@ RSpec.describe 'Published dictionaries', type: :request do
     expect(response).to have_http_status(:ok)
     expect(response.headers['Cache-Control']).to include('no-store')
     public_details = {
-      id: source.id, title: source.title, user_id: author.id,
+      id: source.id, title: source.title, description: source.description, user_id: author.id,
       created_at: source.created_at.as_json, author_username: author.username, terms_count: 2
     }
     expect(json_response(response)).to eq(public_details)

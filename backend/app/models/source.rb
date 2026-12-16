@@ -8,6 +8,7 @@ class Source < ApplicationRecord
   validates :title, presence: true
 
   normalizes :title, with: ->(title) { title&.strip }
+  normalizes :description, with: ->(description) { description&.strip.presence }
 
   scope :with_terms_count, lambda {
     select('sources.*', '(SELECT COUNT(*) FROM terms WHERE terms.source_id = sources.id) AS terms_count')
@@ -35,7 +36,7 @@ class Source < ApplicationRecord
     cards = terms.order(:id).pluck(:phrase, :meaning, :priority)
     keys = cards.filter_map { |phrase, meaning| Term.phrase_key(phrase) if meaning.present? }.uniq
     learnt_pairs = RecallMatches.learnt_pairs(new_user, keys)
-    copied_source = new_user.sources.create!(title: title)
+    copied_source = new_user.sources.create!(title: title, description: description)
 
     cards.each do |phrase, meaning, priority|
       copied_source.add_card!({ phrase: phrase, meaning: meaning, priority: priority }, known_pairs: learnt_pairs)
