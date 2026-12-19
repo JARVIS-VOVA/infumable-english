@@ -75,6 +75,19 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks())
 
+describe('practice learning stages', () => {
+  it.each([
+    [1, 3, 2],
+    [2, 4, 3],
+    [1, 5, 2],
+  ])('renders the stage derived from score %i of threshold %i', async (score, threshold, stage) => {
+    cards = [{ ...firstCard, successCount: score, learningThreshold: threshold }, secondCard]
+    renderPractice()
+
+    expect(await screen.findByText(`Learning stage ${stage} of 3`)).toBeTruthy()
+  })
+})
+
 describe('translation updates during practice', () => {
   const blank = { ...secondCard, successCount: 2 }
   const translated = { ...blank, meaning: 'translated definition', successCount: 0}

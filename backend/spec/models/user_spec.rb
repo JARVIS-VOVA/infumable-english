@@ -23,6 +23,18 @@ RSpec.describe User, type: :model do
     it { should validate_uniqueness_of(:email).ignoring_case_sensitivity }
     it { should validate_uniqueness_of(:username).ignoring_case_sensitivity }
 
+    it 'requires a learning threshold of at least three' do
+      expect(build(:user, learning_threshold: 2)).not_to be_valid
+      expect(build(:user, learning_threshold: 3)).to be_valid
+    end
+
+    it 'raises an existing threshold below three to the minimum when loaded' do
+      user = create(:user)
+      user.user_settings.update_column(:learning_threshold, 2)
+
+      expect(user.user_settings.reload.learning_threshold).to eq(3)
+    end
+
     it 'falls back to UTC and logs when the time zone is unknown' do
       allow(Rails.logger).to receive(:warn)
 

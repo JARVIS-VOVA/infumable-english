@@ -35,9 +35,9 @@ RSpec.describe 'api/v1/current_user', type: :request do
           user: {
             type: :object,
             properties: {
-              username: { type: :string }
-            },
-            required: ['username']
+              username: { type: :string },
+              learning_threshold: { type: :integer, minimum: 3, maximum: 2_147_483_647 }
+            }
           }
         },
         required: ['user']
@@ -50,6 +50,32 @@ RSpec.describe 'api/v1/current_user', type: :request do
 
         run_test! do
           expect(current_user.reload.username).to eq('new_name')
+        end
+      end
+
+      response 200, 'updates current user' do
+        let(:current_user) { create(:user, learning_threshold: 3) }
+        let(:auth_user) { current_user }
+        let!(:term) do
+          current_user.sources.create!(title: 'Vocabulary').terms.create!(
+            phrase: 'word', success_count: 2, learnt_at: nil
+          )
+        end
+        let(:user) { { user: { learning_threshold: '5' } } }
+
+        run_test! do
+          expect(current_user.reload.learning_threshold).to eq(5)
+          expect(term.reload).to have_attributes(success_count: 2, learnt_at: nil)
+        end
+      end
+
+      response 422, 'rejects a learning threshold below three' do
+        let(:current_user) { create(:user, learning_threshold: 3) }
+        let(:auth_user) { current_user }
+        let(:user) { { user: { learning_threshold: 2 } } }
+
+        run_test! do
+          expect(current_user.reload.learning_threshold).to eq(3)
         end
       end
 

@@ -17,6 +17,7 @@ import { readSession, saveSession } from './recallSession'
 import { subscribeToTranslationUpdates } from './translationUpdates'
 import { TermProgress } from 'src/features/terms/components/TermProgress'
 import { HiddenText } from 'src/features/shared/components/HiddenText'
+import { getLearningStage } from '../utils/learningStage'
 
 type SessionSummary = {
   answered: number
@@ -445,6 +446,9 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
           <>
           <Card padding="lg" className="space-y-6" aria-busy={isBusy}>
             <TermProgress term={card} />
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              Learning stage {getLearningStage(card.successCount ?? 0, card.learningThreshold ?? 3)} of 3
+            </p>
             <h2 ref={cardHeading} tabIndex={-1} className="text-3xl font-black tracking-tight sm:text-5xl [overflow-wrap:anywhere]">{card.phrase || card.meaning}</h2>
 
             {presentation?.snapshot === null ? (
@@ -497,9 +501,10 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
               {workingSet.map((item, index) => {
                 const score = item.card.successCount ?? 0
                 const threshold = item.card.learningThreshold ?? 3
-                const color = score * 3 >= threshold * 2
+                const stage = getLearningStage(score, threshold)
+                const color = stage === 3
                   ? 'bg-emerald-500 border-emerald-600'
-                  : score * 3 >= threshold
+                  : stage === 2
                     ? 'bg-amber-400 border-amber-500'
                     : 'bg-white border-slate-400 dark:border-white/60'
                 return (

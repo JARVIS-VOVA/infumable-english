@@ -11,7 +11,7 @@ export function LearningSettings({ user }: { user: AuthUser }) {
   const threshold = user.learningThreshold ?? 3
   const value = draft ?? String(threshold)
   const count = Number(value)
-  const valid = Number.isInteger(count) && count > 0 && count <= 2_147_483_647
+  const valid = Number.isInteger(count) && count >= 3 && count <= 2_147_483_647
 
   return (
     <section className="glass-card p-6 sm:p-8 rounded-3xl space-y-5">
@@ -29,7 +29,7 @@ export function LearningSettings({ user }: { user: AuthUser }) {
           <input
             id="learning-threshold"
             type="number"
-            min={1}
+            min={3}
             max={2_147_483_647}
             required
             value={value}

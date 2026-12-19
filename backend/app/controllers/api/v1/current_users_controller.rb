@@ -14,6 +14,11 @@ class Api::V1::CurrentUsersController < ApplicationController
 
     user_params = params.require(:user)
     raise ActionController::ParameterMissing, :user unless user_params.is_a?(ActionController::Parameters)
+    if user_params.key?(:learning_threshold) && !valid_learning_threshold?(user_params[:learning_threshold])
+      return render json: { errors: ['Learning threshold must be an integer of at least 3'] },
+                    status: :unprocessable_content
+    end
+
     language = user_params[:translation_language]
     unless language.nil? || language.is_a?(String)
       return render json: { errors: ['Translation language must be a language code or null'] },
@@ -28,6 +33,16 @@ class Api::V1::CurrentUsersController < ApplicationController
   end
 
   private
+
+  def valid_learning_threshold?(value)
+    threshold =
+      case value
+      when Integer then value
+      when String then value.to_i if value.match?(/\A\d+\z/)
+      end
+
+    threshold&.between?(3, 2_147_483_647)
+  end
 
   def update_current_user(attributes)
     return current_user.update(attributes) unless LOCKED_SETTINGS_ATTRIBUTES.any? { |name| attributes.key?(name) }

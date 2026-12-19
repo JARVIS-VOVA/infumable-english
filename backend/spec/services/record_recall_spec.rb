@@ -8,18 +8,19 @@ RSpec.describe RecordRecall do
   let(:term) { source.terms.create!(phrase: 'King') }
 
   it 'increments remember, applies the user threshold, and returns learnt words on forgot', :aggregate_failures do
-    owner.update!(learning_threshold: 2)
-
     freeze_time do
       record(term, 'remember')
       expect(term.reload).to have_attributes(success_count: 1, learnt_at: nil, last_reviewed_at: Time.current)
       travel 1.minute
+      expect(record(term, 'remember')).to include(newly_learnt: false)
+      expect(term.reload).to have_attributes(success_count: 2, learnt_at: nil)
+      travel 1.minute
       expect(record(term, 'remember')).to include(newly_learnt: true)
-      expect(term.reload).to have_attributes(success_count: 2, learnt_at: Time.current)
+      expect(term.reload).to have_attributes(success_count: 3, learnt_at: Time.current)
 
       travel 1.minute
       expect(record(term, 'forgot')).to include(returned_to_learning: true)
-      expect(term.reload).to have_attributes(success_count: 1, learnt_at: nil, last_reviewed_at: Time.current)
+      expect(term.reload).to have_attributes(success_count: 2, learnt_at: nil, last_reviewed_at: Time.current)
       2.times { record(term, 'forgot') }
       expect(term.reload.success_count).to eq(0)
     end
@@ -37,12 +38,16 @@ RSpec.describe RecordRecall do
 
   it 'uses a changed threshold for unlearnt words on their next answer without changing learnt words',
      :aggregate_failures do
-    term.update!(success_count: 1)
-    learnt = source.terms.create!(phrase: 'Book', success_count: 3, learnt_at: Time.current)
-    owner.update!(learning_threshold: 2)
+    term.update!(success_count: 4)
+    learnt = source.terms.create!(phrase: 'Book', success_count: 5, learnt_at: 1.hour.ago)
+    learnt_at = learnt.reload.learnt_at
+    owner.update!(learning_threshold: 5)
 
+    expect(term.reload).to have_attributes(success_count: 4, learnt_at: nil)
+    expect(learnt.reload).to have_attributes(success_count: 5, learnt_at:)
     expect(record(term, 'remember')).to include(newly_learnt: true)
-    expect(learnt.reload.learnt_at).to be_present
+    expect(term.reload).to have_attributes(success_count: 5, learnt_at: be_present)
+    expect(learnt.reload).to have_attributes(success_count: 5, learnt_at:)
   end
 
   def record(card, answer, channel: 'web', snapshot: nil)

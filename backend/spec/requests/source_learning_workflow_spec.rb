@@ -41,7 +41,7 @@ RSpec.describe 'Source learning workflow', type: :request do
     jon = translate_with_retry([cards.fetch('Jon'), bank, cards.fetch('King')])
     expect(legacy.reload.attributes).to eq(legacy_state)
 
-    owner.update!(learning_threshold: 2)
+    owner.update!(learning_threshold: 3)
     first = present_card
     expect(first.fetch(:card)).to include(jon.slice(:id, :meaning), success_count: 0, learnt_at: nil)
     expect(remember(first).fetch(:card)).to include(success_count: 1, learnt_at: nil)
@@ -50,14 +50,16 @@ RSpec.describe 'Source learning workflow', type: :request do
     full = present_card
     expect(full.dig(:card, :id)).to eq(jon.fetch(:id))
     expect(full.fetch(:progress)).to include(learning_count: 10, new_count: 12, learnt_count: 1)
-    expect(remember(full)).to include(newly_learnt: true, card: a_hash_including(success_count: 2))
+    expect(remember(full)).to include(newly_learnt: false, card: a_hash_including(success_count: 2))
+    nearly_learnt = present_card(previous_snapshot: full.fetch(:snapshot))
+    expect(remember(nearly_learnt)).to include(newly_learnt: true, card: a_hash_including(success_count: 3))
 
-    replacement = present_card(answered_snapshot: full.fetch(:snapshot))
+    replacement = present_card(answered_snapshot: nearly_learnt.fetch(:snapshot))
     expect(replacement.fetch(:card)).to include(phrase: other_words[11].capitalize, success_count: 0)
     subscription = enable_reminders
     notification = remind(bank)
     expect(recall_from_notification(notification)).to include(
-      id: bank.fetch(:id), learnt: true, success_count: 2
+      id: bank.fetch(:id), learnt: false, success_count: 2
     )
     expect(legacy.reload.attributes).to eq(legacy_state)
     expect(http).to have_received(:request).with(instance_of(Net::HTTP::Post)).twice

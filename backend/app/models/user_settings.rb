@@ -5,10 +5,12 @@ class UserSettings < ApplicationRecord
   belongs_to :user, inverse_of: :user_settings
 
   scope :enabled, -> { where(notifications_enabled: true) }
+  after_find :enforce_minimum_learning_threshold
 
   validates :notification_allowed_start_hour, :notification_allowed_end_hour,
             numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 23 }
-  validates :learning_threshold, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 2_147_483_647 }
+  validates :learning_threshold,
+            numericality: { only_integer: true, greater_than_or_equal_to: 3, less_than_or_equal_to: 2_147_483_647 }
   normalizes :translation_language, with: ->(language) { language&.strip&.downcase.presence }
 
   validates :translation_language, format: { with: TRANSLATION_LANGUAGE_FORMAT,
@@ -30,5 +32,11 @@ class UserSettings < ApplicationRecord
     else
       local_hour >= notification_allowed_start_hour || local_hour < notification_allowed_end_hour
     end
+  end
+
+  private
+
+  def enforce_minimum_learning_threshold
+    self.learning_threshold = 3 if learning_threshold < 3
   end
 end

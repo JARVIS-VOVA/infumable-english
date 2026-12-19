@@ -43,8 +43,10 @@ paths:
                   properties:
                     username:
                       type: string
-                  required:
-                  - username
+                    learning_threshold:
+                      type: integer
+                      minimum: 3
+                      maximum: 2147483647
               required:
               - user
   "/api/v1/sessions":
