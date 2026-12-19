@@ -179,7 +179,9 @@ it('reads the fresh server result on the new page without replaying an in-flight
     finishTranslation()
   })
   renderApp('/sources/17')
-  await screen.findByText('узбережжя')
+  expect(screen.queryByText('узбережжя')).toBeNull()
+  await user.click(await screen.findByRole('button', { name: 'Reveal meaning of shore' }))
+  expect(screen.getByText('узбережжя')).toBeTruthy()
   expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select for translation: shore' }).checked).toBe(false)
   expect(writes()).toHaveLength(1)
 })
@@ -311,8 +313,11 @@ it.each([
   expect(screen.queryByRole('heading', { name: 'No internet connection' })).toBeNull()
 
   fail = false
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }))
-  await screen.findByText('берег')
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(screen.queryByText('берег')).toBeNull()
+  await user.click(await screen.findByRole('button', { name: 'Reveal meaning of shore' }))
+  expect(screen.getByText('берег')).toBeTruthy()
   expect(reloadPage).not.toHaveBeenCalled()
 })
 
@@ -420,7 +425,11 @@ it.each([
 
     await user.click(translate)
     await screen.findByText('0 translated, 1 skipped (already translated or changed), 1 without a usable result.')
-    if (renameSkipped) expect(screen.getByText('Manual correction')).toBeTruthy()
+    if (renameSkipped) {
+      expect(screen.queryByText('Manual correction')).toBeNull()
+      await user.click(screen.getByRole('button', { name: 'Reveal meaning of coast' }))
+      expect(screen.getByText('Manual correction')).toBeTruthy()
+    }
     expect(posts).toBe(2)
 
     await user.click(translate)

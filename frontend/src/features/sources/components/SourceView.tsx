@@ -27,6 +27,7 @@ import { SourceDuplicates } from './SourceDuplicates'
 import { TextImportForm } from './TextImportForm'
 import { TermProgress } from 'src/features/terms/components/TermProgress'
 import { SpeakButton } from 'src/features/shared/components/SpeakButton'
+import { HiddenText } from 'src/features/shared/components/HiddenText'
 import { TermRecallButtons } from 'src/features/shared/components/TermRecallButtons'
 import { DeleteButton, EditButton } from 'src/features/shared/components/ActionIconButtons'
 import { useDictionaryLearning } from './useDictionaryLearning'
@@ -775,7 +776,11 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                                   )}
                                   <p className="font-semibold text-base text-slate-900 dark:text-white [overflow-wrap:anywhere]">{term.phrase || term.meaning}</p>
                                 </div>
-                                {term.phrase && term.meaning && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 [overflow-wrap:anywhere]">{term.meaning}</p>}
+                                {term.phrase && term.meaning && (
+                                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 [overflow-wrap:anywhere]">
+                                    <HiddenText text={term.meaning} label={`meaning of ${term.phrase}`} />
+                                  </p>
+                                )}
                                 <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                                   {term.observedFrequency == null
                                     ? 'Priority unknown'

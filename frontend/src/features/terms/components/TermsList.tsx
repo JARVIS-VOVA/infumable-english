@@ -14,6 +14,7 @@ import { PaginationControls } from 'src/features/shared/components/PaginationCon
 import toast from 'react-hot-toast'
 import { RequestState } from 'src/features/shared/components/RequestState'
 import { SpeakButton } from 'src/features/shared/components/SpeakButton'
+import { HiddenText } from 'src/features/shared/components/HiddenText'
 import { TranslateTermButton } from './TranslateTermButton'
 import { getApiErrorStatus, isApiAccessError } from 'src/lib/apiError'
 import type { Term } from '../types'
@@ -305,7 +306,9 @@ const TermActions = ({
 const TermDetails = ({ term, actions }: { term: Term; actions: React.ReactNode }) => (
   <>
     <div>
-      <p className="text-sm leading-snug text-slate-400 [overflow-wrap:anywhere]">{term.meaning}</p>
+      <p className="text-sm leading-snug text-slate-400 [overflow-wrap:anywhere]">
+        <HiddenText text={term.meaning} label={term.phrase ? `meaning of ${term.phrase}` : 'meaning'} />
+      </p>
     </div>
     {term.example && (
       <div className="px-2">

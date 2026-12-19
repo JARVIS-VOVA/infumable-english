@@ -16,6 +16,7 @@ import {
 import { readSession, saveSession } from './recallSession'
 import { subscribeToTranslationUpdates } from './translationUpdates'
 import { TermProgress } from 'src/features/terms/components/TermProgress'
+import { HiddenText } from 'src/features/shared/components/HiddenText'
 
 type SessionSummary = {
   answered: number
@@ -462,11 +463,15 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
               </form>
             ) : (
               <>
-                <div className="min-h-16 text-lg [overflow-wrap:anywhere]" aria-hidden={Boolean(card.meaning && card.phrase) && !revealed}>
+                <div className="min-h-16 text-lg [overflow-wrap:anywhere]">
                   {card.meaning && card.phrase ? (
-                    <div id="practice-definition" className={`${revealed ? 'visible opacity-100' : 'invisible opacity-0'} transition-opacity duration-150`}>
-                      {card.meaning}
-                    </div>
+                    <HiddenText
+                      text={card.meaning}
+                      label="definition"
+                      revealed={revealed}
+                      onToggle={setRevealed}
+                      disabled={blocked}
+                    />
                   ) : !card.meaning && (
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm text-slate-600 dark:text-slate-300">No definition yet.</span>
@@ -479,12 +484,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
                     </div>
                   )}
                 </div>
-                <div className={`grid gap-3 ${card.meaning && card.phrase ? 'grid-cols-3' : 'grid-cols-2'}`}>
-                  {card.meaning && card.phrase && (
-                    <Button variant="ghost" aria-expanded={revealed} aria-controls="practice-definition" disabled={blocked} onClick={() => setRevealed(!revealed)} className="max-sm:px-2">
-                      {revealed ? 'Hide definition' : 'Reveal definition'}
-                    </Button>
-                  )}
+                <div className="grid gap-3 grid-cols-2">
                   <Button variant="outline" disabled={blocked} onClick={() => answer('forgot')} className="max-sm:px-3">Forgot</Button>
                   <Button disabled={blocked} onClick={() => answer('remember')} className="max-sm:px-3">Remember</Button>
                 </div>

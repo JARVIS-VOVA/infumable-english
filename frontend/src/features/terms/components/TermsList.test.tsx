@@ -59,9 +59,18 @@ function renderTerms(path: string) {
 
 it('opens a specific term as an ordinary dictionary card', async () => {
   renderTerms('/terms?term_id=7')
+  const user = userEvent.setup()
 
   expect(await screen.findByRole('heading', { name: 'hello' })).toBeTruthy()
+  expect(screen.queryByText('привіт')).toBeNull()
+  const reveal = screen.getByRole('button', { name: 'Reveal meaning of hello' })
+  expect(reveal.textContent).toBe('*'.repeat('привіт'.length))
+  expect(reveal.getAttribute('aria-expanded')).toBe('false')
+  await user.click(reveal)
   expect(screen.getByText('привіт')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Hide meaning of hello' }).getAttribute('aria-expanded')).toBe('true')
+  await user.click(screen.getByRole('button', { name: 'Hide meaning of hello' }))
+  expect(screen.queryByText('привіт')).toBeNull()
   expect(screen.getByRole('button', { name: 'Remember once' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Already know' })).toBeTruthy()
   expect(screen.queryByText('Selected word')).toBeNull()
@@ -131,9 +140,36 @@ it('shows the upcoming queue from the notification scope', async () => {
 
   expect(await screen.findByRole('heading', { name: 'Your next 10 words' })).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'hello' })).toBeTruthy()
+  expect(screen.queryByText('привіт')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Reveal meaning of hello' })).toBeTruthy()
   expect(api.get).toHaveBeenCalledWith('/api/v1/terms', expect.objectContaining({
     params: expect.objectContaining({ scope: 'upcoming' }),
   }))
+})
+
+it('hides meanings by default in both dictionary tabs and reveals them on click', async () => {
+  const otherReads = vi.mocked(api.get).getMockImplementation()!
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url === '/api/v1/terms') {
+      const learnt = (config?.params as { learnt?: boolean } | undefined)?.learnt
+      const currentTerm = { ...term, meaning: learnt ? 'вивчено' : 'привіт' }
+      return { data: { data: [currentTerm], meta: { currentPage: 1, totalPages: 1, totalCount: 1 } } }
+    }
+    return otherReads(url, config)
+  })
+  renderTerms('/terms')
+  const user = userEvent.setup()
+
+  expect(await screen.findByRole('heading', { name: 'hello' })).toBeTruthy()
+  expect(screen.queryByText('привіт')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Reveal meaning of hello' }))
+  expect(screen.getByText('привіт')).toBeTruthy()
+
+  await user.click(screen.getByRole('button', { name: 'Learnt' }))
+  expect(await screen.findByRole('button', { name: 'Reveal meaning of hello' })).toBeTruthy()
+  expect(screen.queryByText('вивчено')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Reveal meaning of hello' }))
+  expect(screen.getByText('вивчено')).toBeTruthy()
 })
 
 it('explains how to fill an empty upcoming queue', async () => {
@@ -177,7 +213,10 @@ it('translates a dictionary word with the default connected provider and shows t
     model: providerKey.defaultModel,
     cards: [{ id: term.id, phrase: term.phrase }],
   })
-  expect(await screen.findByText('переклад')).toBeTruthy()
+  const reveal = await screen.findByRole('button', { name: 'Reveal meaning of hello' })
+  expect(screen.queryByText('переклад')).toBeNull()
+  await user.click(reveal)
+  expect(screen.getByText('переклад')).toBeTruthy()
 })
 
 it('filters dictionary words by search and resets to the first page', async () => {
