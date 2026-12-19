@@ -86,6 +86,27 @@ describe('practice learning stages', () => {
 
     expect(await screen.findByText(`Learning stage ${stage} of 3`)).toBeTruthy()
   })
+
+  it('shows the translation and hides the word in the reverse stage', async () => {
+    cards = [{ ...firstCard, successCount: 3, learningThreshold: 9 }, secondCard]
+    renderPractice()
+
+    expect(await screen.findByRole('heading', { name: 'first definition' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'word one' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Reveal word' })).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reveal word' }))
+    expect(screen.getByRole('button', { name: 'Hide word' }).textContent).toBe('word one')
+  })
+
+  it('toggles a hidden word with Space in reverse stage', async () => {
+    cards = [{ ...firstCard, successCount: 1, learningThreshold: 5 }, secondCard]
+    renderPractice()
+
+    await screen.findByRole('heading', { name: 'first definition' })
+    fireEvent.keyDown(window, { code: 'Space' })
+    expect(await screen.findByRole('button', { name: 'Hide word' })).toBeTruthy()
+  })
 })
 
 describe('translation updates during practice', () => {
@@ -362,14 +383,14 @@ describe('scheduled practice', () => {
     vi.mocked(api.post).mockResolvedValueOnce({ data: { card: forgotten, newlyLearnt: false, returnedToLearning: false } })
     await actions.click(screen.getByRole('button', { name: 'Forgot' }))
     expect(api.post).toHaveBeenCalledWith(answerPath, { snapshot: 'snapshot-1', answer: 'forgot' })
-    const revealSecond = await screen.findByRole('button', { name: 'Reveal definition' })
-    expect(screen.getByRole('heading', { name: 'bank' })).toBeTruthy()
+    const revealSecond = await screen.findByRole('button', { name: 'Reveal word' })
+    expect(screen.getByRole('heading', { name: 'берег' })).toBeTruthy()
     expect(screen.getByText('Score 1 / 3')).toBeTruthy()
-    expect(screen.queryByText('берег')).toBeNull()
+    expect(screen.queryByText('bank')).toBeNull()
     expect(screen.getByText('bank — банк. Score after this answer: 1 / 3.')).toBeTruthy()
     expect(screen.queryByText(/Returned to learning/)).toBeNull()
     await actions.click(revealSecond)
-    expect(screen.getByText('берег')).toBeTruthy()
+    expect(screen.getByText('bank')).toBeTruthy()
     expect(api.post).toHaveBeenCalledTimes(3)
 
     vi.mocked(api.post).mockResolvedValueOnce({ data: { card: remembered, newlyLearnt: false } })

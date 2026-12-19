@@ -410,6 +410,8 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
   }
 
   const hideCard = !online || !connectionChecked
+  const learningStage = card ? getLearningStage(card.successCount ?? 0, card.learningThreshold ?? 3) : 1
+  const reverseStage = learningStage === 2 && Boolean(card?.phrase && card?.meaning)
   const retryCard = () => {
     void loadCard(getResumeSnapshot())
   }
@@ -447,9 +449,15 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
           <Card padding="lg" className="space-y-6" aria-busy={isBusy}>
             <TermProgress term={card} />
             <p className="text-sm text-slate-600 dark:text-slate-300">
-              Learning stage {getLearningStage(card.successCount ?? 0, card.learningThreshold ?? 3)} of 3
+              Learning stage {learningStage} of 3
             </p>
-            <h2 ref={cardHeading} tabIndex={-1} className="text-3xl font-black tracking-tight sm:text-5xl [overflow-wrap:anywhere]">{card.phrase || card.meaning}</h2>
+            {reverseStage ? (
+              <h2 ref={cardHeading} tabIndex={-1} className="text-3xl font-black tracking-tight sm:text-5xl [overflow-wrap:anywhere]">
+                {card.meaning}
+              </h2>
+            ) : (
+              <h2 ref={cardHeading} tabIndex={-1} className="text-3xl font-black tracking-tight sm:text-5xl [overflow-wrap:anywhere]">{card.phrase || card.meaning}</h2>
+            )}
 
             {presentation?.snapshot === null ? (
               <div className="space-y-4">
@@ -468,7 +476,15 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
             ) : (
               <>
                 <div className="min-h-16 text-lg [overflow-wrap:anywhere]">
-                  {card.meaning && card.phrase ? (
+                  {reverseStage ? (
+                    <HiddenText
+                      text={card.phrase}
+                      label="word"
+                      revealed={revealed}
+                      onToggle={setRevealed}
+                      disabled={blocked}
+                    />
+                  ) : card.meaning && card.phrase ? (
                     <HiddenText
                       text={card.meaning}
                       label="definition"
@@ -524,7 +540,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
           <div className="mx-auto w-fit space-y-1 text-left text-sm text-slate-600 dark:text-slate-300">
             <p><kbd className="rounded border px-1">←</kbd> Previous word; from the first, go to the last.</p>
             <p><kbd className="rounded border px-1">→</kbd> Next word; from the last, go to the first.</p>
-            <p><kbd className="rounded border px-1">Space</kbd> Show or hide the definition.</p>
+            <p><kbd className="rounded border px-1">Space</kbd> Show or hide {reverseStage ? 'the word' : 'the definition'}.</p>
             <p><kbd className="rounded border px-1">Enter</kbd> Remember.</p>
             <p><kbd className="rounded border px-1">Esc</kbd> Forgot.</p>
           </div>

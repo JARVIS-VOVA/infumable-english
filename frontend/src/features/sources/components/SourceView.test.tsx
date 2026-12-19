@@ -1660,7 +1660,7 @@ describe('published dictionary', () => {
 
     await actions.click(screen.getByRole('link', { name: 'Open My Sources' }))
     await choosePractice(1, otherSource.title)
-    await screen.findByRole('heading', { name: otherCard.phrase })
+    await screen.findByRole('heading', { name: otherCard.meaning })
     expect(screen.queryByRole('heading', { name: originalCard.phrase })).toBeNull()
     expect(screen.getByText('0 answered')).toBeTruthy()
     expect(screen.getByText('0 learnt this session')).toBeTruthy()
