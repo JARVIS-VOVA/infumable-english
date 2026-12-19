@@ -153,7 +153,7 @@ class Api::V1::TermsController < ApplicationController
   end
 
   def query_options
-    options = params.permit(:user_id, :source_id)
+    options = params.permit(:user_id, :source_id, :search)
     options[:learnt] = params[:learnt] if params.key?(:learnt)
     options
   end

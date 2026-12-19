@@ -13,6 +13,8 @@ class TermsQuery
     if @options.key?(:learnt)
       terms = terms.with_learnt_status(ActiveModel::Type::Boolean.new.cast(@options[:learnt]))
     end
+    search = @options[:search].to_s.strip
+    terms = terms.matching_search(search) if search.present?
     terms.in_review_order
   end
 end

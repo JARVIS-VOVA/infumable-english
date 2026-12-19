@@ -34,7 +34,7 @@ const textImportsPath = '/api/v1/text_imports'
 const uploadTextLabel = 'Upload TXT, SRT, VTT, or EPUB files'
 const otherSourcePath = '/sources/20'
 const sourceRequestParams = (params: unknown) => (
-  (params ?? {}) as { page?: number; learnt?: boolean }
+  (params ?? {}) as { page?: number; learnt?: boolean; search?: string }
 )
 const otherSource: Source = {
   id: 20, title: 'Another source', userId: author.id,
@@ -235,8 +235,12 @@ beforeEach(() => {
         } }
       }
       case sourceTermsPath: {
-        const { page, learnt } = sourceRequestParams(config?.params)
-        const filtered = isOwner ? terms.filter((term) => !!term.learnt === learnt) : terms
+        const { page, learnt, search } = sourceRequestParams(config?.params)
+        const query = search?.toLowerCase()
+        const filtered = (isOwner ? terms.filter((term) => !!term.learnt === learnt) : terms)
+          .filter((term) => !query ||
+            term.phrase?.toLowerCase().includes(query) ||
+            term.meaning?.toLowerCase().includes(query))
         const totalPages = Math.max(1, Math.ceil(filtered.length / 20))
         const currentPage = Math.min(Number(page), totalPages)
         return {
@@ -938,6 +942,67 @@ describe('published dictionary', () => {
       .filter(([url]) => url === sourceTermsPath)
       .map(([, config]) => config?.params)
     expect(requestedPages).toEqual([{ page: 1 }, { page: 2 }])
+  })
+
+  it('searches owner terms on the server and resets to the first page', async () => {
+    currentUser = author
+    terms = numberedTerms(23).map((term) => ({ ...term, learnt: false }))
+    renderSources()
+    const actions = userEvent.setup()
+
+    expect(await screen.findByText('word 1')).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('word 21')
+    expect(screen.getByRole('searchbox', { name: 'Search terms' })).toBeTruthy()
+
+    await actions.type(screen.getByRole('searchbox', { name: 'Search terms' }), 'word 2')
+    expect(screen.getByRole('status', { name: 'Searching terms' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Loading terms…' })).toBeTruthy()
+    expect(screen.queryByText('word 21')).toBeNull()
+    expect(api.get).not.toHaveBeenCalledWith(sourceTermsPath, expect.objectContaining({
+      params: { page: 1, learnt: false, search: 'word 2' },
+    }))
+
+    expect(await screen.findByText('word 2', undefined, { timeout: 3000 })).toBeTruthy()
+    await waitFor(() => expect(api.get).toHaveBeenLastCalledWith(sourceTermsPath, expect.objectContaining({
+      params: { page: 1, learnt: false, search: 'word 2' },
+    })), { timeout: 3000 })
+    expect(screen.queryByText('word 1')).toBeNull()
+  })
+
+  it('searches public source terms for a reader and shows a search empty state', async () => {
+    terms = [
+      { id: 1, phrase: 'Hola mundo', meaning: 'hello', sourceId: source.id },
+      { id: 2, phrase: 'adios', meaning: 'bye', sourceId: source.id },
+    ]
+    renderSources()
+    const actions = userEvent.setup()
+
+    expect(await screen.findByText('Hola mundo')).toBeTruthy()
+    const search = screen.getByRole('searchbox', { name: 'Search terms' })
+    await actions.type(search, 'hello')
+    expect(screen.getByRole('status', { name: 'Searching terms' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Loading terms…' })).toBeTruthy()
+    expect(screen.queryByText('adios')).toBeNull()
+
+    await waitFor(() => expect(api.get).toHaveBeenLastCalledWith(sourceTermsPath, expect.objectContaining({
+      params: { page: 1, search: 'hello' },
+    })), { timeout: 3000 })
+    await waitFor(() => expect(screen.queryByText('adios')).toBeNull())
+    expect(screen.getByText('Hola mundo')).toBeTruthy()
+
+    await actions.clear(search)
+    await actions.type(search, 'nothing')
+    expect(await screen.findByText('No terms match your search.', undefined, { timeout: 3000 })).toBeTruthy()
+  })
+
+  it('hides the source term search in focused card details', async () => {
+    currentUser = author
+    terms = [{ ...numberedTerms(1)[0], learnt: false, lastReviewedAt: null }]
+    renderSources(`${sourcePath}?term_id=1`)
+
+    expect(await screen.findByRole('heading', { name: 'Card details' })).toBeTruthy()
+    expect(screen.queryByRole('searchbox', { name: 'Search terms' })).toBeNull()
   })
 
   it('gives a reader a neutral empty state', async () => {
@@ -1789,7 +1854,7 @@ describe('published dictionary', () => {
       phase = 'stale'
       let preDisconnectRead!: Promise<void>
       act(() => {
-        preDisconnectRead = client.refetchQueries({ queryKey: ['source', 10, author.id, 'terms', 1, true], exact: true })
+        preDisconnectRead = client.refetchQueries({ queryKey: ['source', 10, author.id, 'terms', 1, true, undefined], exact: true })
       })
       await waitFor(() => expect(staleSignal).toBeDefined())
       act(() => onlineManager.setOnline(false))

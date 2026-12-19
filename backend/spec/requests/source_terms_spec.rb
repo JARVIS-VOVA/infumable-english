@@ -241,6 +241,53 @@ RSpec.describe 'Source terms pagination', type: :request do
                                      new_count: 0, untranslated_count: 0)
   end
 
+  it 'filters source terms by search across phrase and meaning case-insensitively', :aggregate_failures do
+    phrase_match = create_term(phrase: 'Hola mundo', meaning: 'hello')
+    meaning_match = create_term(phrase: 'saludo', meaning: 'HOLA amigo', learnt_at: 1.day.ago)
+    create_term(phrase: 'adios', meaning: 'bye')
+
+    get "#{source_path}/terms", params: { search: 'hOlA' }
+
+    expect(response).to have_http_status(:ok)
+    expect(json_response[:data].pluck(:id)).to contain_exactly(phrase_match.id, meaning_match.id)
+    expect(json_response[:meta]).to include(total_count: 2)
+
+    get "#{source_path}/terms", params: { search: 'hola', learnt: false }
+
+    expect(json_response[:data].pluck(:id)).to contain_exactly(phrase_match.id)
+  end
+
+  it 'filters public source terms by search without exposing learning fields' do
+    reader = create(:user)
+    create_term(phrase: 'Hola mundo', meaning: 'hello')
+    create_term(phrase: 'adios', meaning: 'bye')
+    post '/api/v1/sessions', params: { session: { email: reader.email, password: reader.password } }, as: :json
+
+    get "#{source_path}/terms", params: { search: 'MUNDO' }
+
+    expect(response).to have_http_status(:ok)
+    expect(json_response[:data].pluck(:phrase)).to eq(['Hola mundo'])
+    expect(json_response[:data].sole).not_to have_key(:learning_snapshot)
+  end
+
+  it 'treats wildcard characters in source term search literally', :aggregate_failures do
+    literal = create_term(phrase: '100% done', meaning: 'complete')
+    create_term(phrase: '1000 done', meaning: 'complete')
+    create_term(phrase: 'under_score', meaning: 'flag')
+
+    get "#{source_path}/terms", params: { search: '%' }
+    expect(json_response[:data].pluck(:id)).to eq([literal.id])
+
+    get "#{source_path}/terms", params: { search: '_' }
+    expect(json_response[:data].pluck(:phrase)).to eq(['Under_score'])
+
+    get "#{source_path}/terms", params: { search: 'no-match' }
+    expect(json_response[:data]).to be_empty
+
+    get "#{source_path}/terms", params: { search: '   ' }
+    expect(json_response[:meta]).to include(total_count: 3)
+  end
+
   it 'uses the first page for malformed pagination parameters', :aggregate_failures do
     get "#{source_path}/terms", params: { page: ['invalid'], per_page: -1, limit: -1 }
 

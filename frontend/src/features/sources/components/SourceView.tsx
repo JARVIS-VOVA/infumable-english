@@ -31,9 +31,10 @@ import { TermRecallButtons } from 'src/features/shared/components/TermRecallButt
 import { DeleteButton, EditButton } from 'src/features/shared/components/ActionIconButtons'
 import { useDictionaryLearning } from './useDictionaryLearning'
 import { useSourceTranslation } from './useSourceTranslation'
-import { ArrowLeft, Languages, RotateCcw } from 'lucide-react'
+import { ArrowLeft, Languages, Loader2, RotateCcw } from 'lucide-react'
 import { MAX_TRANSLATION_CARDS } from '../api/translateSourceSelection'
 import { SourceProgressSummary } from './SourceProgressSummary'
+import { useDebouncedValue } from 'src/features/shared/hooks/useDebouncedValue'
 
 type TermsTab = 'unlearned' | 'learnt' | 'duplicates'
 type SourceSettings = { title: string; description: string }
@@ -64,6 +65,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
   const [importError, setImportError] = React.useState('')
   const [isParsingImportFile, setIsParsingImportFile] = React.useState(false)
   const [termsPage, setTermsPage] = React.useState(1)
+  const [termsSearch, setTermsSearch] = React.useState('')
   const [termsAccessBlocked, setTermsAccessBlocked] = React.useState(false)
   const isLoading = !isFetchedAfterMount && !error
   const learntCount = source?.learntCount
@@ -76,15 +78,19 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
   const checkingPublishedSource = canLoadTerms && !isOwner && !isCurrentRead(queryClient, sourceKey(sourceId, viewerId), source)
   const showDuplicates = isOwner && activeTermsTab === 'duplicates'
   const learntFilter = isOwner ? activeTermsTab === 'learnt' : undefined
+  const searchFilter = termsSearch.trim() || undefined
+  const debouncedSearchFilter = useDebouncedValue(searchFilter, 2000)
+  const isSearchPending = !showFocusedTerm && searchFilter !== debouncedSearchFilter
   const {
     data: termsResult,
     error: termsError,
     isSuccess: termsReadSucceeded,
     isFetching: isFetchingTerms,
     refetch: refetchTerms,
-  } = useSourceTerms(sourceId, viewerId, termsPage, learntFilter, canLoadTerms && !showDuplicates && !showFocusedTerm)
+  } = useSourceTerms(sourceId, viewerId, termsPage, learntFilter, debouncedSearchFilter, canLoadTerms && !showDuplicates && !showFocusedTerm && searchFilter === debouncedSearchFilter)
+  const isSearchingTerms = !showFocusedTerm && (searchFilter !== debouncedSearchFilter || isFetchingTerms)
   const focusedRead = useSourceTerm(sourceId, viewerId, focusedTermId, canLoadTerms && isOwner)
-  const termsAreCurrent = isOwner || isCurrentRead(queryClient, sourceTermsKey(sourceId, viewerId, termsPage, learntFilter), termsResult)
+  const termsAreCurrent = isOwner || isCurrentRead(queryClient, sourceTermsKey(sourceId, viewerId, termsPage, learntFilter, debouncedSearchFilter), termsResult)
   const termsResponse = termsAreCurrent ? termsResult?.page : undefined
   const termsMeta = termsResponse?.meta
   const fallbackPage = termsResult?.fallbackPage
@@ -104,7 +110,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
   const skippedCount = translationResults.filter(({ outcome }) => outcome === 'skipped').length
   const failedCount = translationResults.filter(({ outcome }) => outcome === 'failed').length
   const activeEditor = isOwner && !cardUnavailable ? editingTerm : null
-  const listedTerms = showFocusedTerm ? (focusedTerm ? [focusedTerm] : []) : (termsError ? [] : (termsResponse?.data ?? []))
+  const listedTerms = showFocusedTerm ? (focusedTerm ? [focusedTerm] : []) : (termsError || isSearchPending ? [] : (termsResponse?.data ?? []))
   const displayedTerms = activeEditor && !listedTerms.some((term) => term.id === activeEditor.id)
     ? [activeEditor, ...listedTerms]
     : listedTerms
@@ -215,7 +221,7 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
     if (!isOwner || accessLost || !isOnline() || !isCurrentRead(queryClient, sourceKey(sourceId, viewerId), source)) return false
     if (showDuplicates) return true
     if (showFocusedTerm) return !!focusedTerm && isCurrentRead(queryClient, sourceTermKey(sourceId, viewerId, focusedTermId), focusedRead.data)
-    return !!termsResponse && isCurrentRead(queryClient, sourceTermsKey(sourceId, viewerId, termsPage, learntFilter), termsResult)
+    return !!termsResponse && isCurrentRead(queryClient, sourceTermsKey(sourceId, viewerId, termsPage, learntFilter, debouncedSearchFilter), termsResult)
   }
   const learning = useDictionaryLearning(sourceId, viewerId, hasCurrentLearningReads)
 
@@ -351,6 +357,12 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
   const changeTermsPage = (page: number) => {
     setEditingTerm(null)
     setTermsPage(page)
+  }
+
+  const changeTermsSearch = (value: string) => {
+    setEditingTerm(null)
+    setTermsPage(1)
+    setTermsSearch(value)
   }
 
   const selectTermsTab = (tab: TermsTab) => {
@@ -625,6 +637,24 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                     </Link>
                   )}
                 </div>
+                {!showFocusedTerm && (
+                  <div className="relative mb-4 w-full sm:max-w-sm">
+                    <Input
+                      type="search"
+                      aria-label="Search terms"
+                      placeholder="Search word or definition"
+                      value={termsSearch}
+                      onChange={(event) => changeTermsSearch(event.target.value)}
+                      className="pr-16"
+                      containerClassName="w-full"
+                    />
+                    {isSearchingTerms && (
+                      <span role="status" aria-label="Searching terms" className="pointer-events-none absolute right-10 top-1/2 -translate-y-1/2">
+                        <Loader2 className="h-4 w-4 animate-spin text-slate-400" aria-hidden />
+                      </span>
+                    )}
+                  </div>
+                )}
                 {isOwner && !cardUnavailable && (displayedTerms.length > 0 || translation.selected.length > 0) && (
                   <div className={`space-y-2 text-sm ${showFocusedTerm ? '' : 'mb-4 border-b border-slate-200 pb-4 dark:border-white/10'}`}>
                     {!showFocusedTerm && (
@@ -694,10 +724,12 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                 {!showFocusedTerm && termsError && (
                   <RequestState isError title="Could not load terms" action="Try again" onAction={() => { void refetchTerms() }} isLoading={isFetchingTerms} />
                 )}
-                {!showFocusedTerm && !termsError && !termsResponse && <RequestState title="Loading terms…" />}
-                {!showFocusedTerm && !termsError && termsResponse?.data.length === 0 && (
+                {!showFocusedTerm && !termsError && (isSearchPending || !termsResponse) && <RequestState title="Loading terms…" />}
+                {!showFocusedTerm && !termsError && !isSearchPending && termsResponse?.data.length === 0 && (
                   <p className="text-slate-500">
-                    {isOwner ? ownerEmptyMessage : 'This source has no terms.'}
+                    {debouncedSearchFilter
+                      ? 'No terms match your search.'
+                      : (isOwner ? ownerEmptyMessage : 'This source has no terms.')}
                   </p>
                 )}
                 <div className="space-y-3">

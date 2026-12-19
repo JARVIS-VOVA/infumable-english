@@ -1,12 +1,13 @@
 import React, { useState } from 'react'
 import { Link, useSearchParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Loader2 } from 'lucide-react'
 import { useTerm, useTerms } from '../api/getTerms'
+import { useDebouncedValue } from 'src/features/shared/hooks/useDebouncedValue'
 import { useDeleteTerm } from '../api/deleteTerm'
 import { useTermRecall, type TermRecallAnswer } from '../api/updateTerm'
 import { TermForm } from './TermForm'
 import { TermProgress } from './TermProgress'
-import { Card, Button } from 'src/features/shared/components/ui'
+import { Card, Button, Input } from 'src/features/shared/components/ui'
 import { TermRecallButtons } from 'src/features/shared/components/TermRecallButtons'
 import { DeleteButton, EditButton } from 'src/features/shared/components/ActionIconButtons'
 import { PaginationControls } from 'src/features/shared/components/PaginationControls'
@@ -22,15 +23,25 @@ const PAGE_SIZE = 20
 export const TermsList: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
-  const [page, setPage] = useState(1)
   const termId = Number(searchParams.get('term_id') || 0)
   const markLearntTermId = Number(searchParams.get('mark_learnt_term_id') || 0)
   const singleTermId = termId || markLearntTermId || null
   const scope = searchParams.get('scope') === 'upcoming' ? 'upcoming' : undefined
   const isUpcomingScope = !singleTermId && scope === 'upcoming'
   const isDictionaryView = !singleTermId && !isUpcomingScope
+  const searchQuery = isDictionaryView ? (searchParams.get('search') ?? '') : ''
+  const termsSearch = searchQuery.trim() || undefined
+  const [pageState, setPageState] = useState(() => ({ page: 1, search: termsSearch }))
+  const page = pageState.search === termsSearch ? pageState.page : 1
+  const setPage = (nextPage: number) => setPageState({ page: nextPage, search: termsSearch })
   const showLearntTab = isDictionaryView && searchParams.get('learnt') === 'true'
-  const termsQuery = useTerms({ page, perPage: PAGE_SIZE, scope, learnt: isDictionaryView ? showLearntTab : undefined }, { enabled: !singleTermId })
+  const debouncedSearch = useDebouncedValue(termsSearch, 2000)
+  const termsQuery = useTerms(
+    { page, perPage: PAGE_SIZE, scope, learnt: isDictionaryView ? showLearntTab : undefined, search: debouncedSearch },
+    { enabled: !singleTermId && debouncedSearch === termsSearch },
+  )
+  const isSearching = isDictionaryView && (termsSearch !== debouncedSearch || termsQuery.isFetching)
+  const isSearchPending = isDictionaryView && termsSearch !== debouncedSearch
   const singleTermQuery = useTerm(singleTermId)
   const deleteMutation = useDeleteTerm()
   const recallMutation = useTermRecall()
@@ -58,6 +69,14 @@ export const TermsList: React.FC = () => {
         onError: () => toast.error('System failure: could not delete term'),
       })
     }
+  }
+
+  const changeSearch = (value: string) => {
+    setEditingTerm(null)
+    const next = new URLSearchParams(searchParams)
+    if (value) next.set('search', value)
+    else next.delete('search')
+    setSearchParams(next, { replace: true })
   }
 
   const selectLearntTab = (learnt: boolean) => {
@@ -89,9 +108,10 @@ export const TermsList: React.FC = () => {
     />
   )
 
-  if (isLoading && !editingTerm) return <RequestState title="Loading words…" />
 
   const notFound = getApiErrorStatus(error) === 404
+  if (isLoading && !editingTerm && !isDictionaryView) return <RequestState title="Loading words…" />
+
   const backToWords = !!singleTermId && accessLost
   const errorState = error && (
     <RequestState
@@ -128,6 +148,24 @@ export const TermsList: React.FC = () => {
               </Button>
             )}
             {isDictionaryView && (
+              <div className="relative w-full sm:w-72">
+                <Input
+                  type="search"
+                  aria-label="Search words"
+                  placeholder="Search word or translation"
+                  value={searchQuery}
+                  onChange={(event) => changeSearch(event.target.value)}
+                  className="pr-16"
+                  containerClassName="w-full"
+                />
+                {isSearching && (
+                  <span role="status" aria-label="Searching words" className="pointer-events-none absolute right-10 top-1/2 -translate-y-1/2">
+                    <Loader2 className="h-4 w-4 animate-spin text-slate-400" aria-hidden />
+                  </span>
+                )}
+              </div>
+            )}
+            {isDictionaryView && (
               <div className="flex flex-wrap gap-3" role="group" aria-label="Word views">
                 <Button
                   size="sm"
@@ -160,9 +198,15 @@ export const TermsList: React.FC = () => {
           )}
         </div>
 
-        {displayedTerms.length === 0 ? (
-          isUpcomingScope ? (
+        {isSearchPending && !editingTerm ? (
+          <RequestState title="Loading words…" />
+        ) : displayedTerms.length === 0 ? (
+          isLoading ? (
+            <RequestState title="Loading words…" />
+          ) : isUpcomingScope ? (
             <RequestState title="No words to learn right now" message="Add words from your sources to fill your learning queue." action="Go to my sources" onAction={() => navigate('/sources/my')} />
+          ) : termsSearch ? (
+            <RequestState title="No words match your search" message="Try a different word or translation." />
           ) : showLearntTab ? (
             <RequestState title="No learnt words yet" message="Words you mark as learnt will appear here." />
           ) : (

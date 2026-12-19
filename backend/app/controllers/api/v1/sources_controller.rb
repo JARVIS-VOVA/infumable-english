@@ -37,6 +37,8 @@ class Api::V1::SourcesController < ApplicationController
 
   def terms
     scope = @source.terms.in_source_order
+    search = params[:search].to_s.strip
+    scope = scope.matching_search(search) if search.present?
     learnt = params[:learnt]
     scope = scope.with_learnt_status(learnt == 'true') if source_owner? && %w[true false].include?(learnt)
 

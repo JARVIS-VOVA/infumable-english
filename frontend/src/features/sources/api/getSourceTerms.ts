@@ -6,8 +6,8 @@ import type { PaginatedResponse } from 'src/types/pagination'
 import type { SourceTerm } from '../types'
 import { sourceKey } from './getSource'
 
-export const sourceTermsKey = (id: number, viewerId: number, page: number, learnt: boolean | undefined) =>
-  [...sourceKey(id, viewerId), 'terms', page, learnt] as const
+export const sourceTermsKey = (id: number, viewerId: number, page: number, learnt: boolean | undefined, search: string | undefined) =>
+  [...sourceKey(id, viewerId), 'terms', page, learnt, search] as const
 
 export const sourceTermKey = (id: number, viewerId: number, termId: number | null) =>
   [...sourceKey(id, viewerId), 'terms', 'card', termId] as const
@@ -27,13 +27,25 @@ export const useSourceTerm = (id: number, viewerId: number, termId: number | nul
     refetchOnReconnect: 'always',
   })
 
-export const useSourceTerms = (id: number, viewerId: number, page: number, learnt: boolean | undefined, enabled: boolean) => {
+export const useSourceTerms = (
+  id: number,
+  viewerId: number,
+  page: number,
+  learnt: boolean | undefined,
+  search: string | undefined,
+  enabled: boolean,
+) => {
+  const params = {
+    page,
+    ...(learnt === undefined ? {} : { learnt }),
+    ...(search ? { search } : {}),
+  }
   return useQuery({
-    queryKey: sourceTermsKey(id, viewerId, page, learnt),
+    queryKey: sourceTermsKey(id, viewerId, page, learnt, search),
     queryFn: async ({ signal }) => {
       const { data } = await readWithDeadline(signal, (requestSignal) =>
         api.get<PaginatedResponse<SourceTerm>>(`/api/v1/sources/${id}/terms`, {
-          params: learnt === undefined ? { page } : { page, learnt }, signal: requestSignal,
+          params, signal: requestSignal,
         }),
       )
       if (!Array.isArray(data?.data) || !data.data.every(isTermRead) ||

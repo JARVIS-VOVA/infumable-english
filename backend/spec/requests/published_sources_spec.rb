@@ -271,7 +271,7 @@ RSpec.describe 'Published dictionaries', type: :request do
   it 'gives the reader an independent copy with their own initial learning status', :aggregate_failures do
     reader.update!(learning_threshold: 4)
 
-    cloned_at = Time.utc(2026, 11, 18, 10)
+    cloned_at = Time.current.change(usec: 0)
     original = source.terms.create!(phrase: 'Don’t', meaning: 'не роби', priority: 8)
     source.terms.create!(phrase: 'Bank', meaning: 'банк', priority: 3, learnt_at: cloned_at - 1.day)
     SourceProcessor.new(text: "DON’T don't hidden", source_id: source.id).call

@@ -179,3 +179,135 @@ it('translates a dictionary word with the default connected provider and shows t
   })
   expect(await screen.findByText('переклад')).toBeTruthy()
 })
+
+it('filters dictionary words by search and resets to the first page', async () => {
+  const otherReads = vi.mocked(api.get).getMockImplementation()!
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url === '/api/v1/terms') {
+      return {
+        data: {
+          data: [term],
+          meta: {
+            currentPage: (config?.params as { page?: number } | undefined)?.page ?? 1,
+            totalPages: 3,
+            totalCount: 45,
+          },
+        },
+      }
+    }
+    return otherReads(url, config)
+  })
+  renderTerms('/terms')
+  const user = userEvent.setup()
+
+  expect(await screen.findByRole('heading', { name: 'hello' })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/v1/terms', expect.objectContaining({
+    params: expect.objectContaining({ page: 2 }),
+  })))
+
+  await user.type(screen.getByRole('searchbox', { name: 'Search words' }), 'hola')
+  expect(screen.getByRole('status', { name: 'Searching words' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Loading words…' })).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'hello' })).toBeNull()
+  expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/api/v1/terms').at(-1)).toEqual([
+    '/api/v1/terms', expect.objectContaining({ params: expect.objectContaining({ page: 2 }) }),
+  ])
+
+  await waitFor(() => {
+    const searchCalls = vi.mocked(api.get).mock.calls.filter(([url]) => url === '/api/v1/terms')
+    expect(searchCalls.at(-1)).toEqual(['/api/v1/terms', expect.objectContaining({
+      params: expect.objectContaining({ page: 1, search: 'hola' }),
+    })])
+  }, { timeout: 3000 })
+  await waitFor(() => expect(screen.queryByRole('status', { name: 'Searching words' })).toBeNull())
+  expect(screen.getByTestId('location').textContent).toBe('/terms?search=hola')
+})
+
+it('loads a dictionary search from the URL and clears it when emptied', async () => {
+  const otherReads = vi.mocked(api.get).getMockImplementation()!
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url === '/api/v1/terms') {
+      const search = (config?.params as { search?: string } | undefined)?.search
+      return {
+        data: search === 'missing'
+          ? { data: [], meta: { currentPage: 1, totalPages: 1, totalCount: 0 } }
+          : { data: [term], meta: { currentPage: 1, totalPages: 1, totalCount: 1 } },
+      }
+    }
+    return otherReads(url, config)
+  })
+  renderTerms('/terms?search=missing')
+  const user = userEvent.setup()
+
+  expect(await screen.findByRole('heading', { name: 'No words match your search' })).toBeTruthy()
+  expect(api.get).toHaveBeenCalledWith('/api/v1/terms', expect.objectContaining({
+    params: expect.objectContaining({ page: 1, search: 'missing' }),
+  }))
+  const input = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search words' })
+  expect(input.value).toBe('missing')
+
+  await user.clear(input)
+  expect(screen.getByRole('status', { name: 'Searching words' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Loading words…' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { name: 'hello' }, { timeout: 3000 })).toBeTruthy()
+  await waitFor(() => {
+    const searchCalls = vi.mocked(api.get).mock.calls.filter(([url]) => url === '/api/v1/terms')
+    expect(searchCalls.at(-1)).toEqual(['/api/v1/terms', expect.objectContaining({
+      params: expect.objectContaining({ page: 1, search: undefined }),
+    })])
+  }, { timeout: 3000 })
+  expect(screen.getByTestId('location').textContent).toBe('/terms')
+})
+
+it('clears the search input after leaving a word and returning to all words', async () => {
+  const otherReads = vi.mocked(api.get).getMockImplementation()!
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url === '/api/v1/terms') {
+      return { data: { data: [term], meta: { currentPage: 1, totalPages: 1, totalCount: 1 } } }
+    }
+    return otherReads(url, config)
+  })
+  renderTerms('/terms?search=hello')
+  const user = userEvent.setup()
+
+  await screen.findByRole('heading', { name: 'hello' })
+  await user.click(screen.getByRole('link', { name: 'Open hello' }))
+  await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/terms?term_id=7'))
+  await user.click(screen.getByRole('button', { name: 'Back to all words' }))
+
+  await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/terms'))
+  expect(screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search words' }).value).toBe('')
+  expect(screen.getByRole('status', { name: 'Searching words' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Loading words…' })).toBeTruthy()
+  await waitFor(() => {
+    const searchCalls = vi.mocked(api.get).mock.calls.filter(([url]) => url === '/api/v1/terms')
+    expect(searchCalls.at(-1)).toEqual(['/api/v1/terms', expect.objectContaining({
+      params: expect.objectContaining({ page: 1, search: undefined }),
+    })])
+  }, { timeout: 3000 })
+})
+
+it('keeps dictionary search when switching between learnt tabs', async () => {
+  const otherReads = vi.mocked(api.get).getMockImplementation()!
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url === '/api/v1/terms') {
+      return { data: { data: [term], meta: { currentPage: 1, totalPages: 1, totalCount: 1 } } }
+    }
+    return otherReads(url, config)
+  })
+  renderTerms('/terms?search=hello')
+  const user = userEvent.setup()
+
+  await screen.findByRole('heading', { name: 'hello' })
+  await user.click(screen.getByRole('button', { name: 'Learnt' }))
+
+  await waitFor(() => {
+    const searchCalls = vi.mocked(api.get).mock.calls.filter(([url]) => url === '/api/v1/terms')
+    expect(searchCalls.at(-1)).toEqual(['/api/v1/terms', expect.objectContaining({
+      params: expect.objectContaining({ page: 1, learnt: true, search: 'hello' }),
+    })])
+  })
+  expect(screen.getByRole('searchbox', { name: 'Search words' })).toBeTruthy()
+  expect(screen.getByTestId('location').textContent).toBe('/terms?search=hello&learnt=true')
+})

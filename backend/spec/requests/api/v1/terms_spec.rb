@@ -16,6 +16,7 @@ RSpec.describe 'api/v1/terms', type: :request do
       parameter name: :user_id, in: :query, type: :integer, required: false
       parameter name: :source_id, in: :query, type: :integer, required: false
       parameter name: :learnt, in: :query, schema: { type: :boolean }, required: false
+      parameter name: :search, in: :query, type: :string, required: false
       parameter name: :page, in: :query, type: :integer, required: false
       parameter name: :per_page, in: :query, type: :integer, required: false
 
@@ -41,6 +42,67 @@ RSpec.describe 'api/v1/terms', type: :request do
           expect(ids).to include(matching_term.id)
           expect(ids).not_to include(filtered_out_term.id)
           expect(json_response[:meta][:per_page]).to eq(1)
+        end
+      end
+
+      response 200, 'terms list filters by search across phrase and meaning case-insensitively' do
+        let(:search) { 'hOlA' }
+        let!(:phrase_match) { source.terms.create!(phrase: 'Hola mundo', meaning: 'hello') }
+        let!(:meaning_match) { source.terms.create!(phrase: 'saludo', meaning: 'HOLA amigo') }
+        let!(:filtered_out_term) { source.terms.create!(phrase: 'adios', meaning: 'bye') }
+
+        run_test! do |response|
+          ids = json_response[:data].map { |item| item[:id] }
+
+          expect(ids).to include(phrase_match.id, meaning_match.id)
+          expect(ids).not_to include(filtered_out_term.id)
+        end
+      end
+
+      response 200, 'terms list filters by search within a source' do
+        let(:source_id) { source.id }
+        let(:search) { 'hola' }
+        let!(:matching_term) { source.terms.create!(phrase: 'hola', meaning: 'hello') }
+        let!(:other_source_term) do
+          second_source = Source.create!(user: current_user, title: 'Second source')
+          second_source.terms.create!(phrase: 'hola', meaning: 'hello')
+        end
+
+        run_test! do |response|
+          expect(json_response[:data].map { |item| item[:id] }).to contain_exactly(matching_term.id)
+          expect(json_response[:data].map { |item| item[:id] }).not_to include(other_source_term.id)
+        end
+      end
+
+      response 200, 'terms list treats wildcard characters in search literally' do
+        let(:search) { '100%_' }
+        let!(:matching_term) { source.terms.create!(phrase: '100%_done', meaning: 'complete') }
+        let!(:filtered_out_term) { source.terms.create!(phrase: '1000 done', meaning: 'complete') }
+
+        run_test! do |response|
+          ids = json_response[:data].map { |item| item[:id] }
+
+          expect(ids).to include(matching_term.id)
+          expect(ids).not_to include(filtered_out_term.id)
+        end
+      end
+
+      response 200, 'terms list returns no matches for an unmatched search' do
+        let(:search) { 'missing' }
+        let!(:term) { source.terms.create!(phrase: 'hola', meaning: 'hello') }
+
+        run_test! do |response|
+          expect(json_response[:data]).to be_empty
+          expect(json_response[:meta][:total_count]).to eq(0)
+        end
+      end
+
+      response 200, 'terms list ignores blank search' do
+        let(:search) { '   ' }
+        let!(:term) { source.terms.create!(phrase: 'hola', meaning: 'hello') }
+
+        run_test! do |response|
+          expect(json_response[:data].map { |item| item[:id] }).to include(term.id)
         end
       end
 

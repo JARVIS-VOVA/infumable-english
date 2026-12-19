@@ -211,6 +211,11 @@ paths:
         required: false
         schema:
           type: boolean
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
       responses:
         '200':
           description: source terms page returned
@@ -249,6 +254,11 @@ paths:
         schema:
           type: boolean
         required: false
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
       - name: page
         in: query
         required: false

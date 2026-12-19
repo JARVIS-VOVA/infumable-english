@@ -189,6 +189,7 @@ RSpec.describe 'api/v1/sources', type: :request do
       description 'Returns up to ten cards. Learning fields and the learnt filter are available to the owner only.'
       parameter name: :page, in: :query, type: :integer, required: false
       parameter name: :learnt, in: :query, type: :boolean, required: false
+      parameter name: :search, in: :query, type: :string, required: false
 
       response 200, 'source terms page returned' do
         let(:id) { Source.create!(user: current_user, title: 'Source to show').id }

@@ -42,6 +42,28 @@ RSpec.describe TermsQuery, type: :model do
       expect(result).to be_empty
     end
 
+    it 'filters by search across phrase and meaning case-insensitively' do
+      phrase_match = current_user_source.terms.create!(phrase: 'Hello there', meaning: 'привіт')
+      meaning_match = current_user_source.terms.create!(phrase: 'greeting', meaning: 'HELLO friend')
+      current_user_source.terms.create!(phrase: 'goodbye', meaning: 'бувай')
+      other_user_source.terms.create!(phrase: 'hello foreign')
+
+      result = described_class.new(current_user: current_user, options: { search: 'hello' }).call
+
+      expect(result.pluck(:id)).to contain_exactly(phrase_match.id, meaning_match.id)
+    end
+
+    it 'treats search wildcard characters literally and ignores blank searches' do
+      literal = current_user_source.terms.create!(phrase: '50% off', meaning: 'discount')
+      current_user_source.terms.create!(phrase: '500 off', meaning: 'discount')
+
+      result = described_class.new(current_user: current_user, options: { search: '%' }).call
+      expect(result.pluck(:id)).to eq([literal.id])
+
+      blank = described_class.new(current_user: current_user, options: { search: '   ' }).call
+      expect(blank.count).to eq(2)
+    end
+
     it 'filters by learnt when key exists in options' do
       learnt_term = current_user_source.terms.create!(phrase: 'learnt', priority: 1, learnt_at: 1.day.ago)
       current_user_source.terms.create!(phrase: 'new', priority: 1)

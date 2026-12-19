@@ -19,6 +19,10 @@ class Term < ApplicationRecord
   scope :in_review_order, -> { in_priority_added_order }
   scope :matching_phrase_keys, ->(keys) { where(phrase: (keys.is_a?(Array) ? keys : [keys]).map { |key| canonical_phrase(key) }) }
   scope :with_learnt_status, ->(learnt) { learnt ? where.not(learnt_at: nil) : where(learnt_at: nil) }
+  scope :matching_search, ->(query) do
+    pattern = "%#{ActiveRecord::Base.sanitize_sql_like(query.to_s)}%"
+    where('terms.phrase ILIKE :pattern OR terms.meaning ILIKE :pattern', pattern: pattern)
+  end
 
   def self.canonical_phrase(phrase)
     key = phrase_key(phrase)
