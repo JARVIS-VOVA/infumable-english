@@ -61,6 +61,17 @@ beforeEach(() => {
   window.sessionStorage.clear()
   cards = [firstCard, secondCard]
   presented = 0
+  Object.defineProperty(window, 'speechSynthesis', {
+    value: { cancel: vi.fn(), speak: vi.fn() },
+    configurable: true,
+  })
+  globalThis.SpeechSynthesisUtterance = class {
+    text: string
+    lang = ''
+    constructor(text: string) {
+      this.text = text
+    }
+  } as unknown as typeof SpeechSynthesisUtterance
   vi.mocked(api.get).mockResolvedValue({ data: { id: 17 } })
   vi.mocked(api.post).mockImplementation(async (url, request) => {
     if (url === startPath) {
@@ -76,6 +87,16 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('practice learning stages', () => {
+  it('pronounces the displayed word from the practice card', async () => {
+    cards = [{ ...firstCard, phrase: 'harbor', meaning: 'гавань' }, secondCard]
+    renderPractice()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Pronounce harbor' }))
+
+    expect(window.speechSynthesis.cancel).toHaveBeenCalledTimes(1)
+    expect(window.speechSynthesis.speak).toHaveBeenCalledTimes(1)
+  })
+
   it.each([
     [1, 3, 2],
     [2, 4, 3],

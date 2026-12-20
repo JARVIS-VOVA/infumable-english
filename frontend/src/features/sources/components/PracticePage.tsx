@@ -17,6 +17,7 @@ import { readSession, saveSession } from './recallSession'
 import { subscribeToTranslationUpdates } from './translationUpdates'
 import { TermProgress } from 'src/features/terms/components/TermProgress'
 import { HiddenText } from 'src/features/shared/components/HiddenText'
+import { SpeakButton } from 'src/features/shared/components/SpeakButton'
 import { getLearningStage } from '../utils/learningStage'
 
 type SessionSummary = {
@@ -454,7 +455,10 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
         {!hideCard && card && (
           <>
           <Card padding="lg" className="space-y-6" aria-busy={isBusy}>
-            <TermProgress term={card} />
+            <div className="flex items-center justify-between gap-3">
+              <TermProgress term={card} />
+              <SpeakButton text={card.phrase} />
+            </div>
             <p className="text-sm text-slate-600 dark:text-slate-300">
               Learning stage {learningStage} of 3
             </p>
