@@ -475,6 +475,31 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
                     Reset progress
                   </Button>
                 )}
+                <div className="basis-full flex flex-wrap gap-2 pt-2">
+                  <Button
+                    size="sm"
+                    variant={activeAddTab === 'manual' ? 'primary' : 'outline'}
+                    onClick={() => toggleAddTab('manual')}
+                  >
+                    Add Term Manually
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={isTextImportOpen ? 'primary' : 'outline'}
+                    aria-expanded={isTextImportOpen}
+                    aria-controls={`text-import-${source.id}`}
+                    onClick={() => toggleAddTab('analyze')}
+                  >
+                    Analyze Text
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={activeAddTab === 'xlsx' ? 'primary' : 'outline'}
+                    onClick={() => toggleAddTab('xlsx')}
+                  >
+                    Import from Excel
+                  </Button>
+                </div>
               </div>
             )}
             {isOwner && !learning.online && <p role="status" className="mt-4 text-sm">Reconnect to update progress.</p>}
@@ -494,34 +519,8 @@ const SourcePage = ({ sourceId, viewerId, termParam, translationLanguage }: {
             )}
           </Card>
 
-          {isOwner && !showFocusedTerm && (
+          {isOwner && !showFocusedTerm && (activeAddTab !== null || isTextImportOpen) && (
             <Card padding="lg">
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant={activeAddTab === 'manual' ? 'primary' : 'outline'}
-                  onClick={() => toggleAddTab('manual')}
-                >
-                  Add Term Manually
-                </Button>
-                <Button
-                  size="sm"
-                  variant={isTextImportOpen ? 'primary' : 'outline'}
-                  aria-expanded={isTextImportOpen}
-                  aria-controls={`text-import-${source.id}`}
-                  onClick={() => toggleAddTab('analyze')}
-                >
-                  Analyze Text
-                </Button>
-                <Button
-                  size="sm"
-                  variant={activeAddTab === 'xlsx' ? 'primary' : 'outline'}
-                  onClick={() => toggleAddTab('xlsx')}
-                >
-                  Import from Excel
-                </Button>
-              </div>
-
               {activeAddTab === 'manual' && (
                 <div className="mt-6">
                   <TermForm
