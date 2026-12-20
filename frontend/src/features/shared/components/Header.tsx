@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
-import { BookOpen, FolderOpen, Globe, Home, LogIn, LogOut, Settings, UserPlus } from 'lucide-react'
+import { BarChart3, BookOpen, FolderOpen, Globe, Home, LogIn, LogOut, Settings, UserPlus } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useLogout } from 'src/features/auth/api/logout'
 import { useUser } from 'src/features/auth/api/getUser'
@@ -8,6 +8,7 @@ import ROUTES from 'src/constants/routes'
 const MEMBER_LINKS = [
   { path: ROUTES.root, label: 'Overview', icon: Home },
   { path: ROUTES.terms, label: 'Dictionary', mobileLabel: 'Words', icon: BookOpen },
+  { path: ROUTES.dashboard, label: 'Progress', mobileLabel: 'Progress', icon: BarChart3 },
   { path: ROUTES.mySources, label: 'My sources', mobileLabel: 'Sources', icon: FolderOpen },
   { path: ROUTES.publicSources, label: 'Public sources', mobileLabel: 'Explore', icon: Globe },
 ]

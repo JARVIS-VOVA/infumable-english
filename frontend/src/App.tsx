@@ -16,6 +16,7 @@ import { ErrorBoundary } from 'react-error-boundary'
 const SignInPage = React.lazy(() => import('src/features/auth/components/SignInPage'))
 const SignUpPage = React.lazy(() => import('src/features/auth/components/SignUpPage'))
 const TermsPage = React.lazy(() => import('src/features/terms/components/TermsPage'))
+const DashboardPage = React.lazy(() => import('src/features/dashboard/components/DashboardPage'))
 const SourcesPage = React.lazy(() => import('src/features/sources/components/SourcesPage'))
 const MySourcesPage = React.lazy(() => import('src/features/sources/components/MySourcesPage'))
 const PublicSourcesPage = React.lazy(() => import('src/features/sources/components/PublicSourcesPage'))
@@ -79,6 +80,7 @@ const AppRoutes = () => {
           {isAuthenticated && (
             <>
               <Route path="/terms" element={<TermsPage />} />
+              <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/sources" element={<SourcesPage />} />
               <Route path="/sources/my" element={<MySourcesPage />} />
               <Route path="/sources/public" element={<PublicSourcesPage />} />

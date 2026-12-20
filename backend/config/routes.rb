@@ -28,6 +28,7 @@ Rails.application.routes.draw do
       resources :terms, only: %w[index create show update destroy] do
         post :mark_learnt, on: :member
         get :practice, on: :collection
+        get :progress, on: :collection
       end
       resources :text_imports, only: :create
       resources :sources, only: %w[index create show update destroy] do

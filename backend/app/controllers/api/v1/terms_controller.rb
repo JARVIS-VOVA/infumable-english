@@ -40,6 +40,30 @@ class Api::V1::TermsController < ApplicationController
     render json: { data: TermBlueprint.render_as_hash(batch), meta: { next_cursor: next_cursor } }, status: :ok
   end
 
+  def progress
+    no_store
+    period = params[:period].presence.in?(%w[week month year all]) ? params[:period] : 'month'
+    rows = current_user.terms.where.not(learnt_at: nil).pluck(:learnt_at)
+
+    buckets = progress_buckets(period)
+    learnt_per_period = buckets.map do |bucket|
+      start_at, end_at = bucket
+      {
+        date: progress_label(start_at, period),
+        count: rows.count { |learnt_at| learnt_at >= start_at && learnt_at < end_at }
+      }
+    end
+    cumulative = buckets.map do |bucket|
+      _start_at, end_at = bucket
+      {
+        date: progress_label(bucket.first, period),
+        count: rows.count { |learnt_at| learnt_at < end_at }
+      }
+    end
+
+    render json: { learntPerPeriod: learnt_per_period, cumulative: cumulative }, status: :ok
+  end
+
   def create
     return create_manual_term unless params.key?(:terms)
 
@@ -101,6 +125,31 @@ class Api::V1::TermsController < ApplicationController
   end
 
   private
+
+  def progress_buckets(period)
+    now = Time.current
+    case period
+    when 'week'
+      start = now.beginning_of_day - 6.days
+      7.times.map { |index| day = start + index.days; [day, day + 1.day] }
+    when 'month'
+      start = now.beginning_of_day - 29.days
+      30.times.map { |index| day = start + index.days; [day, day + 1.day] }
+    when 'year'
+      start = now.beginning_of_month - 11.months
+      12.times.map { |index| month = start + index.months; [month, month + 1.month] }
+    else
+      earliest = current_user.terms.where.not(learnt_at: nil).minimum(:learnt_at)
+      start = (earliest || now).beginning_of_month
+      finish = now.beginning_of_month
+      months = ((finish.year * 12 + finish.month) - (start.year * 12 + start.month))
+      ([months, 0].max + 1).times.map { |index| month = start + index.months; [month, month + 1.month] }
+    end
+  end
+
+  def progress_label(time, period)
+    period == 'year' || period == 'all' ? time.strftime('%Y-%m') : time.strftime('%Y-%m-%d')
+  end
 
   def apply_dictionary_answer(term, answer)
     at = Time.current

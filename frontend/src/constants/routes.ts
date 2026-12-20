@@ -4,6 +4,7 @@ const ROUTES = {
   policy: '/policy',
 
   terms: '/terms',
+  dashboard: '/dashboard',
   sources: '/sources',
   sourcePractice: (id: number | string) => `/sources/${id}/practice`,
   mySources: '/sources/my',
