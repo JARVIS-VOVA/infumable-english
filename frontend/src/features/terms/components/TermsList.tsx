@@ -134,7 +134,7 @@ export const TermsList: React.FC = () => {
     <div className="space-y-8">
       {errorState}
       <section className="space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col items-stretch justify-between gap-4 sm:flex-row sm:items-end">
           <div className="space-y-4">
             <h3 className="text-xl font-bold text-slate-900 dark:text-white">
               {singleTermId ? 'Word details' : isUpcomingScope ? 'Your next 10 words' : 'All words'}

@@ -1,7 +1,7 @@
 import React from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Check } from 'lucide-react'
 import { useUser } from 'src/features/auth/api/getUser'
 import { BaseLayout } from 'src/features/shared/components/BaseLayout'
 import { RequestState } from 'src/features/shared/components/RequestState'
@@ -459,9 +459,6 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
               <TermProgress term={card} />
               <SpeakButton text={card.phrase} />
             </div>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
-              Learning stage {learningStage} of 3
-            </p>
             {reverseStage || typingStage ? (
               <h2 ref={cardHeading} tabIndex={-1} className="text-3xl font-black tracking-tight sm:text-5xl [overflow-wrap:anywhere]">
                 {card.meaning}
@@ -526,9 +523,12 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
                     <Button
                       type="submit"
                       disabled={blocked || !typedWord.trim()}
-                      className="shrink-0"
+                      size="md"
+                      aria-label="Check word"
+                      title="Check word"
+                      className="size-12 shrink-0 px-0"
                     >
-                      Check word
+                      <Check className="h-5 w-5" aria-hidden="true" />
                     </Button>
                   </div>
                 </form>
