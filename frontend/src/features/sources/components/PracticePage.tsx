@@ -56,6 +56,8 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
   const workingSetRef = React.useRef<NonNullable<PracticePresentation['workingSet']>>([])
   const [activeIndex, setActiveIndex] = React.useState(0)
   const [revealed, setRevealed] = React.useState(false)
+  const [typedWord, setTypedWord] = React.useState('')
+  const [typedSubmitted, setTypedSubmitted] = React.useState(false)
   const [editing, setEditing] = React.useState(false)
   const [definition, setDefinition] = React.useState('')
   const [feedback, setFeedback] = React.useState('')
@@ -168,6 +170,8 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
       if (!preserveDraft || !sameCard) {
         setEditing(false)
         setDefinition('')
+        setTypedWord('')
+        setTypedSubmitted(false)
       }
     } catch (requestError) {
       if (presentationRequest.current !== request || !navigator.onLine) return
@@ -204,6 +208,8 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
     lastRead.current = next
     rememberSnapshot(item.snapshot)
     setRevealed(false)
+    setTypedWord('')
+    setTypedSubmitted(false)
     setFeedback('')
     setError('')
     confirmedFeedback.current = undefined
@@ -412,6 +418,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
   const hideCard = !online || !connectionChecked
   const learningStage = card ? getLearningStage(card.successCount ?? 0, card.learningThreshold ?? 3) : 1
   const reverseStage = learningStage === 2 && Boolean(card?.phrase && card?.meaning)
+  const typingStage = learningStage === 3 && Boolean(card?.phrase && card?.meaning)
   const retryCard = () => {
     void loadCard(getResumeSnapshot())
   }
@@ -451,7 +458,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
             <p className="text-sm text-slate-600 dark:text-slate-300">
               Learning stage {learningStage} of 3
             </p>
-            {reverseStage ? (
+            {reverseStage || typingStage ? (
               <h2 ref={cardHeading} tabIndex={-1} className="text-3xl font-black tracking-tight sm:text-5xl [overflow-wrap:anywhere]">
                 {card.meaning}
               </h2>
@@ -473,6 +480,59 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
                   <Button variant="outline" disabled={isBusy} onClick={() => { setEditing(false); setDefinition(''); setError('') }}>Cancel</Button>
                 </div>
               </form>
+            ) : typingStage ? (
+              <>
+                <form
+                  className="space-y-4"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    if (!blocked && typedWord.trim()) {
+                      setTypedSubmitted(true)
+                      setRevealed(true)
+                    }
+                  }}
+                >
+                  <HiddenText
+                    text={card.phrase}
+                    label="word"
+                    revealed={revealed}
+                    onToggle={setRevealed}
+                    disabled={blocked}
+                  />
+                  <div className="flex items-end gap-3">
+                    <Input
+                      label="Word"
+                      value={typedWord}
+                      onChange={(event) => setTypedWord(event.target.value)}
+                      autoComplete="off"
+                      disabled={blocked}
+                      autoFocus
+                      containerClassName="flex-1"
+                      style={typedSubmitted
+                        ? { borderColor: typedWord.trim().toLocaleLowerCase() === card.phrase.trim().toLocaleLowerCase()
+                          ? '#10b981'
+                          : '#ef4444' }
+                        : undefined}
+                      className={typedSubmitted
+                        ? typedWord.trim().toLocaleLowerCase() === card.phrase.trim().toLocaleLowerCase()
+                          ? 'border-emerald-500 focus:border-emerald-500 dark:border-emerald-500'
+                          : 'border-red-500 focus:border-red-500 dark:border-red-500'
+                        : ''}
+                    />
+                    <Button
+                      type="submit"
+                      disabled={blocked || !typedWord.trim()}
+                      className="shrink-0"
+                    >
+                      Check word
+                    </Button>
+                  </div>
+                </form>
+                <div className="grid gap-3 grid-cols-2">
+                  <Button variant="outline" disabled={blocked} onClick={() => answer('forgot')} className="max-sm:px-3">Forgot</Button>
+                  <Button disabled={blocked} onClick={() => answer('remember')} className="max-sm:px-3">Remember</Button>
+                </div>
+              </>
             ) : (
               <>
                 <div className="min-h-16 text-lg [overflow-wrap:anywhere]">
@@ -540,7 +600,7 @@ const PracticeSession = ({ sourceId, viewerId }: { sourceId: number; viewerId: n
           <div className="mx-auto w-fit space-y-1 text-left text-sm text-slate-600 dark:text-slate-300">
             <p><kbd className="rounded border px-1">←</kbd> Previous word; from the first, go to the last.</p>
             <p><kbd className="rounded border px-1">→</kbd> Next word; from the last, go to the first.</p>
-            <p><kbd className="rounded border px-1">Space</kbd> Show or hide {reverseStage ? 'the word' : 'the definition'}.</p>
+            <p><kbd className="rounded border px-1">Space</kbd> Show or hide {reverseStage || typingStage ? 'the word' : 'the definition'}.</p>
             <p><kbd className="rounded border px-1">Enter</kbd> Remember.</p>
             <p><kbd className="rounded border px-1">Esc</kbd> Forgot.</p>
           </div>

@@ -107,6 +107,52 @@ describe('practice learning stages', () => {
     fireEvent.keyDown(window, { code: 'Space' })
     expect(await screen.findByRole('button', { name: 'Hide word' })).toBeTruthy()
   })
+
+  it('shows the typing mode and allows Remember or Forgot before submission', async () => {
+    cards = [{ ...firstCard, successCount: 6, learningThreshold: 9 }, secondCard]
+    renderPractice()
+
+    expect(await screen.findByRole('heading', { name: 'first definition' })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: 'Word' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reveal word' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Remember' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Forgot' })).toBeTruthy()
+  })
+
+  it('keeps the input, marks a correct answer green, and reveals the word after checking', async () => {
+    cards = [{ ...firstCard, successCount: 3, learningThreshold: 5 }, secondCard]
+    const actions = userEvent.setup()
+    renderPractice()
+
+    const input = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Word' })
+    await actions.type(input, 'word one')
+    await actions.click(screen.getByRole('button', { name: 'Check word' }))
+
+    expect(input.value).toBe('word one')
+    expect(input.style.borderColor).toBe('rgb(16, 185, 129)')
+    expect(input.className).toContain('border-emerald-500')
+    expect(screen.getByText('word one')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Hide word' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Remember' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Forgot' })).toBeTruthy()
+  })
+
+  it('marks an incorrect answer red and keeps the wrong text in the input', async () => {
+    cards = [{ ...firstCard, successCount: 3, learningThreshold: 5 }, secondCard]
+    const actions = userEvent.setup()
+    renderPractice()
+
+    const input = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Word' })
+    await actions.type(input, 'wrong word')
+    await actions.click(screen.getByRole('button', { name: 'Check word' }))
+
+    expect(input.value).toBe('wrong word')
+    expect(input.style.borderColor).toBe('rgb(239, 68, 68)')
+    expect(input.className).toContain('border-red-500')
+    expect(screen.getByRole('button', { name: 'Hide word' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Remember' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Forgot' })).toBeTruthy()
+  })
 })
 
 describe('translation updates during practice', () => {
@@ -370,14 +416,14 @@ describe('scheduled practice', () => {
     const remembered = { ...riverside, successCount: 2 }
     cards = [financial, riverside, forgotten]
     renderPractice()
-    await screen.findByRole('heading', { name: 'bank' })
+    await screen.findByRole('heading', { name: 'банк' })
     const actions = userEvent.setup()
     expect(screen.getByText('Score 2 / 3')).toBeTruthy()
-    expect(screen.queryByText('банк')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Reveal definition' }).textContent).toBe('*'.repeat('банк'.length))
+    expect(screen.getByRole('textbox', { name: 'Word' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reveal word' }).textContent).toBe('*'.repeat('bank'.length))
     expect(screen.queryByText('берег')).toBeNull()
-    await actions.click(screen.getByRole('button', { name: 'Reveal definition' }))
-    expect(screen.getByText('банк')).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Reveal word' }))
+    expect(screen.getByText('bank')).toBeTruthy()
     expect(api.post).toHaveBeenCalledTimes(1)
 
     vi.mocked(api.post).mockResolvedValueOnce({ data: { card: forgotten, newlyLearnt: false, returnedToLearning: false } })
@@ -454,22 +500,23 @@ describe('scheduled practice', () => {
     cards = [almostLearnt, secondCard]
     renderPractice()
     const actions = userEvent.setup()
-    const reveal = await screen.findByRole('button', { name: 'Reveal definition' })
+    await screen.findByRole('heading', { name: 'first definition' })
+    const reveal = await screen.findByRole('button', { name: 'Reveal word' })
     const remember = screen.getByRole('button', { name: 'Remember' })
     expect(screen.getByRole('button', { name: 'Forgot' })).toBeTruthy()
-    expect(screen.queryByText('One correct meaning is enough to choose Remember.')).toBeNull()
     expect(reveal.getAttribute('aria-expanded')).toBe('false')
-    expect(reveal.textContent).toBe('*'.repeat('first definition'.length))
-    expect(screen.queryByText('first definition')).toBeNull()
+    expect(reveal.textContent).toBe('*'.repeat('word one'.length))
+    expect(screen.queryByText('word one')).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Word' })).toBeTruthy()
     reveal.focus()
 
     for (const [key, expanded] of [['{Enter}', true], [' ', false], ['{Enter}', true]] as const) {
       await actions.keyboard(key)
-      expect(screen.getByRole('button', { name: expanded ? 'Hide definition' : 'Reveal definition' })).toBe(reveal)
+      expect(screen.getByRole('button', { name: expanded ? 'Hide word' : 'Reveal word' })).toBe(reveal)
       expect(reveal.getAttribute('aria-expanded')).toBe(String(expanded))
-      if (expanded) expect(screen.getByText('first definition')).toBeTruthy()
-      else expect(screen.queryByText('first definition')).toBeNull()
-      expect(screen.getByRole('heading', { name: 'word one' })).toBeTruthy()
+      if (expanded) expect(screen.getByText('word one')).toBeTruthy()
+      else expect(screen.queryByText('word one')).toBeNull()
+      expect(screen.getByRole('heading', { name: 'first definition' })).toBeTruthy()
       expect(screen.getByText('Score 2 / 3')).toBeTruthy()
       expect(screen.getByText('0 answered')).toBeTruthy()
       expect(screen.getByText('0 learnt this session')).toBeTruthy()

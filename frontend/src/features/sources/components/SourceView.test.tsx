@@ -1124,13 +1124,14 @@ describe('published dictionary', () => {
     await actions.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.getByText('0 / 1 learnt')).toBeTruthy()
     await actions.click(screen.getByRole('button', { name: 'Practice' }))
-    expect(await screen.findByRole('heading', { name: card.phrase })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: card.meaning })).toBeTruthy()
     expect(api.post).toHaveBeenCalledWith(practicePath, {
       previousSnapshot: 'opened-practice', answeredSnapshot: undefined,
     }, expect.any(Object))
     expect(screen.getByText('Score 2 / 3')).toBeTruthy()
-    await actions.click(screen.getByRole('button', { name: 'Reveal definition' }))
-    expect(screen.getByText('банк').closest('[hidden]')).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Word' })).toBeTruthy()
+    await actions.click(screen.getByRole('button', { name: 'Reveal word' }))
+    expect(screen.getByText(card.phrase)).toBeTruthy()
     await actions.click(screen.getByRole('button', { name: 'Remember' }))
     expect(api.post).toHaveBeenCalledWith(recallPath(card.id), { answer: 'remember', snapshot: 'resumed-practice' })
     expect(await screen.findByText('1 answered')).toBeTruthy()
@@ -1651,7 +1652,7 @@ describe('published dictionary', () => {
     }
 
     await choosePractice(0, source.title)
-    await screen.findByRole('heading', { name: originalCard.phrase })
+    await screen.findByRole('heading', { name: originalCard.meaning })
     await actions.click(screen.getByRole('button', { name: 'Remember' }))
     expect(await screen.findByText('0 left in source')).toBeTruthy()
     expect(screen.getByText('1 learnt this session')).toBeTruthy()
@@ -1672,7 +1673,7 @@ describe('published dictionary', () => {
 
     await actions.click(screen.getByRole('link', { name: 'Open My Sources' }))
     await choosePractice(0, source.title)
-    await screen.findByRole('heading', { name: originalCard.phrase })
+    await screen.findByRole('heading', { name: originalCard.meaning })
     expect(screen.queryByRole('heading', { name: otherCard.phrase })).toBeNull()
     expect(screen.getByText('1 answered')).toBeTruthy()
     expect(screen.getByText('1 learnt this session')).toBeTruthy()
