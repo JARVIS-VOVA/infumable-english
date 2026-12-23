@@ -42,7 +42,9 @@ bundle exec rails db:migrate
 
 cd "$APP_ROOT"
 ops/bin/services restart web
-ops/bin/services restart worker
+# NOTE: Temporarily disabled Solid Queue;
+# ops/bin/services restart worker
+ops/bin/services stop worker
 ops/bin/services reload nginx
 
 echo "Waiting for the Rails health endpoint"
