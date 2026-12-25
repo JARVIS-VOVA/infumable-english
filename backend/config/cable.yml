@@ -1,9 +1,18 @@
 development:
-  adapter: postgresql
+  adapter: solid_cable
+  connects_to:
+    database:
+      writing: solid
 
 test:
-  adapter: postgresql
+  adapter: solid_cable
+  connects_to:
+    database:
+      writing: solid
 
 production:
-  adapter: postgresql
+  adapter: solid_cable
+  connects_to:
+    database:
+      writing: solid
 

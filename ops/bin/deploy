@@ -34,17 +34,15 @@ fi
 
 command -v bundle >/dev/null 2>&1 || { echo "Bundler is not installed" >&2; exit 1; }
 command -v nginx >/dev/null 2>&1 || { echo "Nginx is not installed" >&2; exit 1; }
-mkdir -p "$APP_ROOT/run/pids" "$APP_ROOT/log" "$APP_ROOT/shared"
+mkdir -p "$APP_ROOT/run/pids" "$APP_ROOT/log" "$APP_ROOT/shared" "$BACKEND_ROOT/storage"
 nginx -t -c "$APP_ROOT/ops/nginx/infumable-english.conf" -p "$APP_ROOT/"
 
 bundle install --jobs "${BUNDLE_JOBS:-4}" --retry "${BUNDLE_RETRY:-3}"
-bundle exec rails db:migrate
+bundle exec rails db:prepare
 
 cd "$APP_ROOT"
 ops/bin/services restart web
-# NOTE: Temporarily disabled Solid Queue;
-# ops/bin/services restart worker
-ops/bin/services stop worker
+ops/bin/services restart worker
 ops/bin/services reload nginx
 
 echo "Waiting for the Rails health endpoint"

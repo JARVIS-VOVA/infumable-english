@@ -12,5 +12,7 @@ module Api
     config.action_mailer.perform_deliveries = false
     config.middleware.use Rack::TempfileReaper
     config.middleware.use ActionDispatch::Cookies
+    config.solid_cache.connects_to = { database: { writing: :solid } }
+    config.solid_queue.connects_to = { database: { writing: :solid } }
   end
 end
